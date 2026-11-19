@@ -92,6 +92,58 @@ def _as_array(v, dtype=float):
         return np.empty(0, dtype=dtype)
 
 
+# --split_win marks a template peak predicted in the window above with this bit
+# of its packed fragment code (split_windows.B_FLAG).  frag_encoding's decoder
+# ignores the bit, so a decoded name no longer shows it.
+WINDOW_ABOVE_FLAG = 1 << 21
+
+
+def own_window_fragments(names, mzs, libs):
+    """The fragment lists without the peaks a --split_win fit predicted in the
+    window above.  Returns (names, mzs, libs, number of rows that had any).
+
+    A precursor fitted in two windows lists the window-above template peaks
+    after those of its own window: the same fragments at the same m/z, their
+    codes flagged with WINDOW_ABOVE_FLAG.  Every refit in this module, in
+    ms2_xchannel_lib and in ms2_common_apex reads the observed intensities from
+    the precursor's own scan, so those rows would be read from the wrong
+    spectrum, and would share a name with their own-window twin once decoded.
+    Without them the lists are what a plain search gives: the peaks of the
+    precursor's own window, their template renormalised over them by
+    jmod_coefficient.
+
+    Measured on two 1 ng Astral runs with 2 Th windows (robust SD of
+    log2(coefficient / MS1 area), precursors with 40-60% of their isotope
+    envelope in the window above; label-free / tagged): every listed peak read
+    from the own scan 1.24 / 1.12; window-above peaks read from the
+    window-above scan 1.18 / 1.11; own-window peaks only 0.96 / 1.01.  Reading
+    the window above does not pay here because, unlike the search-time fit,
+    these refits do not model that window's own precursors.
+
+    Lists that hold fragment names instead of codes carry no flag and are
+    returned as they are.
+    """
+    out_names, out_mzs, out_libs = [], [], []
+    n_rows = 0
+    for nm, mz, lib in zip(names, mzs, libs):
+        keep = None
+        if nm.size and nm.size == mz.size == lib.size:
+            try:
+                codes = nm.astype(np.int64)
+            except (TypeError, ValueError):
+                codes = None
+            if codes is not None:
+                above = (codes & WINDOW_ABOVE_FLAG) != 0
+                if above.any():
+                    keep = ~above
+        if keep is None:
+            out_names.append(nm); out_mzs.append(mz); out_libs.append(lib)
+        else:
+            n_rows += 1
+            out_names.append(nm[keep]); out_mzs.append(mz[keep]); out_libs.append(lib[keep])
+    return out_names, out_mzs, out_libs, n_rows
+
+
 def jmod_coefficient(lib, obs, frac_lib_int, mask=None, weights=None):
     """The coefficient JMod's MS2 NNLS solves for, with rows optionally dropped.
 
@@ -273,6 +325,8 @@ def add_channel_unique_coeff(df: pd.DataFrame, spectra=None,
     names = [_as_array(v, dtype=str) for v in df[NAME_COL]]
     mzs = [_as_array(v) for v in df[MZ_COL]]
     libs = [_as_array(v) for v in df[LIB_COL]]
+    # --split_win: the precursor's own window only
+    names, mzs, libs, _ = own_window_fragments(names, mzs, libs)
     seqs = df[SEQ_COL].astype(str).to_numpy() if isotope_correct else None
     iso_cache = {} if isotope_correct else None
     if isotope_correct:

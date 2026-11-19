@@ -182,8 +182,9 @@ PURITY_SWEEP = (tuple(f"coeff_CU_pw{int(k)}" for k in PURITY_KAPPAS)
 def _helpers():
     try:
         from src.ms2_unique_quant import (_as_array, _extract,
-                                          channel_unique_masks, jmod_coefficient)
-        return _as_array, _extract, channel_unique_masks, jmod_coefficient
+                                          channel_unique_masks, jmod_coefficient,
+                                          own_window_fragments)
+        return _as_array, _extract, channel_unique_masks, jmod_coefficient, own_window_fragments
     except Exception:
         import importlib.util
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -192,7 +193,7 @@ def _helpers():
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return (mod._as_array, mod._extract, mod.channel_unique_masks,
-                mod.jmod_coefficient)
+                mod.jmod_coefficient, mod.own_window_fragments)
 
 
 def spectral_features(lib, obs, coeff):
@@ -409,7 +410,7 @@ def add_xchannel_features(df: pd.DataFrame, spectra=None, ppm: float = 10.0,
                        f"given -- falling back to the plain extraction")
         isotope_correct = False
 
-    _as_array, _extract, channel_unique_masks, jmod_coefficient = _helpers()
+    _as_array, _extract, channel_unique_masks, jmod_coefficient, own_window_fragments = _helpers()
     _extract_raw = _extract
     _extract = _extract_fast          # same result, two searchsorted calls per spectrum
     # _coeff_fast is the hot path but takes no weights; keep the reference
@@ -421,6 +422,11 @@ def add_xchannel_features(df: pd.DataFrame, spectra=None, ppm: float = 10.0,
     names = [_as_array(v, dtype=str) for v in df["frag_names"]]
     mzs = [_as_array(v) for v in df["frag_mz"]]
     libs = [_as_array(v) for v in df["frag_int"]]
+    # --split_win: the precursor's own window only (ms2_unique_quant.own_window_fragments)
+    names, mzs, libs, n_split_rows = own_window_fragments(names, mzs, libs)
+    if n_split_rows:
+        logger.info(f"{CU_QUANT}: {n_split_rows:,} of {len(names):,} candidates list peaks of the "
+                    f"window above (--split_win); refitted from their own window's peaks")
     seqs = df["seq"].astype(str).to_numpy() if isotope_correct else None
     iso_cache = {} if isotope_correct else None
     # Precursor m/z and charge, for working out how much of a contaminating

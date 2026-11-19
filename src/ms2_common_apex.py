@@ -81,10 +81,12 @@ except Exception:  # pragma: no cover
 
 try:
     from src.ms2_unique_quant import (_as_array, _extract, _window_scans,
-                                      channel_unique_masks, jmod_coefficient)
+                                      channel_unique_masks, jmod_coefficient,
+                                      own_window_fragments)
 except Exception:  # pragma: no cover - allows standalone import by file path
     from ms2_unique_quant import (_as_array, _extract, _window_scans,
-                                  channel_unique_masks, jmod_coefficient)
+                                  channel_unique_masks, jmod_coefficient,
+                                  own_window_fragments)
 
 try:
     from src.ms2_isotope_xtalk import (cascading_channel_fit,
@@ -166,6 +168,8 @@ def add_common_apex_coeff(df: pd.DataFrame, spectra=None, plexDIA: bool = True,
     names = [_as_array(v, dtype=str) for v in df[NAME_COL]]
     mzs = [_as_array(v) for v in df[MZ_COL]]
     libs = [_as_array(v) for v in df[LIB_COL]]
+    # --split_win: the precursor's own window only
+    names, mzs, libs, _ = own_window_fragments(names, mzs, libs)
     fracs = (pd.to_numeric(df[FRACLIB_COL], errors="coerce").to_numpy()
              if FRACLIB_COL in df.columns else np.ones(n))
 

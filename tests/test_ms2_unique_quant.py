@@ -9,7 +9,8 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.ms2_unique_quant import (  # noqa: E402
-    QUANT_COL, add_channel_unique_coeff, channel_unique_masks, jmod_coefficient)
+    QUANT_COL, WINDOW_ABOVE_FLAG, add_channel_unique_coeff, channel_unique_masks, jmod_coefficient,
+    own_window_fragments)
 from src.ms2_isotope_xtalk import (  # noqa: E402
     fragment_isotope_pattern, deconvolve_fragment_group, base_frag_key,
     cascading_channel_fit, amplitude_from_coeff, isolated_envelope_fraction)
@@ -77,6 +78,91 @@ class TestChannelUniqueMasks(unittest.TestCase):
         mzs = [np.array([500.000]), np.array([500.005])]
         self.assertFalse(channel_unique_masks(names, mzs, mz_tol=0.01)[0][0])
         self.assertTrue(channel_unique_masks(names, mzs, mz_tol=0.001)[0][0])
+
+
+class TestSplitWindowFragments(unittest.TestCase):
+    """--split_win lists the template peaks of the window above next to the
+    precursor's own; the refits read one scan, so they must leave them out.
+
+    Regression guard: they used to read every listed peak from the precursor's
+    own scan.  On two 1 ng Astral runs that made coeff_ChannelUnique agree worse
+    with MS1 than in a plain search, for the precursors fitted in two windows.
+    """
+
+    class FakeSpec:
+        def __init__(self, mz, intens, prec_mz=500.0, scan_num=1, rt=20.0):
+            self.mz = np.asarray(mz, dtype=float)
+            self.intens = np.asarray(intens, dtype=float)
+            self.prec_mz = prec_mz
+            self.scan_num = scan_num
+            self.RT = rt
+
+    class FakeSpectra:
+        def __init__(self, scans):
+            self.ms2scans = list(scans)
+            self.scan_pos = {s.scan_num: (2, i) for i, s in enumerate(scans)}
+
+    def setUp(self):
+        from src.utils.frag_encoding import encode_frag_name
+        from src.split_windows import B_FLAG
+        self.assertEqual(int(B_FLAG), WINDOW_ABOVE_FLAG)
+        self.codes = [int(encode_frag_name(n)) for n in ("b2_1", "y3_1", "y4_1")]
+        self.mz = [200.0, 400.0, 500.0]
+        self.own = [0.5, 0.3, 0.2]          # own-window template
+        self.above = [0.1, 0.6, 0.3]        # window-above template of the same fragments
+        # the precursor's own scans: 1000 x its own-window template at the apex, less either side
+        self.spectra = self.FakeSpectra([
+            self.FakeSpec(self.mz, np.array(self.own) * scale, scan_num=n, rt=rt)
+            for n, rt, scale in ((1, 19.9, 400.0), (2, 20.0, 1000.0), (3, 20.1, 300.0))])
+
+    def frame(self, split):
+        codes = self.codes + ([c | WINDOW_ABOVE_FLAG for c in self.codes] if split else [])
+        return pd.DataFrame([{
+            "untag_prec": "PEPTIDEK_2", "time_channel": 0.0, "channel": "0", "window_mz": 500.0,
+            "rt": 20.0, "spec_id": 2, "BestChannel_Qvalue": 0.001, "is_decoy": False,
+            "seq": "PEPTIDEK", "frac_lib_int": 1.0,
+            "frag_names": codes,
+            "frag_mz": self.mz + (self.mz if split else []),
+            "frag_int": self.own + (self.above if split else []),
+        }])
+
+    def test_window_above_rows_are_dropped_and_names_left_alone(self):
+        codes = np.array([str(c) for c in self.codes] + [str(c | WINDOW_ABOVE_FLAG) for c in self.codes])
+        mz = np.array(self.mz * 2); lib = np.array(self.own + self.above)
+        named = np.array(["b2_1", "y3_1"])
+        names, mzs, libs, n = own_window_fragments(
+            [codes, named, np.array([], dtype=str)],
+            [mz, np.array([200.0, 400.0]), np.array([])],
+            [lib, np.array([0.5, 0.5]), np.array([])])
+        self.assertEqual(n, 1)
+        np.testing.assert_array_equal(names[0], codes[:3])
+        np.testing.assert_array_equal(mzs[0], self.mz)
+        np.testing.assert_array_equal(libs[0], self.own)
+        np.testing.assert_array_equal(names[1], named)          # decoded names carry no flag
+        self.assertEqual(names[2].size, 0)
+
+    def test_channel_unique_coeff_is_that_of_the_own_window(self):
+        plain = add_channel_unique_coeff(self.frame(False), spectra=self.spectra, plexDIA=True)
+        split = add_channel_unique_coeff(self.frame(True), spectra=self.spectra, plexDIA=True)
+        self.assertAlmostEqual(plain[QUANT_COL].iloc[0], 1000.0, places=6)
+        self.assertAlmostEqual(split[QUANT_COL].iloc[0], 1000.0, places=6)
+
+    def test_prescoring_refit_is_that_of_the_own_window(self):
+        from src.ms2_xchannel_lib import add_xchannel_features, CU_QUANT
+        kw = dict(spectra=self.spectra, isotope_correct=False)
+        plain = add_xchannel_features(self.frame(False), **kw)
+        split = add_xchannel_features(self.frame(True), **kw)
+        self.assertAlmostEqual(plain[CU_QUANT].iloc[0], 1000.0, places=6)
+        self.assertAlmostEqual(split[CU_QUANT].iloc[0], 1000.0, places=6)
+
+    def test_ms2_areas_are_those_of_the_own_window(self):
+        from src.ms2_common_apex import add_common_apex_coeff, COMMON_APEX_COLS
+        kw = dict(spectra=self.spectra, plexDIA=True, q_gate=None, isotope_correct=False)
+        plain = add_common_apex_coeff(self.frame(False), **kw)
+        split = add_common_apex_coeff(self.frame(True), **kw)
+        self.assertAlmostEqual(plain["coeff_Area"].iloc[0], 1700.0, places=6)
+        for c in COMMON_APEX_COLS:
+            self.assertAlmostEqual(split[c].iloc[0], plain[c].iloc[0], places=6)
 
 
 class TestGroupScopedMasks(unittest.TestCase):

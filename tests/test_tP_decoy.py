@@ -115,3 +115,18 @@ def test_fragstore_from_polars_reorders_rows():
     np.testing.assert_array_equal(fs[0], [3.0])
     np.testing.assert_array_equal(fs[1], [1.0])
     assert len(fs[2]) == 0            # a frame row with no list row
+
+
+def test_fragstore_leaves_out_the_split_window_peaks_of_the_window_above():
+    pl = pytest.importorskip("polars")
+    from src.ms2_unique_quant import WINDOW_ABOVE_FLAG as B
+    lf = pl.DataFrame({"__fdc_idx": [10, 11, 12, 13],
+                       "frag_mz": [[1.0, 1.5, 1.0], [2.0, 2.5], [3.0, 3.0], []],
+                       "frag_names": pl.Series([[7, 9, 7 | B], [8, 9], [5 | B, 5], []], dtype=pl.List(pl.Int32))})
+    fs = FragStore.from_polars(lf, "frag_mz", np.array([12, 10, 11, 13]), codes_col="frag_names")
+    np.testing.assert_array_equal(fs[0], [3.0])            # wherever the flagged peak sits in the list
+    np.testing.assert_array_equal(fs[1], [1.0, 1.5])
+    np.testing.assert_array_equal(fs[2], [2.0, 2.5])       # no flagged peak: as it was
+    assert len(fs[3]) == 0
+    # without the codes the lists are taken whole
+    np.testing.assert_array_equal(FragStore.from_polars(lf, "frag_mz", np.array([10]))[0], [1.0, 1.5, 1.0])

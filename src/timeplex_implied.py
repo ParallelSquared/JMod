@@ -66,15 +66,35 @@ class FragStore:
         return len(self.pos)
 
     @classmethod
-    def from_polars(cls, list_frame, col, frame_idx):
+    def from_polars(cls, list_frame, col, frame_idx, codes_col=None):
         """``list_frame``: polars frame with ``__fdc_idx`` and list column ``col``; ``frame_idx``: the frame's
-        ``__fdc_idx`` values in row order."""
+        ``__fdc_idx`` values in row order.
+
+        ``codes_col``: the list column of packed fragment codes, parallel to ``col``.  With it, the peaks a
+        --split_win fit predicted in the window above (ms2_unique_quant.WINDOW_ABOVE_FLAG) are left out: the
+        features built on these lists read the precursor's own window, where such a peak is its own-window
+        twin again (same fragment, same m/z)."""
         import pyarrow as pa
-        arr = list_frame[col].to_arrow()
-        if isinstance(arr, pa.ChunkedArray):
-            arr = arr.combine_chunks()
-        flat = arr.flatten().to_numpy(zero_copy_only=False).astype(np.float64)
-        lens = arr.value_lengths().fill_null(0).to_numpy(zero_copy_only=False)
+
+        def _flat(name):
+            a = list_frame[name].to_arrow()
+            if isinstance(a, pa.ChunkedArray):
+                a = a.combine_chunks()
+            return (a.flatten().to_numpy(zero_copy_only=False),
+                    a.value_lengths().fill_null(0).to_numpy(zero_copy_only=False))
+
+        flat, lens = _flat(col)
+        flat = flat.astype(np.float64)
+        if codes_col is not None and codes_col in list_frame.columns:
+            from src.ms2_unique_quant import WINDOW_ABOVE_FLAG
+            codes, code_lens = _flat(codes_col)
+            if len(codes) == len(flat) and np.array_equal(code_lens, lens):
+                own = (codes.astype(np.int64) & WINDOW_ABOVE_FLAG) == 0
+                if not own.all():
+                    ends = np.cumsum(lens).astype(np.int64)
+                    kept = np.concatenate([[0], np.cumsum(own)])
+                    lens = kept[ends] - kept[ends - lens]
+                    flat = flat[own]
         offs = np.concatenate([[0], np.cumsum(lens)]).astype(np.int64)
         idx = list_frame["__fdc_idx"].to_numpy()
         lut = np.full(int(max(idx.max(), np.max(frame_idx))) + 1, -1, dtype=np.int64)

@@ -259,6 +259,14 @@ def _central(vals, n):
     return v[c - n:c + n + 1]
 
 
+def ms1_area_radius():
+    """Scans either side of the voted apex that MS1_Area integrates: the MS1
+    fit window without the floor ms1_cor_channels adds for the channel FDR's
+    trace features (MIN_MS1_POINTS)."""
+    return (max(int(config.args.apex_jitter), int(config.args.additional_scans))
+            + int(config.args.plex_area_scan_radius))
+
+
 def area(x, apex_idx, area_radius=1):
     """Sum of ``x`` over the apex and ``area_radius`` scans on either side"""
     return np.sum(x[max(0, apex_idx-area_radius):apex_idx+area_radius+1])
@@ -665,10 +673,16 @@ def process_ms1_quant(dat, fdc, all_keys, group_p_corrs, group_ms1_traces, group
     # JD0311_re. Using it as the x axis multiplied each precursor's area by its
     # own local cycle length, injecting pure artifact spread between precursors
     # that has nothing to do with abundance (robust SD 1.203 -> 1.181).
-    # Integrate the whole extracted MS1 trace. _central also PARSES the
-    # ";"-joined trace strings into arrays, so it is still needed with n=None.
+    # Integrate the scans the MS1 fit quantifies: the voted apex and
+    # ms1_area_radius() scans either side (3 scans by default). ms1_cor_channels
+    # extracts at least MIN_MS1_POINTS scans, for the channel FDR's MS1 trace
+    # features; those extra scans are fitted, not quantified. Integrating the
+    # whole trace made MS1_Area about 1.7x larger than over the 3 scans, by a
+    # factor that depends on the peak shape. _central also PARSES the
+    # ";"-joined trace strings into arrays.
+    _n_area = ms1_area_radius()
     fdc["MS1_Area"] = [
-        float(np.trapz(_central(vals, None)))
+        float(np.trapz(_central(vals, _n_area)))
         for vals in fdc.all_ms1_iso0vals
     ]
 
@@ -1717,11 +1731,21 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
     def _frag_lists(frame):
         from src.timeplex_implied import FragStore
         if fdc_list_cols is not None and "__fdc_idx" in frame.columns:
-            _lc = fdc_list_cols.select(["__fdc_idx", "frag_mz", "frag_int"]).unique("__fdc_idx", keep="first",
-                                                                                    maintain_order=True)
+            _codes = ["frag_names"] if "frag_names" in fdc_list_cols.columns else []
+            _lc = fdc_list_cols.select(["__fdc_idx", "frag_mz", "frag_int"] + _codes).unique(
+                "__fdc_idx", keep="first", maintain_order=True)
             _ix = frame["__fdc_idx"].to_numpy()
-            return FragStore.from_polars(_lc, "frag_mz", _ix), FragStore.from_polars(_lc, "frag_int", _ix)
-        return FragStore.from_lists(list(frame["frag_mz"])), FragStore.from_lists(list(frame["frag_int"]))
+            # --split_win: without the peaks predicted in the window above
+            _cc = _codes[0] if _codes else None
+            return (FragStore.from_polars(_lc, "frag_mz", _ix, codes_col=_cc),
+                    FragStore.from_polars(_lc, "frag_int", _ix, codes_col=_cc))
+        _mz, _int = list(frame["frag_mz"]), list(frame["frag_int"])
+        if "frag_names" in frame.columns:
+            from src.ms2_unique_quant import own_window_fragments
+            _arr = lambda v, t: np.asarray(v if v is not None else [], dtype=t)
+            _, _mz, _int, _ = own_window_fragments([_arr(v, str) for v in frame["frag_names"]],
+                                                   [_arr(v, float) for v in _mz], [_arr(v, float) for v in _int])
+        return FragStore.from_lists(_mz), FragStore.from_lists(_int)
     _nproc = max(1, int(getattr(config.args, "threads", 1) or 1))
     try:
         _ms1_cap = float(ms1_tol) * 1e6       # JMod's optimised MS1 tolerance, ppm

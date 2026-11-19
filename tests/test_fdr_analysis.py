@@ -23,7 +23,7 @@ from src.utils.errors import JModError
 from src.fdr_analysis import (score_precursors, score_model, add_median_based_features, process_data,
                                compute_protein_FDR, id_counts, id_table_lines, report_id_counts, target_decoy_qvalues,
                                untag_prec_qvalues, fill_ms1_quant_gaps,
-                               area, walk_to_local_max, gauss_r2_joint, ms1_quality)
+                               area, walk_to_local_max, gauss_r2_joint, ms1_quality, ms1_area_radius, _central)
 
 def test_score_model_minimal_fixed():
     # 12 samples, 2 classes
@@ -496,6 +496,22 @@ def test_plex_area_sums_the_scan_radius_on_either_side_of_the_apex():
     assert area(x, 3, area_radius=2) == 2 + 5 + 9 + 4 + 3
     # The apex stays area_radius scans in from the edges
     assert walk_to_local_max(np.array([9, 5, 4, 3, 2.]), 2, area_radius=2) == 2
+
+
+def test_ms1_area_integrates_the_fitted_window_not_the_scans_added_for_the_trace_features(monkeypatch):
+    from src import config
+    for flag, value in (("apex_jitter", 0), ("additional_scans", 0), ("plex_area_scan_radius", 1)):
+        monkeypatch.setattr(config.args, flag, value, raising=False)
+    # 5 scans are extracted (channel_fdr.MIN_MS1_POINTS); the apex and one scan either side are integrated
+    assert ms1_area_radius() == 1
+    assert np.trapz(_central("1;4;9;5;2", ms1_area_radius())) == np.trapz([4, 9, 5.])
+    # a wider fit window is integrated whole
+    monkeypatch.setattr(config.args, "apex_jitter", 1, raising=False)
+    assert ms1_area_radius() == 2
+    assert np.trapz(_central("1;4;9;5;2", ms1_area_radius())) == np.trapz([1, 4, 9, 5, 2.])
+    monkeypatch.setattr(config.args, "apex_jitter", 0, raising=False)
+    monkeypatch.setattr(config.args, "plex_area_scan_radius", 2, raising=False)
+    assert ms1_area_radius() == 2
 
 
 SCANS = np.arange(100, 109)
