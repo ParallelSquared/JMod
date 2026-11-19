@@ -336,6 +336,26 @@ class TestEmpiricalFit:
         assert callable(emp_rt_spl)
         assert os.path.isdir(self.test_results_dir)
 
+    def test_ranks_on_the_column_given(self):
+        """A timeplex per-channel frame carries one score, not the PC1 features."""
+        os.makedirs(os.path.join(self.test_results_dir, "first_search"), exist_ok=True)
+        rng = np.random.default_rng(3)
+        N = 400
+        df = pd.DataFrame({"lib_rt": np.linspace(0, 100, N),
+                           "rt": np.linspace(0, 100, N) + rng.normal(0, 0.5, N),
+                           "hellinger_score": rng.uniform(0, 5, N)})
+        try:
+            cor_filter, emp_rt_spl, score_filter = empirical_fit(
+                df, self.test_results_dir, channel=0, min_ids=50, rank_col="hellinger_score")
+        except RuntimeError as e:
+            if "Optimal parameters not found" in str(e):
+                pytest.skip("")
+            raise
+        # the score-only selection is a cut on that column
+        assert 0 < score_filter.sum() < N
+        assert df.hellinger_score[score_filter].min() > df.hellinger_score[~score_filter].max()
+        assert score_filter.sum() >= cor_filter.sum()
+
 class TestTimeplexPairNnGate:
     @staticmethod
     def _clean_frame(n=400, gaps=(3.0, 2.4), noise=0.2, seed=0):

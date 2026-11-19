@@ -25,6 +25,7 @@ from src.elution_analysis import (
     _find_adjacent_clusters,
     _compute_scan_gap_mode,
     calculate_elution_width,
+    select_timeplex_alignment_set,
 )
 
 
@@ -221,3 +222,56 @@ class TestCalculateElutionWidth:
         fwhm, sigma, result_df = calculate_elution_width(df)
         assert fwhm > 0
         assert sigma > 0
+
+
+class TestSelectTimeplexAlignmentSet:
+    """Three time channels: every peptide elutes three times, 5 min apart."""
+
+    K = 3
+    RT_GAP = 1.0
+
+    @classmethod
+    def _frame(cls, n_peptides=40, n_noise=5):
+        """Each peptide has one row per elution. `n_noise` peptides also have a
+        stray hit elsewhere, which matches few library ions: it scores highest on
+        `scribe_score` (matched ions only) and lowest on `hellinger_score` (a
+        missing ion costs)."""
+        rng = np.random.default_rng(0)
+        rows = []
+        for i in range(n_peptides):
+            start = 10.0 + i
+            for k in range(cls.K):
+                rows.append((f"PEP{i}", start + 5.0 * k, rng.uniform(1, 2), rng.uniform(1, 2), 1e6))
+            if i < n_noise:
+                rows.append((f"PEP{i}", start + 2.5, 25.0, -5.0, 1e3))
+        seq, rt, scribe, hellinger, ms1 = zip(*rows)
+        return pl.DataFrame({"file_id": [1] * len(rows), "stripped_seq": seq, "rt": rt,
+                             "scribe_score": scribe, "hellinger_score": hellinger,
+                             "closest_peak_intensity_ms1": ms1})
+
+    def test_one_apex_per_peptide_and_channel(self):
+        apex, cut, n_pep = select_timeplex_alignment_set(self._frame(n_noise=0), self.K, self.RT_GAP)
+        assert n_pep == apex["stripped_seq"].n_unique()
+        assert apex.height == n_pep * self.K
+        assert sorted(apex["channel"].unique().to_list()) == [0, 1, 2]
+        # channels are in elution order
+        first = apex.filter(pl.col("stripped_seq") == "PEP7").sort("channel")
+        assert first["rt"].to_list() == sorted(first["rt"].to_list())
+
+    def test_the_cut_is_on_the_score_column_given(self):
+        df = self._frame()
+        noisy = {f"PEP{i}" for i in range(5)}
+        stray = pl.col("closest_peak_intensity_ms1") == 1e3
+        # on scribe_score no cut removes a stray hit: its peptide is left out (four
+        # elutions) or comes through with the stray hit as one of its three
+        apex_s, _, n_s = select_timeplex_alignment_set(df, self.K, self.RT_GAP)
+        kept_noisy = noisy & set(apex_s["stripped_seq"].to_list())
+        assert set(apex_s.filter(stray)["stripped_seq"].to_list()) == kept_noisy
+        # on hellinger_score the stray hits are the first rows cut: more peptides
+        # come through, none of them with a stray hit
+        apex_h, cut_h, n_h = select_timeplex_alignment_set(df, self.K, self.RT_GAP,
+                                                           score_col="hellinger_score")
+        assert n_h > n_s
+        assert noisy & set(apex_h["stripped_seq"].to_list())
+        assert apex_h.filter(stray).height == 0
+        assert (apex_h["hellinger_score"] >= cut_h).all()

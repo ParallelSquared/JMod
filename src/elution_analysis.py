@@ -454,10 +454,10 @@ def _count_exactly_k(df: pl.DataFrame, K: int, rt_gap: float, group_cols) -> int
 
 
 def select_timeplex_alignment_set(df: pl.DataFrame, K: int, rt_gap: float,
-                                  scribe_percentiles=None):
+                                  scribe_percentiles=None, score_col: str = 'scribe_score'):
     """Build the timeplex RT-alignment input set, fully vectorized.
 
-    Sweeps scribe-score cutoffs and picks the one that **maximizes the number of
+    Sweeps cutoffs on ``score_col`` and picks the one that **maximizes the number of
     peptides seen in exactly K RT clusters** (K = n_timeplex). At that cutoff it
     RT-clusters the surviving rows, takes the **apex** (max MS1 intensity) of each
     cluster, keeps peptides with exactly K clusters, and assigns ``channel`` 0..K-1
@@ -466,7 +466,7 @@ def select_timeplex_alignment_set(df: pl.DataFrame, K: int, rt_gap: float,
     Replaces the slow scan-adjacency collapse + scribe filter + completeness
     assignment on the timeplex path only.
 
-    Required columns: ``file_id, stripped_seq, rt, scribe_score,
+    Required columns: ``file_id, stripped_seq, rt, <score_col>,
     closest_peak_intensity_ms1`` (all original columns are preserved on output).
 
     Returns
@@ -474,7 +474,7 @@ def select_timeplex_alignment_set(df: pl.DataFrame, K: int, rt_gap: float,
     apex : pl.DataFrame
         One apex row per (peptide, channel), with an added ``channel`` column.
     cutoff : float
-        The chosen scribe-score cutoff.
+        The chosen cutoff on ``score_col``.
     n_pep : int
         Number of peptides with exactly K clusters at that cutoff.
     """
@@ -501,17 +501,17 @@ def select_timeplex_alignment_set(df: pl.DataFrame, K: int, rt_gap: float,
         scribe_percentiles = [95, 90, 80, 70, 60,
                               50, 40, 30, 25, 20, 15, 12.5, 10, 8, 6.25, 5]
     group_cols = ('file_id', 'stripped_seq')
-    scribe = df['scribe_score'].to_numpy()
+    scribe = df[score_col].to_numpy()
 
     best_cut, best_n, best_p = None, -1, None
     for p in scribe_percentiles:
         cut = float(np.quantile(scribe, 1 - p / 100))
-        n_k = _count_exactly_k(df.filter(pl.col('scribe_score') >= cut), K, rt_gap, group_cols)
+        n_k = _count_exactly_k(df.filter(pl.col(score_col) >= cut), K, rt_gap, group_cols)
         if n_k > best_n:
             best_cut, best_n, best_p = cut, n_k, p
 
     # build the apex set at the chosen cutoff
-    sel = df.filter(pl.col('scribe_score') >= best_cut)
+    sel = df.filter(pl.col(score_col) >= best_cut)
     sel = sel.with_columns(pl.col('closest_peak_intensity_ms1').fill_null(0.0).alias('__ms1i'))
     sel = rt_cluster_ids(sel, group_cols, rt_gap)
     apex = (sel.sort('__ms1i', descending=True)

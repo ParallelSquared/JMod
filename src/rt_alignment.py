@@ -1006,7 +1006,7 @@ def process_prelim_search(fit_outputs,
 
     return output_df, all_output_df, id_keys, feature_mzs
 
-def empirical_fit(output_df, results_folder=None, channel=None, min_ids=800):
+def empirical_fit(output_df, results_folder=None, channel=None, min_ids=800, rank_col=None):
     """
     Filter data by confidence then fit LOWESS to empirical RT
 
@@ -1026,6 +1026,9 @@ def empirical_fit(output_df, results_folder=None, channel=None, min_ids=800):
         Timeplex channel index. When set, it is appended to the diagnostic plot
         filenames so the per-channel calls (one per timeplex channel) do not
         overwrite each other. ``None`` keeps the original non-timeplex filenames.
+    rank_col : str, optional
+        Column to rank the IDs on. ``None`` ranks on PC1 over the first search's
+        quality features; the timeplex per-channel caller passes its own score.
 
     Returns
     -------
@@ -1042,13 +1045,13 @@ def empirical_fit(output_df, results_folder=None, channel=None, min_ids=800):
     sfx = "" if channel is None else f"_ch{channel}"
 
     # Rank on PC1 over every quality feature the first search computed.  The
-    # timeplex per-channel frames (fit_timeplex_channels) carry the scribe score
-    # alone, and are ranked on it.
+    # timeplex per-channel frames (fit_timeplex_channels) are ranked on the one
+    # score they carry (TIMEPLEX_RANK_SCORE).
     import src.quality_pca as quality_pca
-    if all(c in output_df.columns for c, _ in quality_pca.FIRST_SEARCH_FEATURES):
-        pc1 = quality_pca.first_search_pc1(output_df)
+    if rank_col is not None:
+        pc1 = output_df[rank_col].to_numpy(dtype=float)
     else:
-        pc1 = output_df["scribe_score"].to_numpy(dtype=float)
+        pc1 = quality_pca.first_search_pc1(output_df)
 
     for feature_percentile in range(20, 100, 5):
 
@@ -3619,6 +3622,15 @@ def enforce_min_channel_offset_matrix(irt, rt_matrix, min_offset, trend_rows=Non
     return m, n_fixed
 
 
+# The first-search score the timeplex alignment is selected and ranked on.  The
+# per-channel timeplex fit was built and tuned on the score that was called the
+# "scribe score" up to v2.0.0: normalized to sum 1 first, summed over every library
+# ion, so a missing ion costs.  That formula is hellinger_score now; scribe_score is
+# the published Scribe score (matched ions only), which ranks sparse matches at the
+# top and gives a noisier alignment set on plexDIA x timeplex runs.
+TIMEPLEX_RANK_SCORE = "hellinger_score"
+
+
 def fit_timeplex_channels(output_df, n_timeplex, results_folder=None):
     """
     Align timeplex channels by fitting each channel's iRT->RT curve INDEPENDENTLY,
@@ -3637,7 +3649,7 @@ def fit_timeplex_channels(output_df, n_timeplex, results_folder=None):
     ----------
     output_df : pandas.DataFrame
         Gated, channel-assigned first-search apexes with columns: scribe_score,
-        lib_rt, rt, mz, relative_error_ms1, stripped_seq, channel.
+        TIMEPLEX_RANK_SCORE, lib_rt, rt, mz, relative_error_ms1, stripped_seq, channel.
     n_timeplex : int
         Number of channels K (>= 2).
 
@@ -3674,7 +3686,7 @@ def fit_timeplex_channels(output_df, n_timeplex, results_folder=None):
     resid_parts = []                 # per-channel residuals, aligned to keep_frames
     for k in range(K):
         in_channel = channel == k    # boolean mask: apex rows assigned to channel k
-        ch_df = kept.loc[in_channel, ["lib_rt", "rt", "scribe_score",
+        ch_df = kept.loc[in_channel, ["lib_rt", "rt", "scribe_score", TIMEPLEX_RANK_SCORE,
                                       "stripped_seq", "mz",
                                       "relative_error_ms1"]].reset_index(drop=True)
         if len(ch_df) < 10:
@@ -3685,7 +3697,8 @@ def fit_timeplex_channels(output_df, n_timeplex, results_folder=None):
         # inheriting the whole-set 800 floor would break the sweep at the most
         # lenient cutoff (or immediately) for normal channel sizes.
         cor_filter, f_k, _scribe_k = empirical_fit(ch_df, results_folder=results_folder,
-                                        channel=k, min_ids=max(100, 800 // K))
+                                        channel=k, min_ids=max(100, 800 // K),
+                                        rank_col=TIMEPLEX_RANK_SCORE)
         rt_spls[k] = f_k
 
         surv = ch_df.loc[cor_filter].copy()
@@ -3812,8 +3825,9 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,mz_tol,runState,ms1=False,result
                             f"{_sub['stripped_seq'].nunique():,} unique; cumulative {len(_cum):,}")
     except Exception as _e:
         logger.warning(f'rank diag failed: {_e}')
-    apex_pl, scribe_cut, n_pep = select_timeplex_alignment_set(output_df, n_timeplex, rt_gap)
-    logger.info(f"Timeplex alignment set: scribe >= {scribe_cut:.4f}, {n_pep} peptides "
+    apex_pl, scribe_cut, n_pep = select_timeplex_alignment_set(output_df, n_timeplex, rt_gap,
+                                                               score_col=TIMEPLEX_RANK_SCORE)
+    logger.info(f"Timeplex alignment set: {TIMEPLEX_RANK_SCORE} >= {scribe_cut:.4f}, {n_pep} peptides "
                 f"x {n_timeplex} channels = {apex_pl.height} IDs (RT gap {rt_gap:.4f})")
 
     output_df = apex_pl.sort("rt").to_pandas().reset_index(drop=True)
