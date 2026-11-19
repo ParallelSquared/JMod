@@ -31,6 +31,8 @@ from src.utils.set_seeds import set_seeds
 from src.models.spec_lib import spec_lib
 from src.spectral_fitting import fit_to_lib2
 from src.rt_alignment import MZRTfit, MZRTfit_timeplex, aligned_library_im
+from src.rt_alignment import (RT_PER_CHANNEL_TOL, correct_ms1_peaks_by_intensity,
+                              enforce_min_channel_offset_matrix, min_time_offset)
 from src.utils.misc_functions import datestamped
 import polars as pl
 import pyarrow.parquet as pq
@@ -561,44 +563,36 @@ def process_run(runState, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, res
     logger.info(f"Results will be saved to {os.path.abspath(runState.results_folder)}")
     DIAspectra = _load_spectra(mzml_file, bruker_sdk_path)
 
-    funcs, target_iRT, rt_models_data, im_spl, elution_fwhm, vote_sigma = first_search(
-        DIAspectra, spectrumLibrary, mass_tag, SILAC, runState.results_folder, runState)
+    # --ms2_auto_calib sets the MS2 tolerance (--ppm) from this run's own fragment
+    # errors (calibrate_spectra); the next run starts again from the given value
+    _given_ppm = config.args.ppm
+    try:
+        funcs, target_iRT, rt_models_data, im_spl, elution_fwhm, vote_sigma = first_search(
+            DIAspectra, spectrumLibrary, mass_tag, SILAC, runState.results_folder, runState)
 
-    # On timeplex this is a per-channel copy of the library; otherwise it is the
-    # shared library itself - unchanged (calibration is in rt_mz, there is also in_window mask).
-    # The shared library stays untouched for the next run.
-    searchLibrary, rt_mz, in_window = calibrate_library(
-        spectrumLibrary, funcs, target_iRT, rt_models_data, im_spl,
-        DIAspectra.ms2scans, runState)
-    del funcs, target_iRT, rt_models_data, im_spl
+        # On timeplex this is a per-channel copy of the library; otherwise it is the
+        # shared library itself - unchanged (calibration is in rt_mz, there is also in_window mask).
+        # The shared library stays untouched for the next run.
+        searchLibrary, rt_mz, in_window, rt_tol_row = calibrate_library(
+            spectrumLibrary, funcs, target_iRT, rt_models_data, im_spl,
+            DIAspectra.ms2scans, runState)
 
-    decoylib_search_path = main_search(DIAspectra, searchLibrary, rt_mz, in_window,
-                                       runState.results_folder, runState, mass_tag=mass_tag)
-    del rt_mz, in_window
-    gc.collect()
+        # The observed peaks, corrected from what the first search measured
+        calibrate_spectra(DIAspectra, funcs, spectrumLibrary, runState)
+        del funcs, target_iRT, rt_models_data, im_spl
 
-    score_and_report(decoylib_search_path, DIAspectra, searchLibrary,
-                     mass_tag, SILAC, elution_fwhm, vote_sigma, runState)
-    del searchLibrary, DIAspectra
-    gc.collect()
+        decoylib_search_path = main_search(DIAspectra, searchLibrary, rt_mz, in_window,
+                                           runState.results_folder, runState, mass_tag=mass_tag,
+                                           rt_tol_row=rt_tol_row)
+        del rt_mz, in_window, rt_tol_row
+        gc.collect()
 
-
-def _load_features(mzml_file):
-    """Dinosaur/biosaur2 MS1 features for the timeplex first search.
-
-    Reads <file>.features.tsv next to the data file, running biosaur2 to make it
-    when it is missing.  Returns None when --use_features is off.
-    """
-    if not config.args.use_features:
-        logger.info("Not using features")
-        return None
-    spec_file_name = mzml_file.split("/")[-1].rsplit(".",1)[0]
-    feature_path = os.path.dirname(mzml_file)+"/"+spec_file_name+".features.tsv" #TODO this breaks if you run from cd
-    if not os.path.exists(feature_path):
-        logger.info("Dinosaur feature file not found, running biosaur2")
-        subprocess.run(["biosaur2", mzml_file], check=True)
-    logger.info("Loading Dinosaur features")
-    return pd.read_csv(feature_path,delimiter="\t")
+        score_and_report(decoylib_search_path, DIAspectra, searchLibrary,
+                         mass_tag, SILAC, elution_fwhm, vote_sigma, runState)
+        del searchLibrary, DIAspectra
+        gc.collect()
+    finally:
+        config.args.ppm = _given_ppm
 
 
 def _create_results_folder(mzml_file, results_parent):
@@ -656,6 +650,15 @@ def _load_spectra(mzml_file, bruker_sdk_path):
     """Load the run's spectra; with --test_mode, keep only the test RT/m/z range."""
     DIAspectra=file_reader.loadSpectra(mzml_file, bruker_sdk_path=bruker_sdk_path)
 
+    # --ms2_ppm_shift: a constant MS2 m/z shift (superseded by --ms2_auto_calib)
+    _ms2_shift = float(getattr(config.args, "ms2_ppm_shift", 0.0) or 0.0)
+    if _ms2_shift != 0.0:
+        for _s in DIAspectra.ms2scans:
+            _s.mz = np.ascontiguousarray(np.asarray(_s.mz, dtype=np.float64) * (1.0 - _ms2_shift * 1e-6),
+                                         dtype=_s.mz.dtype)
+        logger.info(f"--ms2_ppm_shift: MS2 peak m/z recalibrated by {-_ms2_shift:+.2f} ppm "
+                    f"({len(DIAspectra.ms2scans):,} scans)")
+
     if config.args.test_mode:
         logger.info(f"Running in test mode with RT range: {config.args.test_rt_min}-{config.args.test_rt_max}, m/z range: {config.args.test_mz_min}-{config.args.test_mz_max}")
 
@@ -667,8 +670,20 @@ def _load_spectra(mzml_file, bruker_sdk_path):
                 filtered_ms2_scans.append(scan)
 
         logger.info(f"Selected {len(filtered_ms2_scans)} out of {len(DIAspectra.ms2scans)} MS2 scans for test mode")
+        # Keep the scan lookups (ms2_by_id, scan_pos, ms2_to_ms1_map) in step with the trimmed MS2 list:
+        # --ms2_auto_calib and the cross-channel features index MS2 scans through them, and stale positions
+        # raised IndexError (or pointed at the wrong scan) in test mode.
+        _old_pos = {id(s): i for i, s in enumerate(DIAspectra.ms2scans)}
+        _new_pos = {_old_pos[id(s)]: j for j, s in enumerate(filtered_ms2_scans)}
         DIAspectra.ms2scans = filtered_ms2_scans
         del filtered_ms2_scans
+        if getattr(DIAspectra, "ms2_by_id", None) is not None:
+            DIAspectra.ms2_by_id = {k: _new_pos[i] for k, i in DIAspectra.ms2_by_id.items() if i in _new_pos}
+        if getattr(DIAspectra, "scan_pos", None) is not None:
+            DIAspectra.scan_pos = {k: (v if v[0] != 2 else [2, _new_pos[v[1]]])
+                                   for k, v in DIAspectra.scan_pos.items() if v[0] != 2 or v[1] in _new_pos}
+        if hasattr(DIAspectra, "build_ms2_to_ms1_map"):
+            DIAspectra.build_ms2_to_ms1_map()
     return DIAspectra
 
 
@@ -867,11 +882,16 @@ def first_search(DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder_pa
     IM alignments and each target's aligned iRT, then re-bands the MS2 spectra
     on the fitted IM precision.  Reads the library but does not change it;
     calibrate_library applies the result.  Sets the fitted tolerances on *runState*
-    (opt_rt_tol, opt_ms1_tol, opt_im_precision, opt_im_accuracy).
+    (opt_rt_tol, opt_ms1_tol, opt_im_precision, opt_im_accuracy), and what the
+    later steps take from the first search: the confident PSMs for
+    --ms2_auto_calib (ms2_calib_psms) and, on timeplex, each time channel's RT
+    window and narrow sigma (rt_per_ch_boundary, rt_narrow_sigmas).
 
     Returns (funcs, target_iRT, rt_models_data, im_spl, elution_fwhm, vote_sigma).
-    ``funcs`` starts with the RT spline (one per time channel on timeplex) and
-    the m/z function; ``target_iRT`` holds the aligned iRT of every target,
+    ``funcs`` is the RT model (one per time channel on timeplex: an iRT -> RT
+    curve, or a {sequence: RT} dict where fine-tuning won), the m/z function and
+    the intensity-dependent MS1 m/z error fit (or None); ``target_iRT`` holds the
+    aligned iRT of every target,
     indexed like the library; ``rt_models_data`` is None unless decoy RTs are
     to be predicted; ``im_spl`` maps library IM to observed 1/K0, or is None
     when no IM alignment was fitted.
@@ -881,12 +901,31 @@ def first_search(DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder_pa
 
     target_view = spectrumLibrary.monoisotopic_targets()
 
+    # Set by the first search where they apply (see RunState)
+    runState.ms2_calib_psms = None
+    runState.rt_per_ch_boundary = None
+    runState.rt_narrow_sigmas = None
+    runState.rt_tol_curves = None
+
+    if getattr(config.args, "lib_int_tune", False):
+        logger.warning("--lib_int_tune is not available in this version (the library is prepared "
+                       "once, before any run is searched); ignored")
+
+    if config.args.reqminTimeOffset and not (config.args.timeplex
+                                             and config.args.num_timeplex >= 2):
+        logger.warning("--reqminTimeOffset only applies to timePlex runs "
+                       "(--timeplex --num_timeplex >= 2); ignored")
+    elif not config.args.reqminTimeOffset and config.args.minTimeOffset != 0.5:
+        logger.warning(f"--minTimeOffset {config.args.minTimeOffset} is ignored without "
+                       f"--reqminTimeOffset")
+
     if config.args.timeplex:
-        # Only the timeplex first search uses MS1 features: it starts from them
-        dino_features = _load_features(runState.file_name.replace("\\","/"))
-        funcs, updated_targets, elution_fwhm = MZRTfit_timeplex(DIAspectra, target_view, dino_features, (config.args.ppm * 1e-6), results_folder=results_folder_path,
-                                        ms2=config.args.ms2_align, runState=runState)
-        del dino_features
+        funcs, updated_targets, elution_fwhm = MZRTfit_timeplex(
+            DIAspectra, target_view, (config.args.ppm * 1e-6), runState,
+            results_folder=results_folder_path,
+            ms2=config.args.ms2_align,
+            mass_tag=mass_tag, SILAC=SILAC,
+        )
         # Timeplex path doesn't compute elution SD yet — use the historical default.
         vote_sigma = 1.0
         rt_models_data = None
@@ -939,12 +978,17 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_spl
       run's observed coordinates.
     - in_window: the entries some isolation window of this run can select;
       main_search leaves the rest out of the fragment index.
+    - rt_tol_row: each row's own RT window, or None for the one window
+      runState.opt_rt_tol.  On timeplex every time channel has its own window
+      and opt_rt_tol becomes the widest (the coarse lookup).
     - runState.target_decoy_ratio: targets over decoys among those entries.
 
     Timeplex searches the library once per time channel, so on that path the
-    returned library is a new per-channel store, not the one passed in.
+    returned library is a new per-channel store, not the one passed in.  With
+    --tP_decoy_channel it has one more channel, the tP_decoy channel
+    (src/tP_decoy.py), after the real ones.
 
-    Returns (spectrumLibrary, rt_mz, in_window).
+    Returns (spectrumLibrary, rt_mz, in_window, rt_tol_row).
     """
     n_entries = len(spectrumLibrary)
     n_targets = spectrumLibrary.n_targets
@@ -956,26 +1000,91 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_spl
     has_parent = parents >= 0
     iRT[n_targets:][has_parent] = iRT[parents[has_parent]]
 
+    rt_tol_row = None    # one window (runState.opt_rt_tol) unless set below
+
     if config.args.timeplex:
         rt_spls,mz_func = funcs[:2]
+        K = len(rt_spls)
+
+        # Each entry's search RT in every time channel
+        per_ch = _per_channel_rts(spectrumLibrary, rt_spls, iRT)
+
+        # --decoy_rt shuffle: each decoy takes the per-channel search RTs of a randomly drawn target
+        # instead of its parent's. Pinned to its parent, a decoy shares the parent's precursor m/z AND
+        # elution, so when the parent is really present the decoy sits on its MS1 envelope and shared
+        # fragments and scores above a typical false target (JD0483: top-1% decoys 2.6x enriched for
+        # present parents; entrapment false targets reach that tail at 0.57x the decoy rate).
+        if getattr(config.args, "decoy_rt", "parent") == "shuffle":
+            _draw = np.random.default_rng(0).integers(0, n_targets, size=n_entries - n_targets)
+            per_ch[n_targets:] = per_ch[_draw]
+            iRT[n_targets:] = iRT[_draw]
+            logger.info(f"--decoy_rt shuffle: {n_entries - n_targets:,} decoys given the search RTs of random targets")
+
+        # --reqminTimeOffset: hold every entry's channels >= minTimeOffset apart. The
+        # empirical curves are already separated in MZRTfit_timeplex; this also covers
+        # channels that chose the fine-tuned {seq: RT} model.
+        _mto = min_time_offset()
+        if _mto is not None:
+            per_ch, _n_fixed = enforce_min_channel_offset_matrix(
+                iRT, per_ch, _mto, trend_rows=slice(0, n_targets))
+            logger.info(f"minTimeOffset {_mto:g} min: search RTs moved per channel "
+                        f"{_n_fixed} of {n_entries:,} entries; min adjacent gap now "
+                        f"{np.nanmin(np.diff(per_ch, axis=1)):.3f} min")
+
+        # --tP_decoy_channel: a tP_decoy time channel one local channel-spacing BEFORE channel 0 (channel 0's
+        # curve shifted down by the ch0->ch1 gap), searched with the same library and channel 0's window.
+        # Nothing elutes there, so every hit in it is false (see src/tP_decoy.py).
+        if getattr(config.args, "tP_decoy_channel", False) and K >= 2:
+            per_ch = np.column_stack([per_ch, per_ch[:, 0] - (per_ch[:, 1] - per_ch[:, 0])])
+            K += 1
+            if runState.rt_per_ch_boundary:
+                runState.rt_per_ch_boundary = list(runState.rt_per_ch_boundary) + [runState.rt_per_ch_boundary[0]]
+            if runState.rt_narrow_sigmas:
+                runState.rt_narrow_sigmas = list(runState.rt_narrow_sigmas) + [runState.rt_narrow_sigmas[0]]
+            logger.info(f"--tP_decoy_channel: tP_decoy time channel {K - 1} at channel 0 minus the local "
+                        f"ch0->ch1 gap (median {np.nanmedian(per_ch[:, 1] - per_ch[:, 0]):.2f} min)")
 
         plex_lib = {}
         rt_mz = []
-        for idx in range(len(rt_spls)):
+        _lib_mz = mz_func(spectrumLibrary.prec_mz, iRT)
+        for idx in range(K):
             for key in spectrumLibrary:
                 plex_lib[key+(idx,)] = spectrumLibrary[key]
-            rt_mz.append(np.column_stack([rt_spls[idx](iRT), mz_func(spectrumLibrary.prec_mz, iRT)]))
+            rt_mz.append(np.column_stack([per_ch[:, idx], _lib_mz]))
         rt_mz = np.concatenate(rt_mz)
         # Column 2 as in the standard path.  This path replicates the library once
         # per plex, so the aligned IM has to be tiled to match row-for-row.
         _plex_im = aligned_library_im(spectrumLibrary, im_spl)
-        rt_mz = np.column_stack([rt_mz, np.tile(_plex_im, len(rt_spls))])
+        rt_mz = np.column_stack([rt_mz, np.tile(_plex_im, K)])
+
+        # Per-channel RT windows. rt_mz is stacked channel-block by channel-block
+        # (n_entries rows each), so a row's channel is row // n_entries and the tolerance
+        # array is just each channel's boundary repeated over its own block.
+        _pcb = runState.rt_per_ch_boundary
+        if RT_PER_CHANNEL_TOL and _pcb and len(_pcb) == K:
+            rt_tol_row = np.repeat(np.asarray(_pcb, dtype=float), n_entries)
+            runState.opt_rt_tol = round(float(max(_pcb)), 5)   # coarse superset for lookup
+            logger.info(f"Per-channel RT tolerance ON: {[round(b,3) for b in _pcb]} "
+                        f"(coarse lookup window {runState.opt_rt_tol:.3f})")
+        # JMOD_RT_TOL_DYNAMIC: each entry's window at its own predicted RT in that channel
+        _curves = runState.rt_tol_curves
+        if _curves is not None and len(_curves) == K:
+            rt_tol_row = np.concatenate([np.interp(per_ch[:, k], _curves[k][0], _curves[k][1]) for k in range(K)])
+            runState.opt_rt_tol = float(np.nanmax(rt_tol_row))
+            logger.info(f"JMOD_RT_TOL_DYNAMIC: per-entry windows {np.nanpercentile(rt_tol_row, 5):.3f}-"
+                        f"{np.nanpercentile(rt_tol_row, 95):.3f} min (5-95%), coarse lookup {runState.opt_rt_tol:.3f}")
+        del per_ch, _lib_mz
 
         from src.models.spec_lib.library_store import SpectrumLibraryStore
         search_library = SpectrumLibraryStore.from_dict(plex_lib)
         del plex_lib
 
     else:
+        if getattr(config.args, "decoy_rt", "parent") == "shuffle":
+            _draw = np.random.default_rng(0).integers(0, n_targets, size=n_entries - n_targets)
+            iRT[n_targets:] = iRT[_draw]
+            logger.info(f"--decoy_rt shuffle: {len(_draw):,} decoys given the iRT of random targets")
+
         # Predict independent RTs for decoy sequences using CNN
         if config.args.predict_decoys and rt_models_data is not None:
             models, convertor = rt_models_data
@@ -1000,6 +1109,12 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_spl
         # Apply decoy m/z offset to decoy entries
         rt_mz[n_targets:, 1] -= config.decoy_mz_offset
         search_library = spectrumLibrary
+        _curves = runState.rt_tol_curves
+        if _curves is not None and len(_curves) == 1:
+            rt_tol_row = np.interp(rt_mz[:, 0], _curves[0][0], _curves[0][1])
+            runState.opt_rt_tol = float(np.nanmax(rt_tol_row))
+            logger.info(f"JMOD_RT_TOL_DYNAMIC: per-entry windows {np.nanpercentile(rt_tol_row, 5):.3f}-"
+                        f"{np.nanpercentile(rt_tol_row, 95):.3f} min (5-95%), coarse lookup {runState.opt_rt_tol:.3f}")
 
     del iRT
 
@@ -1034,11 +1149,120 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_spl
     logger.info(f"Searchable: {n_t} targets, {n_d} decoys "
                 f"(ratio={runState.target_decoy_ratio:.4f})")
 
-    return search_library, rt_mz, in_window
+    return search_library, rt_mz, in_window, rt_tol_row
 
 
-def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_path, runState, mass_tag=None):
+def _per_channel_rts(spectrumLibrary, rt_spls, iRT):
+    """Each library entry's search RT in every time channel, as (entries, channels).
+
+    The empirical-vs-fine-tuned choice is made PER TIME CHANNEL, so *rt_spls* can
+    be mixed: an iRT -> RT curve is evaluated on *iRT* (where each decoy already
+    carries its parent's value), and a {sequence: RT} dict is looked up by the
+    target's sequence, each decoy taking its parent target's RT.  Either way
+    decoys stay co-located with their targets for FDR.
+    """
+    n_entries = len(spectrumLibrary)
+    n_targets = spectrumLibrary.n_targets
+    parents = spectrumLibrary.parent_idx[n_targets:]
+    has_parent = parents >= 0
+    per_ch = np.full((n_entries, len(rt_spls)), np.nan)
+    target_seqs = None
+    for k, rt_model in enumerate(rt_spls):
+        if callable(rt_model):
+            per_ch[:, k] = rt_model(iRT)
+        else:
+            if target_seqs is None:
+                target_seqs = [spectrumLibrary.seq[i] for i in range(n_targets)]
+            per_ch[:n_targets, k] = [rt_model[seq] for seq in target_seqs]
+            per_ch[n_targets:, k][has_parent] = per_ch[parents[has_parent], k]
+    return per_ch
+
+
+def calibrate_spectra(DIAspectra, funcs, spectrumLibrary, runState):
+    """Correct this run's observed peaks from what the first search measured.
+
+    - MS1: the intensity-dependent m/z error (the third of *funcs*) is removed
+      from every MS1 peak.
+    - MS2 (--ms2_auto_calib): the fragment m/z error is measured on the
+      confident first-search PSMs and every MS2 peak is moved by it
+      (src/ms2_calibration.py).  With --ms2_tol_mode intensity / intensity_mz the
+      per-peak windows it learns go to runState.ms2_tol_curve, for the spectral
+      fit, and --ppm becomes their median for every single-tolerance use in this
+      run (process_run restores it afterwards).
+
+    Sets runState.ms2_tol_curve and runState.ms2_merge_ppm (None without
+    per-peak windows) and releases runState.ms2_calib_psms.
+    """
+    ## Remove intensity-dependent m/z error from observed MS1 peaks
+    if len(funcs) > 2 and funcs[2] is not None:
+        correct_ms1_peaks_by_intensity(DIAspectra.ms1scans, funcs[2])
+
+    runState.ms2_tol_curve = None          # per-peak windows (--ms2_tol_mode intensity / intensity_mz)
+    runState.ms2_merge_ppm = None
+    psms = runState.ms2_calib_psms
+    runState.ms2_calib_psms = None
+    _mode = getattr(config.args, "ms2_tol_mode", "fixed")
+    if not getattr(config.args, "ms2_auto_calib", False):
+        if _mode != "fixed":
+            logger.warning("--ms2_tol_mode intensity / intensity_mz needs --ms2_auto_calib; using fixed --ppm")
+        return
+    if DIAspectra.has_ion_mobility:
+        logger.info("--ms2_auto_calib is not available for ion-mobility data: MS2 left uncalibrated, fixed --ppm")
+        return
+    if psms is None:
+        logger.warning("--ms2_auto_calib: no first-search PSMs kept; MS2 left uncalibrated")
+        return
+
+    from src.ms2_calibration import calibrate_ms2, annotate_peak_windows
+    _cal = calibrate_ms2(DIAspectra, psms, spectrumLibrary, runState.results_folder,
+                         tol_cov=float(getattr(config.args, "ms2_tol_cov", 0.99)),
+                         tol_mz_beta=((lambda b: b if str(b).lower() == "auto" else float(b))(
+                                          getattr(config.args, "ms2_tol_mz_beta", 0.5))
+                                      if _mode == "intensity_mz" else None),
+                         spectra_path=runState.file_name.replace("\\","/"))
+    del psms
+    _k = float(getattr(config.args, "ms2_tol_sd", 0.0) or 0.0)
+    if _k > 0 and _cal is not None and np.isfinite(getattr(_cal, "tol_sigma", np.nan)):
+        logger.info(f"--ms2_tol_sd {_k:g}: MS2 tolerance {config.args.ppm:g} -> "
+                    f"{_k * _cal.tol_sigma:.2f} ppm ({_k:g} x {_cal.tol_sigma:.2f})")
+        config.args.ppm = _k * _cal.tol_sigma
+    if _mode not in ("intensity", "intensity_mz"):
+        return
+    if _cal is None or getattr(_cal, "tol_curve", None) is None:
+        logger.warning(f"--ms2_tol_mode {_mode}: no tolerance curve learned; using fixed --ppm")
+        return
+
+    _c = runState.ms2_tol_curve = _cal.tol_curve
+    logger.info(f"--ms2_tol_mode {_mode}: per-peak MS2 windows {_c[1].min():.2f}-{_c[1].max():.2f} ppm"
+                + (f" at m/z {_c[2]:.0f}, x (m/z / {_c[2]:.0f})^{_c[3]:g}" if _c[3] else "")
+                + f", clipped to [{_c[4]:g}, {_c[5]:.1f}]")
+
+    # Per-peak windows: nothing below keeps a fixed 10 ppm. Peaks are merged at the
+    # narrowest learned window (two centroids closer than that are not separable); the
+    # spectral fit gives every peak its own window; the quant extraction and the
+    # fragment correlations, and any other single-tolerance use (--ppm), get the
+    # median per-peak window.
+    runState.ms2_merge_ppm = float(max(np.min(_c[1]) * ((150.0 / _c[2]) ** _c[3] if _c[3] else 1.0), _c[4]))
+    _med = annotate_peak_windows(DIAspectra.ms2scans, _c)
+    _quant_pp = bool(getattr(config.args, "ms2_quant_peak_windows", False))
+    if not _quant_pp:
+        # quant extraction uses the median window (see default_dict)
+        for _sc in DIAspectra.ms2scans:
+            _sc.tol_ppm = None
+    logger.info(f"--ms2_tol_mode {_mode}: peaks merged at {runState.ms2_merge_ppm:.2f} ppm; "
+                f"per-peak windows in the spectral fit (median {_med:.2f} ppm over "
+                f"{len(DIAspectra.ms2scans):,} MS2 scans); MS2 quant extraction "
+                f"{'per-peak' if _quant_pp else f'at the median {_med:.2f} ppm'}; "
+                f"--ppm {config.args.ppm:g} -> {_med:.2f} for any single-tolerance use")
+    config.args.ppm = _med
+
+
+def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_path, runState, mass_tag=None,
+                rt_tol_row=None):
     """Fit every MS2 spectrum against the calibrated library.
+
+    *rt_tol_row* is each library row's own RT window (calibrate_library), or
+    None for the one window runState.opt_rt_tol.
 
     Builds the fragment index, writes the search parameters, fits the spectra
     in batches, and merges the batch parquets into
@@ -1054,8 +1278,15 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     if not config.args.timeplex:
         from src.fragment_index import FragmentIndex
         logger.info("Building fragment ion index")
+        # with per-peak windows the index pre-filter uses the widest one (a superset);
+        # the fit then applies each peak's own window and re-checks the fragment count
+        _idx_ppm = config.args.ppm
+        if runState.ms2_tol_curve is not None:
+            _c = runState.ms2_tol_curve
+            _wmax = float(np.max(_c[1])) * ((2500.0 / _c[2]) ** _c[3] if _c[3] else 1.0)
+            _idx_ppm = min(_wmax, _c[5])          # widest learned window, no fixed floor
         # Entries outside this run's isolation windows are left out
-        frag_index = FragmentIndex.build(spectrumLibrary, all_keys, rt_mz, config.args.ppm,
+        frag_index = FragmentIndex.build(spectrumLibrary, all_keys, rt_mz, _idx_ppm,
                                          include=in_window)
         logger.info("Fragment index built")
     else:
@@ -1095,7 +1326,10 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
 
     from concurrent.futures import ThreadPoolExecutor
 
-    n_threads = 3
+    # ``--threads`` (default 10). fit_to_lib2 is numpy-bound and releases the
+    # GIL, so this scales close to linearly -- past runs logged 2.6-2.85
+    # effective cores at n_threads=3. Cap at cpu_count to avoid oversubscribing.
+    n_threads = max(1, min(int(config.args.threads), os.cpu_count() or 1))
     logger.info(f"Using {n_threads} threads for main search")
 
     # Precompute MS1 RT array once (shared across all threads, read-only)
@@ -1121,7 +1355,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     _ms1_env_on = bool(getattr(config.args, "ms1_envelope", False))
     _pl_schema = get_parquet_schema(timeplex=config.args.timeplex, ms1_env=_ms1_env_on)
     _pa_schema = pl.DataFrame(schema=_pl_schema).to_arrow().schema
-    _BUFFER_SIZE = 1000  # results to buffer before flushing to disk
+    _BUFFER_SIZE = 10000  # results to buffer before flushing to disk
 
     # Spectra submitted per chunk.  Bounds how many results are held at once.
     _CHUNK = 100
@@ -1172,6 +1406,9 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
                        dino_features=None,
                        rt_filter=True,
                        rt_tol=runState.opt_rt_tol,
+                       rt_tol_row=rt_tol_row,
+                       ms2_tol_curve=runState.ms2_tol_curve,
+                       ms2_merge_ppm=runState.ms2_merge_ppm,
                        ms1_tol=runState.opt_ms1_tol,
                        im_tol=runState.opt_im_precision,
                        im_accuracy=_im_accuracy,
@@ -1261,20 +1498,66 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     batch_files = sorted(_glob.glob(results_folder_path + "/decoylibsearch_coeffs_batch*.parquet"))
     decoylib_search_path = results_folder_path + "/outputs/decoylibsearch_coeffs.parquet"
     merge_writer = None
+    _merge_expected = _merge_recovered = 0
+    _merge_lost = []
     try:
         for bf in batch_files:
-            table = pq.read_table(bf)
+            # Read row-group-wise: a single batch file can hold >10M rows with
+            # nested fragment lists, and pq.read_table would materialise all of
+            # it at once — the same blow-up the search loop just avoided.
+            reader = pq.ParquetFile(bf)
+            schema = reader.schema_arrow
+            n_row_groups = reader.metadata.num_row_groups
+            _merge_expected += reader.metadata.num_rows
+            reader.close()
+            del reader
             if merge_writer is None:
-                merge_writer = pq.ParquetWriter(decoylib_search_path, table.schema)
-            merge_writer.write_table(table)
-            del table
+                merge_writer = pq.ParquetWriter(decoylib_search_path, schema)
+            # A batch that matched nothing still writes a valid parquet carrying
+            # the schema, but with zero row groups — and iter_batches raises
+            # OSError on it rather than yielding nothing. The tail batch does
+            # this legitimately whenever its slice has no hits.
+            for rg_idx in range(n_row_groups):
+                # One row group at a time, each read through a fresh handle:
+                # a corrupt page on the SMB mount (seen as "Corrupt snappy
+                # compressed data") then costs one row group instead of the
+                # whole search, and the re-open sidesteps a bad page the
+                # client may have cached. Re-reading is cheap next to re-searching.
+                table = None
+                for _attempt in range(3):
+                    try:
+                        _rg_reader = pq.ParquetFile(bf)
+                        try:
+                            table = _rg_reader.read_row_group(rg_idx)
+                        finally:
+                            _rg_reader.close()
+                        break
+                    except Exception as _err:
+                        _last_err = _err
+                if table is None:
+                    _merge_lost.append((os.path.basename(bf), rg_idx))
+                    logger.error(f"Merge: unreadable row group {rg_idx} in "
+                                 f"{os.path.basename(bf)} ({type(_last_err).__name__}: "
+                                 f"{_last_err}); skipping it and keeping the batch files")
+                    continue
+                merge_writer.write_table(table)
+                _merge_recovered += table.num_rows
+                del table
     finally:
         # Guarantee close even on read/write failure mid-merge — same Synology
         # oplock leak story as the batch writer above.
         if merge_writer is not None:
             merge_writer.close()
-    for bf in batch_files:
-        os.remove(bf)
+    if _merge_lost:
+        # Never delete the only copy of rows we failed to read: scoring downstream
+        # is still worth running on what survived — as long as the shortfall is on
+        # the record.
+        logger.error(f"Merge recovered {_merge_recovered}/{_merge_expected} rows; "
+                     f"{len(_merge_lost)} row groups lost. Batch parquets kept in "
+                     f"{results_folder_path}.")
+    else:
+        for bf in batch_files:
+            os.remove(bf)
 
     return decoylib_search_path
 
@@ -1295,4 +1578,5 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                  ms1_tol=runState.opt_ms1_tol,
                  rt_tol=runState.opt_rt_tol,
                  im_tol=runState.opt_im_precision,
-                 target_decoy_ratio=runState.target_decoy_ratio)
+                 target_decoy_ratio=runState.target_decoy_ratio,
+                 rt_narrow_sigmas=runState.rt_narrow_sigmas)

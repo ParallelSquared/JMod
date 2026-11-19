@@ -190,6 +190,102 @@ default_dict = {
         'special_upload': False,
         'values': '+'
     },
+    ## store_false: passing --rt_norm (or the readable alias --no_rt_norm)
+    ## turns the correction OFF, the same convention as --unfiltered_quant.
+    ## MS2 quant restricted to fragments whose m/z differs between plexDIA
+    ## channels. Under mTRAQ (rules "nK") a y-ion of an R-terminating peptide
+    ## carries no tag, so all channels share that peak and the observed
+    ## intensity is a superposition -- measured 99.6% of y-ions on JD0435, and
+    ## R-terminating precursors are 46.9% of IDs, and they keep only ~36% of
+    ## their library intensity in channel-resolved peaks.
+    ## Validated against JMod's own coeff on K-terminating precursors, where
+    ## nothing is superposed so the two must agree: r = 0.905 in log2. The gap
+    ## from 1.0 is the joint deconvolution against co-isolated competitors,
+    ## which this deliberately skips (it is what makes the refit ~1.5 min).
+    ## store_false, as with --rt_norm.
+    'ms2_channel_unique': {
+        'flags': ('--ms2_channel_unique', '--no_ms2_channel_unique'),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': 'checkbox',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    ## Move the channel-unique MS2 refit BEFORE scoring, ungated, and add the
+    ## cross-channel empirical-library features.  This is what makes those
+    ## columns usable as scoring features (a value that exists only for
+    ## confident targets predicts the label) and lets the RT normalizer build
+    ## its MS2 curve from the uncompressed quantity.  Measured on JD0413:
+    ## +3.84% precursors at 1% FDR, ~3.2 min added to a 31.5 min search.
+    ## store_false: passing --no_ms2_prescoring turns it OFF.
+    'ms2_prescoring': {
+        'flags': ('--ms2_prescoring', '--no_ms2_prescoring'),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': 'checkbox',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    ## Report coeff_Area and coeff_ChannelUnique_Area: the MS2 coefficient
+    ## summed over a window centred on the apex the whole plex group shares --
+    ## the analogue of plex_Area.  Measured neutral on fold-change accuracy and
+    ## slightly worse on precision than the single-scan values, and roughly
+    ## doubles the pre-scoring stage, so it is separately switchable.
+    ## store_false: passing --no_ms2_areas turns it OFF.
+    'ms2_areas': {
+        'flags': ('--ms2_areas', '--no_ms2_areas'),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': 'checkbox',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    ## Chunks the pre-scoring pass joins the held-back fragment columns in.
+    ## More chunks = lower peak memory, marginally more overhead.
+    ## How the cross-channel library features treat fragments whose m/z is
+    ## shared by two co-isolated channels of the same precursor (mTRAQ leaves
+    ## an R-terminating peptide's y-ions superposed).
+    ##   'proportional' (default) keeps them, dividing each peak among the
+    ##      channels in proportion to the quants fitted on their UNIQUE
+    ##      fragments.  The peptide's true fragment intensity cancels out of
+    ##      that ratio, so no library value is needed.
+    ##   'drop' is the previous behaviour: delete them and renormalise the
+    ##      survivors (an R-terminating precursor then keeps ~36% of its
+    ##      library intensity).
+    ## Measured on JD0413_re: proportional gives 9,955 distinct precursors at
+    ## 1% FDR against 9,902 for drop (+0.54%), with rows, best-channel and AUC
+    ## all up.  One run, one seed, no error bar.
+    'ms2_shared_frags': {
+        'flags': ('--ms2_shared_frags',),
+        'default': 'proportional',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': 'dropdown',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['proportional', 'drop']
+    },
+    'ms2_prescoring_chunks': {
+        'flags': ('--ms2_prescoring_chunks',),
+        'default': 12,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'int',
+        'widget': 'dropdown',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+'
+    },
     # Worker processes for isotope generation (--iso).  Each is a separate
     # process with its own memory; capped at the number of CPUs.
     'iso_workers': {
@@ -203,7 +299,282 @@ default_dict = {
         'special_upload': False,
         'values': '+'
     },
-    ##TODO --threads is read nowhere; wire it to something (e.g. main_search's n_threads) or remove it
+    ## Only FDR-passing, non-decoy rows are refitted -- the refit re-reads the
+    ## MS2 spectra and is the expensive part.
+    'ms2_channel_unique_qvalue': {
+        'flags': ('--ms2_channel_unique_qvalue',),
+        'default': 0.01,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+'
+    },
+    ## Do not attempt the isotope correction when fewer than this many channels
+    ## of the precursor were co-isolated. OFF (0) by default: stratified on
+    ## JD0588 the correction looked harmful below 7 channels (0.651 -> 0.619
+    ## against 0.756 -> 0.888 above it), but that rests on n=139, and switching
+    ## it on costs 0.006 compression on the population that can actually be
+    ## measured -- complete-sample-set precursors are channel-rich and sit above
+    ## the threshold anyway. Available for data with many sparse groups.
+    'ms2_channel_unique_min_siblings': {
+        'flags': ('--ms2_channel_unique_min_siblings',),
+        'default': 0, 'takes_value': True, 'in_GUI': False,
+        'type': 'int', 'widget': 'entry', 'tk_handle': None,
+        'special_upload': False, 'values': 'any'
+    },
+    ## Anchor the common apex with an intensity-weighted median of the
+    ## channels' RTs instead of a plain median. A dim channel localises its
+    ## apex badly, and on JD1187 the channels of one precursor disagree by a
+    ## median of 0.33 min (p90 1.7) because each sits in its own 2.0 m/z window
+    ## and the 250-window cycle is long. Measured there: precursors whose
+    ## channels agree on RT quantify at 0.719 compression against 0.263 for
+    ## those that do not -- the anchor dominates everything else on that file.
+    'ms2_weighted_common_apex': {
+        'flags': ('--ms2_weighted_common_apex',),
+        'default': True, 'takes_value': False, 'in_GUI': False,
+        'type': '', 'widget': '', 'tk_handle': None,
+        'special_upload': False, 'values': 'any'
+    },
+    'ms2_area_adjacent_scans': {
+        # Scans either side of the apex summed into the *_Area columns (and the
+        # common-apex area).  1 measured best on JD1187 (median per-precursor
+        # error 1.206 -> 1.122 at no cost in slope); 0 is better on wide-window
+        # data like JD0588, where every extra scan hurts both metrics.  Exposed
+        # because no single value serves both acquisition geometries.
+        'flags': ('--ms2_area_adjacent_scans',),
+        'default': 1, 'takes_value': True, 'in_GUI': False,
+        'type': 'int', 'widget': 'entry', 'tk_handle': None,
+        'special_upload': False, 'values': '+'
+    },
+    'ms2_fragment_purity_diag': {
+        'flags': ('--ms2_fragment_purity_diag',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms2_channel_unique_isotope_n': {
+        'flags': ('--ms2_channel_unique_isotope_n',),
+        'default': 5,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'int',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+'
+    },
+    'rt_norm': {
+        'flags': ('--rt_norm', '--no_rt_norm'),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': 'checkbox',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'rt_norm_method': {
+        'flags': ('--rt_norm_method',),
+        'default': 'loess_cap',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': 'dropdown',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['rolling_linear', 'rolling_median', 'rolling_mean', 'loess_n',
+                   'rt_window', 'loess', 'tic', 'tic_rolling', 'none']
+    },
+    'rt_norm_window': {
+        'flags': ('--rt_norm_window',),
+        'default': 400,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'int',
+        'widget': 'entry',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+'
+    },
+    'rt_norm_rt_window': {
+        'flags': ('--rt_norm_rt_window',),
+        'default': 2.0,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+'
+    },
+    'rt_norm_loess_frac': {
+        'flags': ('--rt_norm_loess_frac',),
+        'default': 0.05,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+<1'
+    },
+    'rt_norm_qvalue': {
+        'flags': ('--rt_norm_qvalue',),
+        'default': 0.05,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+<1'
+    },
+    'rt_norm_plex_agg': {
+        'flags': ('--rt_norm_plex_agg',),
+        'default': 'mean',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['mean', 'geomean', 'median']
+    },
+    'rt_norm_top_frac': {
+        'flags': ('--rt_norm_top_frac',),
+        'default': 1.0,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+<1'
+    },
+    'rt_norm_min_span': {
+        'flags': ('--rt_norm_min_span',),
+        'default': 50,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'int',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+'
+    },
+    'rt_norm_min_prec': {
+        'flags': ('--rt_norm_min_prec',),
+        'default': 50,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'int',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+'
+    },
+    'rt_norm_two_stage': {
+        'flags': ('--rt_norm_two_stage', '--no_rt_norm_two_stage'),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'rt_norm_run_stage': {
+        'flags': ('--rt_norm_run_stage',),
+        'default': 'auto',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['auto', 'always', 'never']
+    },
+    'rt_norm_mz_stage': {
+        'flags': ('--rt_norm_mz_stage',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'rt_norm_stage_order': {
+        'flags': ('--rt_norm_stage_order',),
+        'default': 'unpaired_first',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['unpaired_first', 'paired_first',
+                   'unpaired_paired_unpaired']
+    },
+    'rt_norm_center_scope': {
+        'flags': ('--rt_norm_center_scope',),
+        'default': 'channel',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['channel', 'global']
+    },
+    ## Floor on the quantity for a row to define the reference curve. JMod writes
+    ## 0.001 into a trace position with no observed signal, so a bare > 0 test
+    ## lets those placeholders set the local centre. Every row is still
+    ## corrected; this only decides which rows are trusted to fit the curve.
+    'rt_norm_min_intensity': {
+        'flags': ('--rt_norm_min_intensity',),
+        'default': 1.0,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+'
+    },
+    'rt_norm_inplace': {
+        'flags': ('--rt_norm_inplace',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'no_rt_norm_plot': {
+        'flags': ('--no_rt_norm_plot',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     'threads': {
         'flags': ('-t', '--threads'),
         'default': 10,
@@ -269,6 +640,207 @@ default_dict = {
         'tk_handle': None,
         'special_upload': False,
         'values': '+'
+    },
+    # Require a peptide's time channels to sit at least --minTimeOffset minutes
+    # apart (first-search hits, fitted RT curves and the per-channel search RTs).
+    # Off unless --reqminTimeOffset is given; --minTimeOffset alone does nothing.
+    'reqminTimeOffset': {
+        'flags': ('--reqminTimeOffset',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'minTimeOffset': {
+        'flags': ('--minTimeOffset',),
+        'default': 0.5,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+'
+    },
+    # Add MS1_FWHM (minutes) and MS1_FWHM_R2 columns: Gaussian fit to each confident
+    # precursor's plex-fit MS1 elution profile. Computed after scoring/quant; changes nothing else.
+    'ms1_fwhm': {
+        'flags': ('--ms1_fwhm',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms2_ppm_shift': {
+        # Constant MS2 mass recalibration (ppm): every MS2 peak m/z is multiplied by
+        # (1 - shift * 1e-6) right after loading, before the first search. JD0407 needs
+        # about +5.7 ppm (confident-target fragment errors centre there, not at 0).
+        'flags': ('--ms2_ppm_shift',),
+        'default': 0.0,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'lib_int_tune': {
+        # Re-weight library fragment intensities by the systematic observed/library
+        # bias measured on the first search (see src/lib_intensity_tune.py).
+        'flags': ('--lib_int_tune',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms2_auto_calib': {
+        # Measure the MS2 fragment m/z error (constant + RT / m/z / intensity trends,
+        # each kept only if it generalises to held-out peptides) on the confident
+        # first-search PSMs and correct every MS2 peak before the main search
+        # (see src/ms2_calibration.py). Single-channel and timePlex paths.
+        # On by default; --no_ms2_auto_calib turns it off.
+        'flags': ('--ms2_auto_calib',),
+        'off_flags': ('--no_ms2_auto_calib',),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms1_tol_sd': {
+        # MS1 tolerance = this many SDs of the first-search MS1 m/z error after the
+        # RT / m/z / intensity corrections (narrow GMM component; timePlex: fitted
+        # gaussian). Was hard-coded 4. --ms1_ppm still overrides.
+        'flags': ('--ms1_tol_sd',),
+        'default': 4.0,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms1_tol_cov': {
+        # >0: the MS1 tolerance is the single per-run window keeping this share of real
+        # first-search MS1 matches (excess over a flat background), instead of 4 SD.
+        # --ms1_ppm still overrides.
+        'flags': ('--ms1_tol_cov',),
+        'default': 0.0,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms2_tol_sd': {
+        # With --ms2_auto_calib: MS2 fragment tolerance (--ppm) = this many SDs of the
+        # calibrated fragment m/z error (narrow component of a zero-mean 2-GMM, as
+        # for MS1). 0 keeps the fixed --ppm.
+        'flags': ('--ms2_tol_sd',),
+        'default': 0.0,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms2_tol_mode': {
+        # 'fixed': one MS2 tolerance (--ppm) for every peak. 'intensity' (needs
+        # --ms2_auto_calib): each observed MS2 peak gets its own window from its
+        # intensity, learned on the confident first-search fragments as the width
+        # keeping --ms2_tol_cov of real matches per intensity bin (src/ms2_calibration.py).
+        # 'intensity_mz' also scales the window with fragment m/z (--ms2_tol_mz_beta).
+        # 'auto' (default): 'intensity_mz' with --ms2_auto_calib, 'fixed' with --no_ms2_auto_calib
+        # (resolved by config.resolve_auto_defaults).
+        'flags': ('--ms2_tol_mode',),
+        'default': 'auto',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': 'dropdown',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['auto', 'fixed', 'intensity', 'intensity_mz']
+    },
+    'ms2_tol_mz_beta': {
+        # --ms2_tol_mode intensity_mz: window scales with (fragment m/z / median m/z)^beta.
+        # 0.5 = Orbitrap peak width in ppm ~ sqrt(m/z); fitted 0.56-0.70 on JD0424 in-run data.
+        # 'auto': chosen per run on held-out peptides (fewest chance matches at the target
+        # coverage), falling back to the analyser in the mzML header (TOF/Astral 0, Orbitrap 0.5).
+        'flags': ('--ms2_tol_mz_beta',),
+        'default': 'auto',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms2_tol_cov': {
+        # --ms2_tol_mode intensity: share of real fragment matches each window keeps.
+        'flags': ('--ms2_tol_cov',),
+        'default': 0.99,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms2_quant_peak_windows': {
+        # --ms2_tol_mode intensity / intensity_mz: also use the per-peak windows in the MS2
+        # quant extraction (ms2_unique_quant, ms2_xchannel_lib) and fragment correlations.
+        # Off by default: dim peaks get the widest windows, so per-peak extraction adds
+        # neighbouring signal to dim channels (JD0424 dim tercile +0.21 log2) and compresses
+        # MS2 ratios (fc 0.976 -> 0.957, JD0434 0.951 -> 0.935) with no ID gain. Off, those
+        # paths use the run's median per-peak window; the spectral fit keeps per-peak windows.
+        'flags': ('--ms2_quant_peak_windows',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'first_ms2_ppm': {
+        # Fragment tolerance (+-ppm) of the first (alignment) search only; the main
+        # search keeps --ppm. Was fixed at 10. 0 (default) = 20 with --ms2_auto_calib (the
+        # calibration needs the wider window to see the uncorrected error), 10 with
+        # --no_ms2_auto_calib (resolved by config.resolve_auto_defaults).
+        'flags': ('--first_ms2_ppm',),
+        'default': 0.0,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
     },
     'iso': {
         'flags': ('--iso',),
@@ -484,6 +1056,84 @@ default_dict = {
         'in_GUI': True,
         'type': '',
         'widget': 'checkbutton',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'decoy_rt': {
+        # parent (default): decoys search at their parent target's RT. shuffle: at the RT of a random
+        # target, so a decoy is not pinned onto a present parent's elution (see run_jmod).
+        'flags': ('--decoy_rt',),
+        'default': 'parent',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'tP_decoy_channel': {
+        # timePlex: add a tP_decoy time channel one channel-spacing before time channel 0 (nothing elutes
+        # there). Its rows are training negatives that look like "present in other channels, absent here",
+        # never siblings of real rows, excluded from the q-value and dropped after scoring; the share that
+        # still clears the 1% cut is logged as the tP_decoy rate (src/tP_decoy.py).
+        # On by default (timePlex only); --no_tP_decoy_channel turns it off, and with it
+        # --sibling_scores and --implied_rt_features.
+        'flags': ('--tP_decoy_channel',),
+        'off_flags': ('--no_tP_decoy_channel',),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'implied_rt_features': {
+        # timePlex: in a second scoring pass, measure the row's own channel (MS2 fragment projection and MS1 M0)
+        # at the RT its first-pass-confident sibling channels imply, plus its RT residual relative to them
+        # (src/timeplex_implied.py). Siblings give only a retention time, never an abundance. Needs
+        # --tP_decoy_channel. On by default; --no_implied_rt_features turns it off.
+        'flags': ('--implied_rt_features',),
+        'off_flags': ('--no_implied_rt_features',),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms1_apex_features': {
+        # any mode: MS1 elution evidence at every row's own apex (M0 prominence over the flanks and its
+        # co-elution with the top-8 library fragments) as scoring features (src/timeplex_implied.py).
+        # On by default; --no_ms1_apex_features turns it off.
+        'flags': ('--ms1_apex_features',),
+        'off_flags': ('--no_ms1_apex_features',),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'sibling_scores': {
+        # timePlex: a second scoring pass adding, for each row, the precursor's best first-pass score in its
+        # other time channels, how many are confident and how many exist. Needs --tP_decoy_channel (without
+        # it these features propagate IDs into channels where the precursor is absent).
+        # On by default; --no_sibling_scores turns it off.
+        'flags': ('--sibling_scores',),
+        'off_flags': ('--no_sibling_scores',),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
         'tk_handle': None,
         'special_upload': False,
         'values': 'any'

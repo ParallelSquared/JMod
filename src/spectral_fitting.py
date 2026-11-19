@@ -613,6 +613,74 @@ def _match_mz_im(bin_mz, bin_mob, q, prec_im, mz_tol, im_tol):
 
 
 @njit(nogil=True)
+def _dia_prep_var_jit(mz, intens, merge_tol, tol_x, tol_y, m_ref, beta, w_min, w_max,
+                      unscale_above=np.inf, scale=1.0):
+    """As _dia_prep_jit (m/z only, no mobility), but each merged peak gets its own match window
+    from its intensity and m/z.
+
+    In a --split_win joint spectrum the window-above peaks sit at m/z * scale (above
+    unscale_above): their window is taken at their true m/z.
+
+    Peaks are merged exactly as before (merge_tol). Peak i's half-width is
+    w_i = interp(log10 intensity_i; tol_x, tol_y) * (mz_i / m_ref)^beta ppm, clipped to
+    [w_min, w_max] (interp flat beyond the ends; beta = 0 is intensity only), learned
+    per run by --ms2_auto_calib. Where two neighbours' windows overlap, the gap is
+    split where the distances in units of each window are equal, so the intervals stay
+    ordered, one per peak, with no dead zone; bin centre = the peak's own m/z.
+    """
+    n = len(mz)
+    upper_bounds = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        upper_bounds[i] = mz[i] + merge_tol * mz[i]
+    merge_idx = np.empty(n, dtype=np.int64)
+    for i in range(n):
+        lo = 0
+        hi = n
+        while lo < hi:
+            mid = (lo + hi) >> 1
+            if upper_bounds[mid] < mz[i]:
+                lo = mid + 1
+            else:
+                hi = mid
+        merge_idx[i] = lo
+    n_merged = 0
+    for i in range(n):
+        if i == 0 or merge_idx[i] != merge_idx[i - 1]:
+            n_merged += 1
+    merged_mz = np.empty(n_merged, dtype=np.float64)
+    merged_int = np.zeros(n_merged, dtype=np.float64)
+    g = -1
+    prev_idx = -1
+    for i in range(n):
+        if merge_idx[i] != prev_idx:
+            g += 1
+            merged_mz[g] = mz[merge_idx[i]]
+            prev_idx = merge_idx[i]
+        merged_int[g] += intens[i]
+
+    half = np.empty(n_merged, dtype=np.float64)          # half-width in m/z units
+    for i in range(n_merged):
+        li = math.log10(merged_int[i]) if merged_int[i] > 1.0 else 0.0
+        w = np.interp(li, tol_x, tol_y)
+        if beta != 0.0:
+            true_mz = merged_mz[i] / scale if merged_mz[i] > unscale_above else merged_mz[i]
+            w = w * (true_mz / m_ref) ** beta
+        w = min(max(w, w_min), w_max)
+        half[i] = w * 1e-6 * merged_mz[i]
+    breaks = np.empty(2 * n_merged, dtype=np.float64)
+    for i in range(n_merged):
+        breaks[2 * i] = merged_mz[i] - half[i]
+        breaks[2 * i + 1] = merged_mz[i] + half[i]
+    for i in range(n_merged - 1):
+        if breaks[2 * i + 1] > breaks[2 * i + 2]:
+            split = (merged_mz[i] * half[i + 1] + merged_mz[i + 1] * half[i]) / (half[i] + half[i + 1])
+            breaks[2 * i + 1] = split
+            breaks[2 * i + 2] = split
+    bin_centers = merged_mz.copy()
+    return merged_mz, merged_int, breaks, bin_centers
+
+
+@njit(nogil=True)
 def _compute_unique_frac_jit(ref_rows, ref_vals, ref_offsets,
                               unique_lookup, dia_obs, coeffs, coeff_offset,
                               frac_unique_pred_out):
@@ -2396,8 +2464,14 @@ def fit_to_lib2(dia_spec,
                im_bin_ms1=None,
                split_ctx=None,
                ms1_env=None,
-               ms1_env_nb=2):
+               ms1_env_nb=2,
+               rt_tol_row=None,
+               ms2_tol_curve=None,
+               ms2_merge_ppm=None):
     # split_ctx: split_windows.SplitWindowTemplates (--split_win), or None
+    # rt_tol_row: per-library-row RT window (timePlex: each row's own time channel), or None
+    # ms2_tol_curve / ms2_merge_ppm: this run's per-peak MS2 windows (--ms2_tol_mode intensity /
+    #   intensity_mz, learned by --ms2_auto_calib) and the tolerance peaks are merged at, or None
     # spec_idx,dia_spec,library = inputs
     # im_tol: fragment IM tolerance (the run's fitted precision).
     # im_accuracy: widening of the IM candidate gate (the run's fitted library-IM
@@ -2460,9 +2534,19 @@ def fit_to_lib2(dia_spec,
             _raw_int = np.concatenate([dia_spectrum[:, 1], _nb[:, 1]])
             _ord = np.argsort(_raw_mz, kind='stable')
             dia_spectrum = np.stack([_raw_mz[_ord], _raw_int[_ord]], axis=1)
-        _dia_mob = np.zeros(dia_spectrum.shape[0], dtype=np.float64)
-        merged_mz, merged_int, centroid_breaks, bin_centers, _merged_mob = _dia_prep_jit(
-            dia_spectrum[:, 0].copy(), dia_spectrum[:, 1].copy(), _dia_mob, mz_tol)
+        if ms2_tol_curve is not None:
+            # per-peak windows; window-B peaks of a joint spectrum (m/z * SCALE) take the
+            # window of their true m/z
+            from src import split_windows as _sw
+            merged_mz, merged_int, centroid_breaks, bin_centers = _dia_prep_var_jit(
+                dia_spectrum[:, 0].copy(), dia_spectrum[:, 1].copy(),
+                (ms2_merge_ppm or mz_tol * 1e6) * 1e-6, ms2_tol_curve[0], ms2_tol_curve[1],
+                ms2_tol_curve[2], ms2_tol_curve[3], ms2_tol_curve[4], ms2_tol_curve[5],
+                _sw.UNSCALE_ABOVE, _sw.SCALE)
+        else:
+            _dia_mob = np.zeros(dia_spectrum.shape[0], dtype=np.float64)
+            merged_mz, merged_int, centroid_breaks, bin_centers, _merged_mob = _dia_prep_jit(
+                dia_spectrum[:, 0].copy(), dia_spectrum[:, 1].copy(), _dia_mob, mz_tol)
         dia_spectrum = np.stack([merged_mz, merged_int], axis=1)
         _bin_mz = _bin_int = _bin_mob = None
 
@@ -2506,10 +2590,15 @@ def fit_to_lib2(dia_spec,
                 return np.where(sel)[0]
         window_idxs, _t_kind, decoy_window_idxs, _d_kind = _sw.gather_candidates(
             split_ctx, _q, _a_mz, _b_mz, _wl, _wh, _lo_B, _hi_B,
-            split_ctx.scan_grid.get(spec.scan_num, -1), library.n_targets)
+            split_ctx.scan_grid.get(spec.scan_num, -1), library.is_decoy)
+        if rt_tol_row is not None and rt_filter:
+            # each candidate's own time-channel RT window (see the plain path below)
+            _keep = np.abs(rt_mz[window_idxs, 0] - prec_rt) < rt_tol_row[window_idxs]
+            window_idxs, _t_kind = window_idxs[_keep], _t_kind[_keep]
+            _keep = np.abs(rt_mz[decoy_window_idxs, 0] - prec_rt) < rt_tol_row[decoy_window_idxs]
+            decoy_window_idxs, _d_kind = decoy_window_idxs[_keep], _d_kind[_keep]
         if not decoy:
             decoy_window_idxs, _d_kind = decoy_window_idxs[:0], _d_kind[:0]
-        n_targets = library.n_targets
     else:
         if frag_index is not None and not ms1_mz:
             win_lo = prec_mz - windowWidth / 2
@@ -2537,12 +2626,25 @@ def fit_to_lib2(dia_spec,
                 )
             all_window_idxs = np.where(_bool)[0]
 
-        # Split into target and decoy candidates
+        # Narrow each candidate to its OWN time channel's RT window. With timePlex the
+        # library is replicated per channel, so a row's position implies its channel;
+        # `rt_tol` above was the widest channel's window, deliberately a superset, so
+        # that the coarse lookup (including the compiled fragment-index loop) needs no
+        # per-channel knowledge. Without this the tightest channel had to govern all of
+        # them, since only one scalar reached the search.
+        if rt_tol_row is not None and rt_filter and not ms1_mz and len(all_window_idxs):
+            _keep = (np.abs(rt_mz[all_window_idxs, 0] - prec_rt)
+                     < rt_tol_row[all_window_idxs])
+            all_window_idxs = all_window_idxs[_keep]
+
+        # Split into target and decoy candidates using the per-entry is_decoy flag.
+        # This is layout-independent: it works for the contiguous [targets|decoys]
+        # ordering (non-timeplex) and the channel-interleaved ordering (timeplex),
+        # unlike an `idx < n_targets` threshold which assumes targets are contiguous.
         # TODO: unify target/decoy processing paths to eliminate this split
-        n_targets = library.n_targets
-        target_mask = all_window_idxs < n_targets
-        window_idxs = all_window_idxs[target_mask]
-        decoy_window_idxs = all_window_idxs[~target_mask] if decoy else np.empty(0, dtype=all_window_idxs.dtype)
+        decoy_mask = library.is_decoy[all_window_idxs]
+        window_idxs = all_window_idxs[~decoy_mask]
+        decoy_window_idxs = all_window_idxs[decoy_mask] if decoy else np.empty(0, dtype=all_window_idxs.dtype)
 
     mass_window_candidates = [all_keys[i] for i in window_idxs]
     _ref_idxs = library.resolve_indices(mass_window_candidates)

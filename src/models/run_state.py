@@ -23,6 +23,15 @@ class RunState:
     ``config.rt_tol``).  ``target_decoy_ratio`` is counted when the library is
     calibrated to the run.
 
+    The first search also leaves what the later steps of the run take from it:
+    ``ms2_calib_psms``, its confident PSMs for --ms2_auto_calib (released once
+    the calibration has run); on timeplex ``rt_per_ch_boundary`` and
+    ``rt_narrow_sigmas``, each time channel's RT window and the narrow sigma of
+    its RT residuals; and ``rt_tol_curves``, RT windows that vary along the
+    gradient (None unless JMOD_RT_TOL_DYNAMIC is set).  ``ms2_tol_curve`` and
+    ``ms2_merge_ppm`` are the per-peak MS2 windows learned by the MS2
+    calibration and the tolerance peaks are merged at (None with a fixed --ppm).
+
     Every field starts unset.  Reading one before it has been set raises, and
     so does assigning a name that is not a field, so a path that forgets to set
     a value fails immediately instead of falling back to a default or to the
@@ -37,6 +46,12 @@ class RunState:
         "opt_im_precision",
         "opt_im_accuracy",
         "target_decoy_ratio",
+        "ms2_calib_psms",
+        "rt_per_ch_boundary",
+        "rt_narrow_sigmas",
+        "rt_tol_curves",
+        "ms2_tol_curve",
+        "ms2_merge_ppm",
     )
 
     def __getattr__(self, name):

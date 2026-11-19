@@ -65,12 +65,14 @@ def show_end(entry):
 
 def command_line_args(key, value):
     """The additional-commands text for a command-line-only option *key* set to
-    *value*: the flag alone for an on/off option, the flag and value
-    otherwise, and the flag once per value for a repeatable option given a
-    list (e.g. --strip_mod a --strip_mod b)."""
+    *value*: the flag alone for an on/off option (its --no_<name> flag for a
+    default-on switch that is off), the flag and value otherwise, and the flag
+    once per value for a repeatable option given a list (e.g. --strip_mod a
+    --strip_mod b)."""
     flag = default_dict[key]['flags'][0]
     if default_dict[key]['takes_value'] is False:
-        return [flag]
+        off = default_dict[key].get('off_flags')
+        return [off[0] if (off and not value) else flag]
     if default_dict[key].get('multiple', False):
         return [f'{flag} {shlex.quote(str(item))}' for item in (value if isinstance(value, list) else [value])]
     return [f'{flag} {value}']

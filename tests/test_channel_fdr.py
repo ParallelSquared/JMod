@@ -732,7 +732,48 @@ class TestPerChannelQvalues:
         assert q[2:4] == pytest.approx([0.5, 0.5])
 
 
+    def test_with_a_null_group_each_channel_against_its_own_groups_decoys(self):
+        # timeplex: every time channel has its own decoy channel, and a channel is "<time channel>_<tag channel>"
+        channel = np.array(["0_0", "0_0", "0_12", "0_12", "1_0", "1_0", "1_12", "1_12"])
+        time_channel = np.array([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+        is_decoy = np.array([False, False, True, True, False, False, True, True])
+        score = np.array([9.0, 1.0, 5.0, 2.0, 8.0, 7.0, 9.5, 9.4])
+        q = per_channel_qvalues(channel, score, is_decoy, null_group=time_channel)
+        assert np.isnan(q[is_decoy]).all()
+        # time channel 0's channel sees only time channel 0's decoys (5, 2), not time channel 1's (9.5, 9.4)
+        alone = target_decoy_qvalues(np.array([9.0, 1.0, 5.0, 2.0]), np.array([False, False, True, True]))
+        assert q[:2] == pytest.approx(alone[:2])
+        # pooled, the two high decoys of time channel 1 would count against it
+        assert per_channel_qvalues(channel, score, is_decoy)[0] > q[0]
+        # time channel 1's channel is below both of its own decoys: (1 + 2) / 2 at its second row
+        assert q[4:6] == pytest.approx([1.5, 1.5])
+
+    def test_a_missing_null_group_is_one_group(self):
+        channel = np.array([0.0, 0.0, 20.0, 20.0])
+        is_decoy = channel == 20
+        score = np.array([9.0, 1.0, 5.0, 2.0])
+        nowhere = np.full(4, np.nan)
+        assert (per_channel_qvalues(channel, score, is_decoy, null_group=nowhere)[:2]
+                == pytest.approx(per_channel_qvalues(channel, score, is_decoy)[:2]))
+
+
 class TestPerChannelPep:
+    def test_with_a_null_group_each_channel_against_its_own_groups_decoys(self):
+        rng = np.random.default_rng(3)
+        channel = np.repeat(np.array(["0_0", "0_12", "1_0", "1_12"]), 50)
+        time_channel = np.repeat([0.0, 0.0, 1.0, 1.0], 50)
+        is_decoy = np.isin(channel, ["0_12", "1_12"])
+        score = rng.normal(size=channel.size) + np.where(channel == "0_0", 1.0, 0.0)
+        pep = per_channel_pep(channel, score, is_decoy, null_group=time_channel)
+        assert np.isnan(pep[is_decoy]).all()
+        alone = time_channel == 0
+        assert pep[channel == "0_0"] == pytest.approx(estimate_pep(score[alone], is_decoy[alone])[:50])
+        # the other time channel's decoys do not change it
+        moved = score.copy()
+        moved[channel == "1_12"] += 10
+        assert (per_channel_pep(channel, moved, is_decoy, null_group=time_channel)[channel == "0_0"]
+                == pytest.approx(pep[channel == "0_0"]))
+
     def test_each_channel_against_the_whole_decoy_channel(self):
         rng = np.random.default_rng(1)
         channel = np.repeat([0.0, 4.0, 20.0], 50)

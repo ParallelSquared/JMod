@@ -511,10 +511,12 @@ def build_templates(library, rt_mz, ms2scans, ms1scans, tag, min_frac, trans=Non
         int_A[s:s + L] = lib_int_all[s:s + L]
     ctx = SplitWindowTemplates(int_A, int_B, f_A.astype(np.float32), f_B.astype(np.float32), has_B,
                                wa.astype(np.int32), wb.astype(np.int32), lo, hi, codes_all, min_frac)
-    nt = library.n_targets
+    # targets (a timePlex library is not laid out targets-then-decoys)
+    _dec = getattr(library, 'is_decoy', None)
+    tg = ~np.asarray(_dec, dtype=bool) if _dec is not None else np.arange(n) < library.n_targets
     logger.info(f"--split_win: {len(grid)} windows ({'measured' if trans is not None else 'box'} transmission); templates for {n:,} entries in {time.time() - t0:.0f}s. "
-                f"Targets: mean envelope fraction isolated in the M0 window {f_A[:nt][ok[:nt]].mean():.3f}; "
-                f"{100 * has_B[:nt].mean():.1f}% have >= {min_frac:g} of it in the window above"
+                f"Targets: mean envelope fraction isolated in the M0 window {f_A[tg & ok].mean():.3f}; "
+                f"{100 * has_B[tg].mean():.1f}% have >= {min_frac:g} of it in the window above"
                 + (f"; {n_unk} non-b/y peaks treated as b" if n_unk else ""))
     return ctx
 
@@ -625,9 +627,11 @@ def build_joint_library(cand, kind, spec_mz, int_A, int_B, so, sl, codes, top_n,
     return mz, it, cd, offs, lens, tn, tn_off, tn_len
 
 
-def gather_candidates(ctx, query, a_mz, b_mz, lo_A, hi_A, lo_B, hi_B, scan_grid_idx, n_targets):
+def gather_candidates(ctx, query, a_mz, b_mz, lo_A, hi_A, lo_B, hi_B, scan_grid_idx, is_decoy):
     """Candidate library indices and kinds for one joint fit.
     query(dia_mz, win_lo, win_hi) -> global indices (fragment index or m/z+RT fallback).
+    is_decoy: the library's per-entry decoy flags (timePlex libraries are not laid out
+    targets-then-decoys, so an index threshold would not do).
     Returns (target_idx, target_kind, decoy_idx, decoy_kind)."""
     has_B, win_B = ctx.has_B, ctx.win_B
     q_A = np.asarray(query(a_mz, lo_A, hi_A), dtype=np.int64)
@@ -649,7 +653,7 @@ def gather_candidates(ctx, query, a_mz, b_mz, lo_A, hi_A, lo_B, hi_B, scan_grid_
         up = np.setdiff1d(np.setdiff1d(q_B, prim), sat)
     idx = np.concatenate([prim, sat, up])
     kind = np.concatenate([kprim, np.full(len(sat), KIND_SAT, np.int8), np.full(len(up), KIND_UP, np.int8)])
-    t = idx < n_targets
+    t = ~is_decoy[idx]
     return idx[t], kind[t], idx[~t], kind[~t]
 
 

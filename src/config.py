@@ -29,7 +29,12 @@ def _add_arguments(parser, suppress_defaults=False):
     """
     for key, value in default_dict.items():
         default = argparse.SUPPRESS if suppress_defaults else value['default']
-        if value['takes_value'] is False:
+        if value['takes_value'] is False and value.get('off_flags'):
+            # default-on switch: its own flag is still accepted (no-op, so older commands keep working) and
+            # 'off_flags' (--no_<name>) turn it off
+            parser.add_argument(*value['flags'], dest=key, action='store_true', default=default)
+            parser.add_argument(*value['off_flags'], dest=key, action='store_false', default=default)
+        elif value['takes_value'] is False:
             parser.add_argument(*value['flags'], action='store_true' if value['default'] is False else 'store_false',
                                 default=default)
         elif value.get('const') is not None:
@@ -67,21 +72,8 @@ else:
 #    args = argparse.Namespace()
 #    # Set all the default values here
 
-# args.mzml = "/Volumes/Lab/Quant/CC20170118_SAM_Specter_Ecolidigest_DIA_01.mzML"
-# args.speclib = "/Volumes/Lab/Quant/SpecLibs/EcoliSpPrositLib.msp.tsv"
-# args.mzml = "/Users/kevinmcdonnell/Programming/Data/2023_10_05_lf-dia_375pg_ce24.mzml"
 # args.use_rt=True
 # args.use_features=True
-# args.mzml = "/Users/kevinmcdonnell/Programming/Data/2023_08_28_LF-DIA_E480.mzML"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/BrukerHumanPrositLib.msp.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/s6Thermo_prosit.msp.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositFrags.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/Human_Bruker_Library_PrositFrags.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/ecoli_hb_thermo_prosit.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositPepsNCE27.msp.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositPepsNCE39.msp.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositPepsNCE45.msp.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositPepsNCE51.msp.tsv"
 # logger.info(args)
 
 RANDOM_SEED = 42
@@ -326,6 +318,20 @@ def translate_old_keys(config_data, json_path):
     return warnings
 
 
+def resolve_auto_defaults():
+    """Options whose default follows other options (see default_dict). Called by setup() once the command line
+    and any config JSON are applied, before config.json is written, so the written config holds the resolved values."""
+    calib = bool(getattr(args, "ms2_auto_calib", False))
+    if str(getattr(args, "ms2_tol_mode", "fixed")).lower() == "auto":
+        args.ms2_tol_mode = "intensity_mz" if calib else "fixed"
+    if not float(getattr(args, "first_ms2_ppm", 10.0) or 0.0) > 0:
+        args.first_ms2_ppm = 20.0 if calib else 10.0
+    # the sibling-informed second pass is only error-controlled with the tP_decoy channel
+    if not getattr(args, "tP_decoy_channel", False):
+        args.sibling_scores = False
+        args.implied_rt_features = False
+
+
 def load_config_from_json(json_path):
     """Load configuration parameters from a JSON file.
 
@@ -385,6 +391,9 @@ def setup(GUI_config_json=None):
     # Load the JSON configuration, once.  A file that cannot be read raises.
     if args.config_json:
         load_config_from_json(args.config_json)
+
+    # Options whose default follows other options (--ms2_tol_mode auto, --first_ms2_ppm 0, the tP_decoy switches)
+    resolve_auto_defaults()
 
     # A previous experiment in this process may have added modifications
     diann_mods.clear()

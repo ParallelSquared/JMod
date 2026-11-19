@@ -79,8 +79,14 @@ def _styles(groups):
             for _, decoy, _, _ in groups]
 
 
+def _name(channel):
+    """A channel as a label: a tag channel is a number (4), a tag channel of a
+    time channel a string ("0_4": time channel 0, tag channel 4)."""
+    return channel if isinstance(channel, str) else f"{channel:g}"
+
+
 def _label(channel, decoy, values, n_null):
-    return (f"{channel:g}{' (decoy)' if decoy else ''}: n={values.size}"
+    return (f"{_name(channel)}{' (decoy)' if decoy else ''}: n={values.size}"
             + (f", {n_null} null" if n_null else ""))
 
 
@@ -304,7 +310,7 @@ def plot_best_channel(features, folder, split="all"):
                    hatch="//" if decoy else None, linewidth=1.2 if decoy else 0)
             ax.text(i, count, f"{count / n_sets:.0%}" if n_sets else "", ha="center", va="bottom", fontsize=8)
         ax.set_xticks(range(len(groups)),
-                      [f"{channel:g}{' (decoy)' if decoy else ''}" for channel, decoy, _, _ in groups])
+                      [f"{_name(channel)}{' (decoy)' if decoy else ''}" for channel, decoy, _, _ in groups])
         ax.set_xlabel("Channel")
         ax.set_ylabel("Plex sets where it has the highest PredVal")
         n_tied = tied_sets(rows)
@@ -333,7 +339,7 @@ def plot_ids_vs_channel_qvalue(features, folder, split="all", fdr_threshold=0.01
             # a step at each q-value on the axis, carried on to its edge
             shown = np.sort(q[q <= Q_RANGE])
             ax.step(np.append(shown, Q_RANGE), np.append(np.arange(1, shown.size + 1), shown.size),
-                    where="post", label=f"{channel:g}: {n_at} at {fdr_threshold:g}", **style)
+                    where="post", label=f"{_name(channel)}: {n_at} at {fdr_threshold:g}", **style)
         ax.axvline(fdr_threshold, color="grey", linestyle=":", linewidth=1)
         ax.set_xlim(0, Q_RANGE)
         ax.set_xlabel("Channel_Qvalue")
@@ -388,7 +394,7 @@ def plot_ids_retained(features, folder, split="all", fdr_threshold=0.01):
             if n:
                 ax.text(i, kept / 2, f"{kept / n:.0%}", ha="center", va="center", fontsize=8,
                         color="white" if _is_dark(colour) else "black")
-        ax.set_xticks(range(len(counts)), [f"{channel:g}" for channel in counts])
+        ax.set_xticks(range(len(counts)), [_name(channel) for channel in counts])
         ax.set_xlabel("Channel")
         ax.set_ylabel("IDs")
         if title:

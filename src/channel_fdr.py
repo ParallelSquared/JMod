@@ -703,31 +703,45 @@ GROUP_COLUMN = "untag_seq"
 _NAN_MODELS = ("xg", "rf")
 
 
-def per_channel_qvalues(channel, score, is_decoy, ratio=1.0):
+def _null_rows(is_decoy, null_group, in_channel):
+    """The decoy-channel rows a real channel (*in_channel*, its rows) is
+    measured against: all of them, or with *null_group* (the time channel, on
+    timeplex) those of the channel's own group -- every time channel has its
+    own decoy channel, and one real channel has one decoy channel's worth of
+    nulls, not all the time channels' together."""
+    if null_group is None:
+        return is_decoy
+    group = pd.factorize(np.asarray(null_group), use_na_sentinel=False)[0]     # a missing group is a group too
+    return is_decoy & np.isin(group, np.unique(group[in_channel]))
+
+
+def per_channel_qvalues(channel, score, is_decoy, ratio=1.0, null_group=None):
     """Each real channel's q-values against the whole decoy channel (JMod's
     estimator, fdr_analysis.target_decoy_qvalues); NaN for the decoy channel,
-    which has none."""
+    which has none.  With *null_group* (one value per row: its time channel),
+    against the decoy channel of its own group."""
     from src.fdr_analysis import target_decoy_qvalues   # here, so the plots' worker processes need not load the models
     q = np.full(channel.size, np.nan)
     for ch in np.unique(channel[~is_decoy]):
-        rows = (channel == ch) | is_decoy
-        in_channel = rows & ~is_decoy
+        in_channel = (channel == ch) & ~is_decoy
+        rows = in_channel | _null_rows(is_decoy, null_group, in_channel)
         q[in_channel] = target_decoy_qvalues(score, is_decoy, ratio, rows)[in_channel]
     return q
 
 
-def per_channel_pep(channel, score, is_decoy):
+def per_channel_pep(channel, score, is_decoy, null_group=None):
     """Each real channel's PEP against the whole decoy channel, as its q-values
-    are taken; NaN for the decoy channel.  Not pooled over the real channels:
-    each of them has its own null, as large as the decoy channel, so a pooled
-    PEP would put several channels' false hits against one channel's decoys and
-    come out several times too low."""
+    are taken (*null_group* as there); NaN for the decoy channel.  Not pooled
+    over the real channels: each of them has its own null, as large as the
+    decoy channel, so a pooled PEP would put several channels' false hits
+    against one channel's decoys and come out several times too low."""
     from src.fdr_analysis import estimate_pep     # here, so the plots' worker processes need not load the models
     pep = np.full(channel.size, np.nan)
     for ch in np.unique(channel[~is_decoy]):
-        rows = np.flatnonzero((channel == ch) | is_decoy)
-        in_channel = ~is_decoy[rows]
-        pep[rows[in_channel]] = estimate_pep(score[rows], is_decoy[rows])[in_channel]
+        in_channel = (channel == ch) & ~is_decoy
+        rows = np.flatnonzero(in_channel | _null_rows(is_decoy, null_group, in_channel))
+        real = ~is_decoy[rows]
+        pep[rows[real]] = estimate_pep(score[rows], is_decoy[rows])[real]
     return pep
 
 
@@ -775,7 +789,10 @@ def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_
     """
     from src.fdr_analysis import score_model      # here, so the plots' worker processes need not load the models
     is_decoy = features["is_decoy_channel"].to_numpy().astype(bool)
-    channel = features["channel"].to_numpy().astype(float)
+    # a tag channel is a number; on timeplex it is "<time channel>_<tag channel>", and each time channel has
+    # its own decoy channel, the null of that time channel's real channels
+    channel = features["channel"].to_numpy()
+    null_group = features["time_channel"].to_numpy() if "time_channel" in features.columns else None
     if is_decoy.sum() < MIN_DECOYS or is_decoy.all():
         logger.warning(f"Channel FDR: {int(is_decoy.sum())} decoy-channel and {int((~is_decoy).sum())} "
                        f"real-channel precursors scored; needs at least {MIN_DECOYS} decoy-channel ones "
@@ -804,7 +821,7 @@ def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_
             score = fitter.run_model(X, y, groups=groups, train_mask=train_mask)
         else:
             # Per channel, as the q-values (the reference script pooled it)
-            mined = ~is_decoy & (per_channel_pep(channel, score, is_decoy) >= pep_cut)
+            mined = ~is_decoy & (per_channel_pep(channel, score, is_decoy, null_group) >= pep_cut)
             # q is per channel, so the positives are each channel's confident rows
             confident = ~is_decoy & ~mined & (q <= train_q)
             keep = is_decoy | confident | mined
@@ -818,7 +835,7 @@ def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_
             logger.info(f"    Kept {int(keep.sum())}/{keep.size} samples, relabeled {int(mined.sum())} as decoys")
             score = fitter.run_model_filtered(X, y, keep, y_refit, groups=groups)
         model = fitter
-        q = per_channel_qvalues(channel, score, is_decoy)
+        q = per_channel_qvalues(channel, score, is_decoy, null_group=null_group)
     model.columns = list(X.columns)
     return score, q, feature_importance(model)
 
@@ -936,14 +953,17 @@ def protein_channel_qvalues(ids, features):
     if features is None or "ChannelScore" not in features.columns or "protein" not in features.columns:
         return nothing
     keys = ["protein", "channel"]
+    timeplex = "time_channel" in features.columns      # a channel then names its time channel too ("0_4")
     best = (features
             .filter(pl.col("protein").is_not_null() & pl.col("ChannelScore").is_not_null())
-            .group_by(keys + ["is_decoy_channel"]).agg(pl.col("ChannelScore").max())
+            .group_by(keys + ["is_decoy_channel"])
+            .agg([pl.col("ChannelScore").max()] + ([pl.col("time_channel").first()] if timeplex else []))
             .sort(keys))               # group_by's order is arbitrary; the estimator's ties keep the row order
     if best.height == 0:
         return nothing
     q = per_channel_qvalues(best["channel"].to_numpy(), best["ChannelScore"].to_numpy(),
-                            best["is_decoy_channel"].to_numpy().astype(bool))
+                            best["is_decoy_channel"].to_numpy().astype(bool),
+                            null_group=best["time_channel"].to_numpy() if timeplex else None)
     table = best.select(keys).to_pandas().assign(Protein_Channel_Qvalue=q)
     table["channel"] = table["channel"].astype(ids["channel"].dtype)
     merged = ids[keys].merge(table, on=keys, how="left")    # left: the ids' rows, in their order

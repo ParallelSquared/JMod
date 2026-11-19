@@ -110,6 +110,16 @@ class TestChannelFdrPlots:
             assert (tmp_path / name).exists()
         assert (tmp_path / ECDF_FOLDER / "PredVal.png").exists()
 
+    def test_every_channel_fdr_plot_on_timeplex(self, tmp_path):
+        # with time channels a channel is a string, "<time channel>_<tag channel>"
+        scored = self._scored().with_columns(
+            pl.Series("channel", ["0_0", "0_4", "0_20", "1_0", "1_4", "1_20"]),
+            pl.Series("time_channel", [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]))
+        plot_channel_fdr(scored, str(tmp_path), importance=self._importance())
+        for name in (BEST_CHANNEL_PLOT, IDS_PLOT, RETAINED_PLOT, IMPORTANCE_PLOT):
+            assert (tmp_path / name).exists()
+        assert (tmp_path / ECDF_FOLDER / "PredVal.png").exists()
+
     def test_no_ids_plot_without_channel_qvalues(self, tmp_path):
         plot_channel_fdr(self._scored().drop("Channel_Qvalue"), str(tmp_path))
         assert (tmp_path / BEST_CHANNEL_PLOT).exists() and not (tmp_path / IDS_PLOT).exists()

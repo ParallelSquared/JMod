@@ -1,0 +1,117 @@
+"""Tests for the timePlex decoy time channel (src/tP_decoy.py) and the sibling-implied-RT helpers
+(src/timeplex_implied.py)."""
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import src.config as config
+from src.tP_decoy import (tP_decoy_tc, tP_decoy_mask, excluded_real_row, sibling_scores, report_and_drop,
+                          SIBLING_SCORE_FEATURES)
+from src.timeplex_implied import FragStore, implied_rt
+
+
+@pytest.fixture
+def tp3(monkeypatch):
+    """3-channel timePlex with the tP_decoy channel on (it becomes time channel 3)."""
+    monkeypatch.setattr(config.args, "tP_decoy_channel", True, raising=False)
+    monkeypatch.setattr(config.args, "timeplex", True, raising=False)
+    monkeypatch.setattr(config.args, "num_timeplex", 3, raising=False)
+
+
+def _frame():
+    # precursor P (target): real channels 0,1,2 with PredVal 5,1,3 and a tP_decoy row (channel 3);
+    # precursor P decoy: real channels 0,1 and a tP_decoy row; precursor Q (target): channel 0 only.
+    rows = [
+        ("P", 0, 0, 5.0, 0.001, 0.10), ("P", 0, 1, 1.0, 0.500, 0.30), ("P", 0, 2, 3.0, 0.005, 0.20),
+        ("P", 0, 3, 2.0, 0.900, 0.00),
+        ("P", 1, 0, 0.5, 0.900, 0.05), ("P", 1, 1, 0.4, 0.900, 0.05), ("P", 1, 3, 0.1, 0.900, 0.00),
+        ("Q", 0, 0, 4.0, 0.002, -0.10),
+    ]
+    df = pd.DataFrame(rows, columns=["untag_prec", "is_decoy", "time_channel", "PredVal", "Qvalue", "rt_error"])
+    df["is_decoy"] = df["is_decoy"].astype(bool)
+    df["seq"] = df["untag_prec"]
+    df["coeff"] = df["PredVal"]
+    return df
+
+
+def test_channel_index_and_mask(tp3, monkeypatch):
+    df = _frame()
+    assert tP_decoy_tc() == 3
+    np.testing.assert_array_equal(tP_decoy_mask(df), df.time_channel.to_numpy() == 3)
+    monkeypatch.setattr(config.args, "tP_decoy_channel", False, raising=False)
+    assert tP_decoy_tc() is None
+    assert not tP_decoy_mask(df).any()
+
+
+def test_off_without_timeplex(tp3, monkeypatch):
+    monkeypatch.setattr(config.args, "timeplex", False, raising=False)
+    assert tP_decoy_tc() is None
+
+
+def test_excluded_real_row_is_weakest_real_channel(tp3):
+    df = _frame()
+    ph = tP_decoy_mask(df)
+    ex = excluded_real_row(df, ph)
+    assert ex[3] == 1                 # target P: weakest real channel is channel 1 (coeff 1.0, row 1)
+    assert ex[6] == 5                 # decoy P: weakest of its real rows (0.4, row 5)
+    assert np.all(ex[~ph] == -1)
+
+
+def test_sibling_scores_counts_match_real_rows(tp3):
+    df = _frame()
+    ph = tP_decoy_mask(df)
+    s = sibling_scores(df, ph)
+    assert list(s.columns) == list(SIBLING_SCORE_FEATURES)
+    # real target row in channel 0 sees channels 1 and 2: best 3.0, one confident (ch2), two siblings
+    assert s.loc[0].tolist() == [3.0, 1.0, 2.0]
+    # the tP_decoy target row sees all real channels but the weakest (ch1): channels 0 and 2
+    assert s.loc[3].tolist() == [5.0, 2.0, 2.0]
+    # same sibling count as a real row of a 3-channel precursor
+    assert s.loc[3, "xsib_n_channels"] == s.loc[0, "xsib_n_channels"]
+    # Q has no other channel
+    assert s.loc[7].tolist() == [0.0, 0.0, 0.0]
+    # tP_decoy rows are never siblings of real rows: the real decoy row in channel 0 sees only channel 1
+    assert s.loc[4, "xsib_n_channels"] == 1.0
+
+
+def test_report_and_drop_writes_rate_and_drops_rows(tp3, tmp_path):
+    df = _frame()
+    ph = tP_decoy_mask(df)
+    out = report_and_drop(df, ph, str(tmp_path))
+    assert len(out) == len(df) - ph.sum()
+    assert not (out.time_channel == 3).any()
+    rec = json.loads((tmp_path / "tP_decoy_check.json").read_text())
+    assert rec["tP_decoy_time_channel"] == 3
+    # one tP_decoy target row of an identified precursor (P); its PredVal 2.0 is below the 1% cut (3.0)
+    assert rec["tP_decoy_rows_of_in_sample_precursors"] == 1
+    assert rec["tP_decoy_rows_above_1pct_cut"] == 0
+    assert rec["tP_decoy_rate"] == 0.0
+
+
+def test_implied_rt_uses_confident_other_channels(tp3):
+    df = _frame()
+    ph = tP_decoy_mask(df)
+    med = implied_rt(df, ph)
+    assert med[0] == pytest.approx(0.20)      # ch0 sees confident ch2 (ch1 is not confident)
+    assert med[2] == pytest.approx(0.10)      # ch2 sees confident ch0
+    assert med[3] == pytest.approx(0.15)      # tP_decoy row: confident ch0 and ch2 (weakest ch1 excluded)
+    assert np.isnan(med[7])                   # Q: no sibling
+
+
+def test_fragstore_from_lists():
+    fs = FragStore.from_lists([[1.0, 2.0], [], None, [3.0]])
+    assert len(fs) == 4
+    np.testing.assert_array_equal(fs[0], [1.0, 2.0])
+    assert len(fs[1]) == 0 and len(fs[2]) == 0
+    np.testing.assert_array_equal(fs[3], [3.0])
+
+
+def test_fragstore_from_polars_reorders_rows():
+    pl = pytest.importorskip("polars")
+    lf = pl.DataFrame({"__fdc_idx": [10, 11, 12], "frag_mz": [[1.0], [2.0, 2.5], [3.0]]})
+    fs = FragStore.from_polars(lf, "frag_mz", np.array([12, 10, 13]))
+    np.testing.assert_array_equal(fs[0], [3.0])
+    np.testing.assert_array_equal(fs[1], [1.0])
+    assert len(fs[2]) == 0            # a frame row with no list row
