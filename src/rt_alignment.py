@@ -479,6 +479,22 @@ def fast_modal_lowess(x, y,
     return fit
 
 
+def run_ms1_tolerance(fitted):
+    """The run's MS1 tolerance (relative units): --ms1_ppm when given, else *fitted*, not below config.min_ms1_tol.
+
+    Used by the fit with and without timePlex, so that --ms1_ppm overrides the fitted tolerance in both.
+    """
+    given = float(getattr(config.args, "ms1_ppm", 0) or 0)
+    if given != 0:
+        logger.info(f"Using MS1 Tolerance provided: {config.args.ms1_ppm}ppm")
+        return float(np.abs(given * 1e-6))
+    if config.min_ms1_tol != 0 and config.min_ms1_tol > fitted:
+        logger.info(f"Exceeded minimum MS1 tolerance: {np.abs(config.min_ms1_tol)}")
+        logger.info(f"Setting new MS1 tolerance: {np.abs(config.min_ms1_tol)}")
+        return float(np.abs(config.min_ms1_tol))
+    return fitted
+
+
 def ms1_coverage_tolerance(corrected_rel_diffs, cov, L=15.0, band=5.0, min_points=500):
     """--ms1_tol_cov: one MS1 window per run, the width keeping `cov` of the real matches.
 
@@ -2540,13 +2556,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     _opt_block.append(f"Optimized MS1 tolerance: {new_ms1_tol * 1e6:.5f} ppm")
 
 
-    if config.args.ms1_ppm!=0:
-        logger.info(f"Using MS1 Tolerance provided: {config.args.ms1_ppm}ppm")
-        new_ms1_tol=np.abs(config.args.ms1_ppm*1e-6)
-    elif config.min_ms1_tol!=0 and config.min_ms1_tol>new_ms1_tol:
-        logger.info(f"Exceeded minimum MS1 tolerance: {np.abs(config.min_ms1_tol)}")
-        logger.info(f"Setting new MS1 tolerance: {np.abs(config.min_ms1_tol)}")
-        new_ms1_tol=np.abs(config.min_ms1_tol)
+    new_ms1_tol = run_ms1_tolerance(new_ms1_tol)
 
     runState.opt_ms1_tol  = new_ms1_tol
 
@@ -4482,6 +4492,8 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,mz_tol,runState,ms1=False,result
                         f"(window keeping {_ms1_cov:.1%} of real matches)")
             new_ms1_tol = round(float(_t) * 1e6, 5) * 1e-6
     logger.info(f"Optimized MS1 tolerance: {new_ms1_tol * 1e6:.5f} ppm")
+    # --ms1_ppm was read by the fit without timePlex only, so a timePlex run ignored it without a word
+    new_ms1_tol = run_ms1_tolerance(new_ms1_tol)
 
     runState.opt_ms1_tol  = new_ms1_tol
 

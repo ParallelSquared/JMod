@@ -29,7 +29,7 @@ import os
 from src.rt_alignment import (
     twostepfit, lowess_fit, closest_spec, gaussian, fit_errors, cdf_plots, alignment_plots, cdf_data, get_multiples, empirical_fit, filter_rts_by_dense, MZRTfit,
     timeplex_pair_nn_gate, _hwhm_mode_sigma,
-    fit_intensity_mz_error, intensity_mz_error, correct_ms1_peaks_by_intensity
+    fit_intensity_mz_error, intensity_mz_error, correct_ms1_peaks_by_intensity, run_ms1_tolerance
 )
 from src.utils.io.load_files import Spectrum
 
@@ -516,3 +516,31 @@ class TestCorrectMs1PeaksByIntensity:
         spec.intens = np.array([])
         correct_ms1_peaks_by_intensity([spec, Spectrum()], self._fit())
         assert spec.mz.size == 0
+
+
+class TestRunMs1Tolerance:
+    """--ms1_ppm overrides the fitted MS1 tolerance; both fits (with and without timePlex) go through this."""
+
+    def test_given_tolerance_overrides_the_fit(self, monkeypatch):
+        from types import SimpleNamespace
+        monkeypatch.setattr("src.rt_alignment.config.args", SimpleNamespace(ms1_ppm=5.8), raising=False)
+        assert run_ms1_tolerance(13e-6) == pytest.approx(5.8e-6)
+
+    def test_fitted_tolerance_is_kept_without_the_option(self, monkeypatch):
+        from types import SimpleNamespace
+        monkeypatch.setattr("src.rt_alignment.config.args", SimpleNamespace(ms1_ppm=0), raising=False)
+        monkeypatch.setattr("src.rt_alignment.config.min_ms1_tol", 0, raising=False)
+        assert run_ms1_tolerance(13e-6) == 13e-6
+
+    def test_fitted_tolerance_is_not_below_the_minimum(self, monkeypatch):
+        from types import SimpleNamespace
+        monkeypatch.setattr("src.rt_alignment.config.args", SimpleNamespace(ms1_ppm=0), raising=False)
+        monkeypatch.setattr("src.rt_alignment.config.min_ms1_tol", 3e-6, raising=False)
+        assert run_ms1_tolerance(2e-6) == pytest.approx(3e-6)
+        assert run_ms1_tolerance(4e-6) == 4e-6
+
+    def test_both_fits_use_it(self):
+        import inspect
+        from src import rt_alignment
+        assert "run_ms1_tolerance(new_ms1_tol)" in inspect.getsource(rt_alignment.MZRTfit)
+        assert "run_ms1_tolerance(new_ms1_tol)" in inspect.getsource(rt_alignment.MZRTfit_timeplex)
