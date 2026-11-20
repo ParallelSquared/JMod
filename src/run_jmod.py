@@ -1384,6 +1384,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
 
     # --split_win: per-run window templates and the window-above scan of each MS2 scan
     split_ctx = None
+    runState.split_win = None      # for the reporting step: the windows and their transmission
     if getattr(config.args, "split_win", False):
         if DIAspectra.has_ion_mobility:
             logger.warning("--split_win is not supported for ion-mobility data. Running without it.")
@@ -1404,6 +1405,8 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
             if split_ctx is not None:
                 split_windows.attach_neighbours(split_ctx, spectra_to_fit,
                                                 float(config.args.split_max_dt))
+                runState.split_win = {"grid": np.column_stack([split_ctx.grid_lo, split_ctx.grid_hi]),
+                                      "trans": trans}
 
     # --ms1_envelope: theoretical M0..M3 per library entry for the MS1 envelope features
     ms1_env = None
@@ -1597,4 +1600,5 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                  rt_tol=runState.opt_rt_tol,
                  im_tol=runState.opt_im_precision,
                  target_decoy_ratio=runState.target_decoy_ratio,
-                 rt_narrow_sigmas=runState.rt_narrow_sigmas)
+                 rt_narrow_sigmas=runState.rt_narrow_sigmas,
+                 split_win=runState.split_win)

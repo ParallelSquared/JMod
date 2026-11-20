@@ -150,3 +150,73 @@ for e, (ms, spec, z, pos) in enumerate(peps):
     print(f'{ms:42s} z={z}: soft f_A {ctx2.f_A[e]:.3f} f_B {ctx2.f_B[e]:.3f} (box {ctx.f_A[e]:.3f} / {ctx.f_B[e]:.3f})')
 assert worst < 1e-5, worst
 print(f'soft-transmission factors match (max abs diff {worst:.1e})')
+
+
+# --split_win reporting: the share of the envelope in the precursor's own window, from a reported row
+def test_own_window_share_is_the_templates_f_A():
+    grid = sw.window_grid(scans)
+    box = sw.own_window_share(list(lib.mod_seq), lib.prec_z, rt_mz[:, 1], tag, grid)
+    soft = sw.own_window_share(list(lib.mod_seq), lib.prec_z, rt_mz[:, 1], tag, grid, trans)
+    assert np.allclose(box, ctx.f_A, atol=1e-6) and np.allclose(soft, ctx2.f_A, atol=1e-6)
+    # a precursor outside every window has no share
+    out = sw.own_window_share([lib.mod_seq[1]], [2.0], [100.0], tag, grid)
+    assert np.isnan(out[0])
+    assert len(sw.own_window_share([], [], [], tag, grid)) == 0
+
+
+def test_scale_own_window_quant_puts_the_refit_on_the_whole_precursor():
+    import pandas as pd
+    grid = sw.window_grid(scans)
+    df = pd.DataFrame({"seq": list(lib.mod_seq) + [lib.mod_seq[1], lib.mod_seq[1]], "z": list(lib.prec_z) + [2.0, 2.0],
+                       "mz": list(rt_mz[:, 1]) + [100.0, rt_mz[1, 1]],
+                       "coeff_ChannelUnique": [10.0, 20.0, 30.0, 40.0, 50.0], "coeff": [1.0, 2.0, 3.0, 4.0, 5.0]},
+                      index=[7, 3, 9, 1, 0])
+    out, n = sw.scale_own_window_quant(df, tag, grid, floor=0.1)
+    share = np.array([ctx.f_A[0], ctx.f_A[1], ctx.f_A[2], 1.0, ctx.f_A[1]])      # outside every window: left as it is
+    assert ctx.f_A[0] < sw.OWN_SHARE_FLOOR < ctx.f_A[1]                           # entries 0 and 2 are below the default floor
+    assert list(out.index) == [7, 3, 9, 1, 0] and n == 4
+    assert np.allclose(out[sw.OWN_SHARE_COLUMN], share, atol=1e-6)
+    assert np.allclose(out["coeff_ChannelUnique"], df["coeff_ChannelUnique"] / share, rtol=1e-5)
+    assert np.allclose(out["coeff"], df["coeff"])                                # the search-time fit is not touched
+    assert np.allclose(df["coeff_ChannelUnique"], [10.0, 20.0, 30.0, 40.0, 50.0])   # the input frame is not changed
+    # the value times the reported share is the refit's own-window value
+    assert np.allclose(out["coeff_ChannelUnique"] * out[sw.OWN_SHARE_COLUMN], df["coeff_ChannelUnique"], rtol=1e-5)
+    # a share below the floor is divided by the floor; the default floor is OWN_SHARE_FLOOR
+    low, _ = sw.scale_own_window_quant(df, tag, grid, floor=0.5)
+    assert np.allclose(low[sw.OWN_SHARE_COLUMN].to_numpy()[[0, 2]], 0.5)
+    dflt, _ = sw.scale_own_window_quant(df, tag, grid)
+    assert np.allclose(dflt[sw.OWN_SHARE_COLUMN].to_numpy()[[0, 2]], sw.OWN_SHARE_FLOOR)
+    assert np.allclose(dflt["coeff_ChannelUnique"].to_numpy()[[0, 2]], np.array([10.0, 30.0]) / sw.OWN_SHARE_FLOOR, rtol=1e-5)
+    # in place: the frame passed in is the one returned and holds the scaled values
+    own = df.copy()
+    got, _ = sw.scale_own_window_quant(own, tag, grid, floor=0.1, inplace=True)
+    assert got is own and np.allclose(own["coeff_ChannelUnique"], df["coeff_ChannelUnique"] / share, rtol=1e-5)
+    # every own-window refit column is scaled, not only coeff_ChannelUnique
+    df5 = df.assign(**{c: df["coeff_ChannelUnique"] for c in sw.OWN_WINDOW_QUANT})
+    out5, _ = sw.scale_own_window_quant(df5, tag, grid, floor=0.1)
+    for c in sw.OWN_WINDOW_QUANT:
+        assert np.allclose(out5[c], df["coeff_ChannelUnique"] / share, rtol=1e-5), c
+    # without any of the columns there is nothing to do
+    same, n0 = sw.scale_own_window_quant(df.drop(columns=["coeff_ChannelUnique"]), tag, grid)
+    assert n0 == 0 and sw.OWN_SHARE_COLUMN not in same.columns
+
+
+def test_the_reporting_step_scales_before_the_rt_normalization():
+    # the windows go from the search to the reporting step through RunState.split_win, and the
+    # refits are scaled before the RT normalization so that the _rtnorm columns follow
+    from src.models.run_state import RunState
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+    fdr = open(os.path.join(root, "fdr_analysis.py")).read()
+    run = open(os.path.join(root, "run_jmod.py")).read()
+    body = fdr[fdr.index("def process_data("):]
+    assert body.index("scale_own_window_quant(") < body.index("fdx_quant = apply_rt_channel_normalization(")
+    assert sw.OWN_SHARE_COLUMN in body[body.index("parquet_columns = ["):]
+    assert "split_win=runState.split_win" in run and 'runState.split_win = {"grid"' in run
+    assert "split_win" in RunState.__slots__
+
+
+if __name__ == '__main__':
+    test_own_window_share_is_the_templates_f_A()
+    test_scale_own_window_quant_puts_the_refit_on_the_whole_precursor()
+    test_the_reporting_step_scales_before_the_rt_normalization()
+    print('own-window share and scaling OK')

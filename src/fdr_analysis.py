@@ -1506,11 +1506,13 @@ def add_median_based_features(df, metric_columns, group_col="untag_prec", count_
 
 def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
                  mass_tag=None,timeplex=False,SILAC=None,elution_fwhm=None,vote_sigma=1.0,
-                 rt_narrow_sigmas=None):
+                 rt_narrow_sigmas=None,split_win=None):
     # ms1_tol, rt_tol, im_tol: the run's fitted tolerances (RunState.opt_*);
     # target_decoy_ratio: targets over decoys among the run's searchable entries;
     # rt_narrow_sigmas: on timeplex, the narrow sigma of each time channel's RT
-    # residuals (RunState.rt_narrow_sigmas), or None
+    # residuals (RunState.rt_narrow_sigmas), or None;
+    # split_win: for a --split_win search, the run's isolation windows and their
+    # transmission (RunState.split_win), or None
 
     # results_folder = os.path.dirname(file)
     results_folder = os.path.dirname(os.path.dirname(file))
@@ -1921,6 +1923,28 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
             isotope_correct=True,
             n_iso=int(getattr(config.args, "ms2_channel_unique_isotope_n", 5)))
 
+    # --split_win: the MS2 refits read the precursor's own window only, so each
+    # is low by the share of the isotope envelope that window isolated, and the
+    # share differs between the tag channels of one precursor.  Put them on the
+    # whole precursor (split_windows.scale_own_window_quant; the search-time
+    # coeff is fitted to both windows and stays as it is).  Before the RT
+    # normalization, so that its factors and the _rtnorm columns follow.
+    if split_win is not None:
+        from src import split_windows
+        try:
+            fdx_quant, _n_scaled = split_windows.scale_own_window_quant(
+                fdx_quant, mass_tag, split_win["grid"], split_win["trans"], inplace=True)
+        except Exception as _e:
+            logger.warning(f"--split_win: the own-window MS2 refits were NOT put on the whole precursor ({_e!r}); "
+                           f"coeff_ChannelUnique and the area / common-apex coefficients hold own-window values")
+        else:
+            if split_windows.OWN_SHARE_COLUMN in fdx_quant.columns:
+                _sc = [c for c in split_windows.OWN_WINDOW_QUANT if c in fdx_quant.columns]
+                _sh = fdx_quant[split_windows.OWN_SHARE_COLUMN].to_numpy(float)
+                logger.info(f"--split_win: {', '.join(_sc)} divided by the share of the isotope envelope in the "
+                            f"precursor's own window ({split_windows.OWN_SHARE_COLUMN}): {_n_scaled:,} of "
+                            f"{len(fdx_quant):,} rows below 1, mean {np.mean(_sh):.3f}, lowest {np.min(_sh):.3f}")
+
     # RT-dependent quantitative normalization: one factor curve per time channel
     # for MS1 and another for MS2, applied to every reported intensity.
     if getattr(config.args, "rt_norm", True):
@@ -1988,6 +2012,7 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
                        'coeff_rtnorm',
                        'coeff_ChannelUnique_rtnorm',
                        'rtnorm_factor_MS1', 'rtnorm_factor_MS2',
+                       'split_own_frac',            # only with --split_win
                        "coeffs",
                        'MS1_FWHM', 'MS1_FWHM_R2']   # only present under --ms1_fwhm
     parquet_columns = [i for i in parquet_columns if i in fdx_quant.columns]

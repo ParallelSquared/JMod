@@ -31,6 +31,9 @@ class RunState:
     gradient (None unless JMOD_RT_TOL_DYNAMIC is set).  ``ms2_tol_curve`` and
     ``ms2_merge_ppm`` are the per-peak MS2 windows learned by the MS2
     calibration and the tolerance peaks are merged at (None with a fixed --ppm).
+    ``split_win`` is set by the main search: None, or for a --split_win search
+    the run's isolation windows and their transmission (``grid``, ``trans``),
+    which the reporting step needs for the own-window MS2 refits.
 
     Every field starts unset.  Reading one before it has been set raises, and
     so does assigning a name that is not a field, so a path that forgets to set
@@ -52,6 +55,7 @@ class RunState:
         "rt_tol_curves",
         "ms2_tol_curve",
         "ms2_merge_ppm",
+        "split_win",
     )
 
     def __getattr__(self, name):

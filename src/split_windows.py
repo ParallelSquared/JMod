@@ -34,6 +34,7 @@
 import re
 import time
 import numpy as np
+import pandas as pd
 from numba import njit
 
 from src.logger import logger
@@ -660,3 +661,100 @@ def gather_candidates(ctx, query, a_mz, b_mz, lo_A, hi_A, lo_B, hi_B, scan_grid_
 def unscale_mz(a):
     a = np.asarray(a, dtype=np.float64)
     return np.where(a > UNSCALE_ABOVE, a / SCALE, a)
+
+
+# ---------------------------------------------------------------------------
+# Reporting: the MS2 refits of a split-window search
+#
+# The search-time coefficient is fitted to both windows, so it estimates the whole precursor.
+# The refits made afterwards (coeff_ChannelUnique, the common-apex and area coefficients) read
+# the precursor's own window only (ms2_unique_quant.own_window_fragments), with that window's
+# template renormalised to sum 1: they estimate the part of the precursor its own window
+# isolated, f_A of it.  f_A differs between precursors, and between the tag channels of one
+# precursor, which sit at different places in their windows, so a ratio between channels is off
+# by the ratio of their f_A.  scale_own_window_quant divides those columns by f_A.
+#
+# Measured on Astral runs with 2 Th windows.  Slope of log2(coeff_ChannelUnique / reference) on
+# log2 f_A (0: whole precursor, 1: own window only): label-free, against the MS1 area, 1.2
+# (search-time coefficient 0.0); 9-plex x 3 time channels, human log2 ratios between tag channels
+# against the log2 ratio of their f_A, 0.9 (search-time coefficient -0.3).  Dividing by f_A, on
+# that 9-plex run with known yeast ratios (pairs of channels whose f_A differ by more than
+# 0.3 log2): robust SD of the human ratios 2.08 -> 1.78, median absolute error of the yeast
+# ratios 1.72 -> 1.53 (a search without --split_win: 1.92 and 1.61 on the same pairs).
+#
+# The floor: a share below OWN_SHARE_FLOOR is divided by the floor.  A small share is the least
+# certain (it hangs on where an isotope sits on a window edge) and dividing by it multiplies the
+# noise of a weak own-window signal.  Label-free, floors from 0.1 to 0.3 give the same agreement
+# with MS1 (few precursors are below 0.3); on a tagged single-channel run 0.3 is better than 0.1,
+# because there the refits of the lowest shares are not as low as the share predicts.
+# ---------------------------------------------------------------------------
+
+OWN_SHARE_COLUMN = "split_own_frac"
+OWN_WINDOW_QUANT = ("coeff_ChannelUnique", "coeff_ChannelUnique_CommonApex", "coeff_ChannelUnique_Area",
+                    "coeff_CommonApex", "coeff_Area")
+OWN_SHARE_FLOOR = 0.3
+
+
+def own_window_share(mod_seqs, z, mz, tag, grid, trans=None):
+    """f_A of each precursor: the share of its isotope envelope that the window holding its M0 isolates.
+
+    *mod_seqs*, *z*, *mz*: the precursors (modified sequence as searched, with the tag; charge;
+    monoisotopic m/z).  *grid*: the run's isolation windows, (n, 2) low and high edge sorted by
+    the low edge (window_grid).  *trans*: the measured transmission (measure_transmission), or
+    None for the nominal box.  The same quantity as SplitWindowTemplates.f_A, which the search
+    builds per library entry; this one starts from reported rows.  NaN for a precursor outside
+    every window.
+    """
+    lo = np.asarray(grid[:, 0], dtype=np.float64)
+    hi = np.asarray(grid[:, 1], dtype=np.float64)
+    mz0 = np.asarray(mz, dtype=np.float64)
+    z = np.asarray(z, dtype=np.float64)
+    n = len(mz0)
+    if n == 0:
+        return np.zeros(0)
+    wa = np.searchsorted(lo, mz0, side='right') - 1
+    wa_c = np.clip(wa, 0, len(hi) - 1)
+    ok = (wa >= 0) & (mz0 < hi[wa_c]) & (z > 0)
+    iso_mz = mz0[:, None] + np.arange(NB)[None, :] * (ISO_DIFF / np.where(z > 0, z, 1.0))[:, None]
+    if trans is None:
+        tau = ((iso_mz >= lo[wa_c][:, None]) & (iso_mz < hi[wa_c][:, None])).astype(np.float64)
+    else:
+        tau = transmission(iso_mz - (0.5 * (lo[wa_c] + hi[wa_c]))[:, None], trans)
+    h2o = np.array([0, 2, 0, 1, 0], dtype=np.int64)
+    comp = np.zeros((n, 5), dtype=np.int64)
+    for e, R in enumerate(_residue_vectors(mod_seqs, tag)):
+        comp[e] = R.sum(0) + h2o
+    f_A, f_B = np.zeros(n), np.zeros(n)
+    _prec_fracs(comp, np.ascontiguousarray(tau), np.zeros_like(tau), *_POW, f_A, f_B)
+    f_A[~ok] = np.nan
+    return f_A
+
+
+def scale_own_window_quant(df, tag, grid, trans=None, columns=OWN_WINDOW_QUANT, floor=OWN_SHARE_FLOOR,
+                           inplace=False):
+    """Put the own-window MS2 refits of a split-window search on the whole precursor.
+
+    Divides each of *columns* that *df* has by the row's f_A (own_window_share, from the row's
+    seq, z and mz), and adds OWN_SHARE_COLUMN, the share divided by: f_A clipped to
+    [*floor*, 1], and 1 for a row outside every window.  A column times OWN_SHARE_COLUMN is the
+    refit's own-window value.  Returns (frame, number of rows divided by less than 1): a new
+    frame, or *df* itself when *inplace* (the reporting step's frame is large) or when it has
+    none of the columns.
+    """
+    cols = [c for c in columns if c in df.columns]
+    if not cols or not len(df):
+        return df, 0
+    key = pd.DataFrame({"seq": df["seq"].astype(str).to_numpy(),
+                        "z": pd.to_numeric(df["z"], errors="coerce").to_numpy(float),
+                        "mz": pd.to_numeric(df["mz"], errors="coerce").to_numpy(float)})
+    u = key.drop_duplicates().reset_index(drop=True)
+    u["__u"] = np.arange(len(u))
+    code = key.merge(u, on=["seq", "z", "mz"], how="left")["__u"].to_numpy()
+    share = own_window_share(u["seq"].tolist(), u["z"].to_numpy(float), u["mz"].to_numpy(float), tag, grid, trans)[code]
+    div = np.where(np.isfinite(share), np.clip(share, floor, 1.0), 1.0)
+    if not inplace:
+        df = df.copy()
+    df[OWN_SHARE_COLUMN] = div.astype(np.float32)
+    for c in cols:
+        df[c] = pd.to_numeric(df[c], errors="coerce").to_numpy(float) / div
+    return df, int((div < 1.0).sum())
