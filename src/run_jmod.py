@@ -798,7 +798,12 @@ def load_library(lib_file, mass_tag, mod_edits):
         # subset the store instead)
         mz_tolerance = (config.args.ppm * 1e-6) * 2
         _pmz = np.asarray(spectrumLibrary.prec_mz, dtype=np.float64)
-        _keep = (config.args.test_mz_min - mz_tolerance*_pmz <= _pmz) & (_pmz <= config.args.test_mz_max + mz_tolerance*_pmz)
+        _lo, _hi = _pmz, _pmz
+        if mass_tag and not library_tag_bool:
+            # An untagged library is tagged after this (prepare_library): filter on the m/z its
+            # channels will have, not on the untagged m/z, which is below every one of them
+            _lo, _hi = tagged_mz_range(spectrumLibrary.mod_seq, _pmz, spectrumLibrary.prec_z, mass_tag)
+        _keep = (config.args.test_mz_min - mz_tolerance*_hi <= _hi) & (_lo <= config.args.test_mz_max + mz_tolerance*_lo)
         _n_all = len(_pmz)
         spectrumLibrary = spectrumLibrary.subset_entries(_keep)
         logger.info(f"Pre-filtered library to {int(_keep.sum())} out of {_n_all} entries for test mode")
@@ -815,6 +820,19 @@ def load_library(lib_file, mass_tag, mod_edits):
     else:
         source_channel = None
     return spectrumLibrary, library_tag_bool, source_channel
+
+
+def tagged_mz_range(mod_seqs, prec_mz, prec_z, mass_tag):
+    """The lowest and highest precursor m/z each untagged library entry gets over the
+    channels of *mass_tag* (one tag per site of its rules, as tag_library adds them)."""
+    from src.mass_tags import get_tag_pos
+    from src.utils.parse_peptides import parse_peptide, split_nterm
+    n_sites = np.array([len(get_tag_pos(parse_peptide(split_nterm(s if isinstance(s, str) else "".join(s))[1]),
+                                        mass_tag.rules)[0]) for s in mod_seqs], dtype=np.float64)
+    masses = np.asarray(mass_tag.channel_masses, dtype=np.float64)
+    z = np.asarray(prec_z, dtype=np.float64)
+    prec_mz = np.asarray(prec_mz, dtype=np.float64)
+    return prec_mz + n_sites * masses.min() / z, prec_mz + n_sites * masses.max() / z
 
 
 def prepare_library(spectrumLibrary, work_dir, mass_tag, SILAC, library_tag_bool, source_channel):

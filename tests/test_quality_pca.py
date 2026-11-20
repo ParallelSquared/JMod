@@ -249,3 +249,17 @@ class TestMainSearchApex:
         names = {c for c, _ in MAIN_APEX_FEATURES}
         assert not (names & {"mz_error", "im_error", "prec_im",
                              "closest_peak_intensity_ms1", "Ms1_spec_id"})
+
+
+def test_apex_scan_option_picks_the_sort_column(monkeypatch):
+    import pytest
+    import src.config as config
+    from src.utils.errors import JModError
+    from src.utils.io.read_output import apex_sort_column
+    monkeypatch.setattr(config.args, "apex_scan", "pc1", raising=False)
+    assert apex_sort_column() == "apex_pc1"           # the default: the scan that scores best on the apex PC1
+    monkeypatch.setattr(config.args, "apex_scan", "coeff", raising=False)
+    assert apex_sort_column() == "coeff"              # the rule up to v2.0.0: the highest coefficient
+    monkeypatch.setattr(config.args, "apex_scan", "max", raising=False)
+    with pytest.raises(JModError):
+        apex_sort_column()

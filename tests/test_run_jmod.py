@@ -479,3 +479,16 @@ class TestInspectLibrary:
         messages = [r.getMessage() for r in app_log]
         assert any(m.startswith("Modification") for m in messages)
         assert not _errors(app_log)
+
+
+def test_test_mode_filters_an_untagged_library_on_its_tagged_mz():
+    # --test_mode keeps the library entries inside the m/z range before the library is tagged.  An untagged
+    # library has to be filtered on the m/z its channels will have: a 2-site peptide at z 2 moves up by a
+    # whole tag mass, far outside a slice chosen on the tagged data
+    import numpy as np
+    from src.mass_tags import massTag
+    tag = massTag(rules="nK", base_mass=300.0, delta=[0.0, 2.0, 4.0], channel_names=["0", "2", "4"],
+                  name="TestTag", compositions=None)
+    lo, hi = run_jmod.tagged_mz_range(["PEPTIDEK", "PEPTIDER", "KPEPKR"], [500.0, 500.0, 400.0], [2, 2, 3], tag)
+    np.testing.assert_allclose(lo, [500.0 + 2 * 300.0 / 2, 500.0 + 300.0 / 2, 400.0 + 3 * 300.0 / 3])
+    np.testing.assert_allclose(hi, [500.0 + 2 * 304.0 / 2, 500.0 + 304.0 / 2, 400.0 + 3 * 304.0 / 3])

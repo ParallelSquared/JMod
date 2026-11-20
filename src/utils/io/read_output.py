@@ -411,6 +411,15 @@ def numpy_dtypes_to_polars_schema(np_dtypes_dict):
 
 # --- Converted Polars Function ---
 
+def apex_sort_column():
+    """The column whose highest value picks the scan a precursor is reported at (--apex_scan)."""
+    rule = str(getattr(config.args, "apex_scan", "pc1"))
+    if rule not in ("pc1", "coeff"):
+        from src.utils.errors import JModError
+        raise JModError(f"--apex_scan must be 'pc1' or 'coeff', not {rule!r}")
+    return "coeff" if rule == "coeff" else "apex_pc1"
+
+
 def get_large_prec(file,
                    condense_output=True,
                    timeplex=False):
@@ -470,9 +479,15 @@ def get_large_prec(file,
     decoy_coeffs_lf = decoy_coeffs_lf.with_columns(
         quality_pca.main_apex_pc1_expr(loadings, apex_group_cols).alias("apex_pc1"))
 
+    # --apex_scan coeff: the scan with the highest coefficient instead (the rule up to
+    # v2.0.0); apex_pc1 stays a column either way.
     # maintain_order: the default sort is unstable, so apex_pc1 ties would feed
     # the unique() below in a different order per run.
-    sorted_decoy_coeffs_lf = decoy_coeffs_lf.sort(by="apex_pc1", maintain_order=True)
+    _apex_by = apex_sort_column()
+    if _apex_by != "apex_pc1":
+        from src.logger import logger
+        logger.info(f"--apex_scan: each precursor is reported at its scan with the highest {_apex_by}")
+    sorted_decoy_coeffs_lf = decoy_coeffs_lf.sort(by=_apex_by, maintain_order=True)
 
     # Polars equivalent of drop_duplicates(..., keep='last')
     if timeplex:

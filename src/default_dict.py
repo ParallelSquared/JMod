@@ -145,6 +145,21 @@ default_dict = {
         'special_upload': False,
         'values': '+<10'
     },
+    'apex_scan': {
+        # Which of a precursor's MS2 scans is reported (its coeff, features and RT come from
+        # that scan).  'pc1': the scan that scores best on the apex PC1 of ten match features
+        # (quality_pca.py).  'coeff': the scan with the highest coefficient, as up to v2.0.0
+        # and in the timePlex beta
+        'flags': ('--apex_scan',),
+        'default': 'pc1',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': 'entry',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['pc1', 'coeff']
+    },
     'apex_jitter': {
         'flags': ('--apex_jitter',),
         'default': 0,
