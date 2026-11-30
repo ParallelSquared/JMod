@@ -13,6 +13,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+import copy
 import subprocess
 import numpy as np
 from mzmlpy import Mzml
@@ -312,6 +313,115 @@ def _mzml_scans(mzml_file):
             yield out
 
 
+# Split MS1: a method that measures the precursor range in several MS1 scans per
+# cycle, each over its own m/z range (e.g. 480-665 then 665-920), is read as one
+# full-range MS1 scan per cycle, so everything downstream sees the usual one MS1
+# per cycle.
+
+
+def _window_key(spec):
+    """An MS1 scan's scan window as a hashable (lower, upper) m/z pair."""
+    return (round(float(spec.scanwindow[0]), 4), round(float(spec.scanwindow[1]), 4))
+
+
+def _split_ms1_ranges(windows):
+    """The m/z range each split-MS1 window contributes to the merged scan, as
+    {window: (lower, upper)}, or None when the windows can't be merged.
+
+    Each window keeps only its own scan window, since transmission outside it
+    is not reliable.  Windows that touch or leave a gap between them are kept
+    whole.  Overlapping windows are not supported: they are cut at the middle of
+    each overlap, so every m/z comes from exactly one scan, with a warning.  A
+    window inside another can't be cut that way, and nothing is merged.
+    """
+    ordered = sorted(windows)
+    cuts = []
+    for (lo_a, hi_a), (lo_b, hi_b) in zip(ordered, ordered[1:]):
+        if lo_b < hi_a:
+            if hi_b <= hi_a:
+                logger.warning(f"MS1 scan window {lo_b}-{hi_b} lies inside {lo_a}-{hi_a}; "
+                               f"nested MS1 windows are not supported, MS1 scans are not merged")
+                return None
+            cut = (lo_b + hi_a) / 2
+            logger.warning(f"MS1 scan windows {lo_a}-{hi_a} and {lo_b}-{hi_b} overlap; overlapping "
+                           f"MS1 windows are not supported, the overlap is split at m/z {cut:.4f}")
+        else:
+            cut = None      # touching or apart: each keeps its whole window
+        cuts.append(cut)
+    ranges = {}
+    for i, (lo, hi) in enumerate(ordered):
+        lower = lo if i == 0 or cuts[i - 1] is None else cuts[i - 1]
+        upper = hi if i == len(ordered) - 1 or cuts[i] is None else cuts[i]
+        ranges[(lo, hi)] = (lower, upper)
+    return ranges
+
+
+def _trim_to(spec, lower, upper, include_upper):
+    """*spec*'s peaks within [lower, upper) ([lower, upper] with include_upper)."""
+    keep = (spec.mz >= lower) & ((spec.mz <= upper) if include_upper else (spec.mz < upper))
+    return spec.mz[keep], spec.intens[keep]
+
+
+def _merged_ms1_scans(ms1scans):
+    """The MS1 scans with each cycle's split-MS1 scans merged into one.
+
+    *ms1scans* in acquisition order.  When they record more than one scan
+    window, consecutive scans are grouped
+    into cycles, a new cycle starting when a window repeats, and each cycle's
+    scans become one scan: every scan contributes only the peaks inside its own
+    m/z range (_split_ms1_ranges), and the merged scan takes the first scan's
+    id, scan number and retention time, so it is a real scan of the file.  A
+    cycle missing a window (at the ends of the run) keeps its scans, each
+    trimmed to its own range.  Returns (scans, n_merged): the input list
+    unchanged and 0 when there is nothing to merge.
+    """
+    if len(ms1scans) < 2:
+        return ms1scans, 0
+    windows = list(dict.fromkeys(_window_key(s) for s in ms1scans))
+    if len(windows) == 1:
+        return ms1scans, 0
+    ranges = _split_ms1_ranges(windows)
+    if ranges is None:
+        return ms1scans, 0
+    top = max(windows)
+
+    def piece(spec):
+        lower, upper = ranges[_window_key(spec)]
+        return _trim_to(spec, lower, upper, include_upper=_window_key(spec) == top)
+
+    def finish(group):
+        if len(group) < len(windows):
+            for spec in group:
+                spec.mz, spec.intens = piece(spec)
+            return group, 0
+        pieces = [piece(s) for s in sorted(group, key=_window_key)]
+        merged = copy.copy(group[0])
+        merged.mz = np.concatenate([p[0] for p in pieces]).astype(PEAK_MZ_DTYPE, copy=False)
+        merged.intens = np.concatenate([p[1] for p in pieces]).astype(PEAK_INT_DTYPE, copy=False)
+        order = np.argsort(merged.mz, kind="stable")
+        merged.mz, merged.intens = merged.mz[order], merged.intens[order]
+        merged.scanwindow = [min(w[0] for w in windows), max(w[1] for w in windows)]
+        merged.TIC = sum(s.TIC for s in group if s.TIC is not None)
+        return [merged], 1
+
+    out, n_merged, group, seen = [], 0, [], set()
+    for spec in ms1scans:
+        key = _window_key(spec)
+        if key in seen:
+            scans, n = finish(group)
+            out.extend(scans); n_merged += n
+            group, seen = [], set()
+        group.append(spec)
+        seen.add(key)
+    scans, n = finish(group)
+    out.extend(scans); n_merged += n
+    logger.info(f"Split MS1: {len(windows)} MS1 scan windows "
+                f"({', '.join(f'{lo:g}-{hi:g}' for lo, hi in sorted(windows))}); merged "
+                f"{len(ms1scans)} MS1 scans into {len(out)} ({n_merged} full cycles, "
+                f"{len(out) - n_merged} scans from incomplete cycles)")
+    return out, n_merged
+
+
 class SpectrumFile:
 
     def __init__(self, mzml_file=None, raw_file=None):
@@ -402,6 +512,7 @@ class SpectrumFile:
                 self.ms2_by_id[spec.scan_num] = idx
                 self.scan_pos[spec.scan_num] = [scan["ms level"],len(self.ms2scans)-1]
 
+        self.merge_split_ms1()
         self.build_ms2_to_ms1_map()
 
     def load_spectra_raw(self, raw_file):
@@ -539,7 +650,24 @@ class SpectrumFile:
         if errors:
             raise errors[0]
 
+        self.merge_split_ms1()
         self.build_ms2_to_ms1_map()
+
+    def merge_split_ms1(self):
+        """Merge each cycle's split-MS1 scans into one (see _merged_ms1_scans)
+        and drop the merged-away scans from ms1_by_id and scan_pos."""
+        merged, n_merged = _merged_ms1_scans(self.ms1scans)
+        if not n_merged:
+            self.ms1scans = merged
+            return
+        kept = {s.scan_num for s in merged}
+        for spec in self.ms1scans:
+            if spec.scan_num not in kept:
+                self.scan_pos.pop(spec.scan_num, None)
+        self.ms1scans = merged
+        self.ms1_by_id = {s.scan_num: i for i, s in enumerate(merged)}
+        for i, s in enumerate(merged):
+            self.scan_pos[s.scan_num] = [1, i]
 
     
     def get_by_idx(self,idx):
