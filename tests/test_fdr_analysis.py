@@ -662,6 +662,76 @@ def test_process_data_flags_and_filters_the_decoy_channel(tmp_path, monkeypatch)
     assert "is_decoy_channel" in pd.read_parquet(tmp_path.parent / "outputs/all_IDs_filtered.parquet").columns
 
 
+def test_process_data_plexset_scoring_reads_the_main_search_rows(tmp_path, monkeypatch):
+    """With 2 or more real channels --scoring auto is the plex-set model, whose
+    elution features read the per-scan coefficients.  get_large_prec hands
+    those over as a MainSearchRows reader, not a frame: process_data must read
+    them for the scored precursors (it once passed the reader on, and every
+    tagged run failed in channel_traces).  The real set_features runs here; only
+    the model fit is replaced."""
+    from types import SimpleNamespace
+    from src import config, plex_scoring
+    from src.mass_tags import available_tags
+
+    mass_tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
+    seqs = [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)]
+    monkeypatch.setattr(config.args, "scoring", "auto", raising=False)
+
+    dummy_file = tmp_path / "input.mzML"
+    dummy_file.write_text("dummy")
+    (tmp_path.parent / "outputs").mkdir(exist_ok=True)
+    fdc = pd.DataFrame({
+        "seq": seqs, "z": [2.0] * 3, "rt": [10.0] * 3, "mz": [500.0, 502.0, 504.0],
+        "rt_error": [0.1] * 3, "mz_error": [5] * 3, "gof_stats": [0.1, 0.2, 0.3],
+        "scribe_scores": [1, 2, 3], "max_matched_residuals": [0.5] * 3, "manhattan_distances": [5] * 3,
+        "frac_lib_int": [1] * 3, "file_name": ["f"] * 3, "time_channel": [0] * 3,
+        "silac_channel": [np.nan] * 3, "is_decoy": [False] * 3, "stripped_seq": ["AAAA"] * 3,
+        "hyperscore": [10.0, 8.0, 5.0], "__fdc_idx": [0, 1, 2],
+    })
+    fdc_list_cols = pl.DataFrame({"__fdc_idx": [0, 1, 2], "frag_errors": [[1.0, 2.0]] * 3,
+                                  "frag_mz": [[200.0, 300.0]] * 3, "frag_int": [[1.0, 2.0]] * 3})
+    # every channel seen in the 4 scans of one window: DIA cycles 0-3
+    batch = tmp_path / "decoylibsearch_coeffs_batch0.parquet"
+    pl.DataFrame({"seq": [s for s in seqs for _ in range(4)], "z": [2.0] * 12,
+                  "coeff": [1.0, 3.0, 2.0, 1.0] * 3, "rt": [10.0] * 12, "Ms1_spec_id": [0] * 12,
+                  "spec_id": [1, 2, 3, 4] * 3}).write_parquet(batch)
+    dc = MainSearchRows(MainSearchFiles([str(batch)]), ["seq", "z", "coeff", "rt", "Ms1_spec_id", "spec_id"],
+                        ["seq", "z"])
+    spectra = SimpleNamespace(ms2scans=[SimpleNamespace(scan_num=n, ms1window=[499.0, 501.0]) for n in (1, 2, 3, 4)],
+                              ms1scans=[])
+    monkeypatch.setattr("src.fdr_analysis.get_large_prec",
+                        lambda *args, **kwargs: (None, fdc, dc, fdc_list_cols))
+    monkeypatch.setattr("src.fragment_correlation.compute_fragment_correlations",
+                        lambda fdc=None, **kwargs: pd.DataFrame(index=range(len(fdc))))
+    seen = {}
+
+    def scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, scan_coeffs=None,
+                scan_cycles=None, list_cols=None, label_name=None):
+        seen["scan_coeffs"] = scan_coeffs
+        seen["features"] = plex_scoring.set_features(rows, scan_coeffs, scan_cycles)
+        return pd.Series(0.9, index=rows.index), pd.Series(0.001, index=rows.index)
+
+    monkeypatch.setattr(plex_scoring, "run_plex_scoring", scoring)
+    monkeypatch.setattr("src.fdr_analysis.ms1_quant",
+                        lambda *args, **kwargs: args[0].assign(plex_Area=100.0, plex_bg=5.0, plex_snr=20.0,
+                                                               plexfitMS1_p=0.9, plexfittrace_spec_all=None,
+                                                               plexfittrace_all=None, ms1_apex_scan=0))
+    monkeypatch.setattr("src.channel_fdr.run_channel_fdr", lambda *args, **kwargs: None)
+    monkeypatch.setattr("src.fdr_analysis.compute_protein_FDR",
+                        lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0, protein="P12345"))
+    monkeypatch.setattr("src.fdr_analysis.unstring_floats",
+                        lambda x: x if isinstance(x, list) else [1.0, 2.0])
+
+    process_data([str(dummy_file)], spectra, None, ms1_tol=20e-6, rt_tol=1.0, im_tol=0.01,
+                 target_decoy_ratio=1.0, mass_tag=mass_tag)
+
+    # every scan of every scored precursor, the decoy channel's too
+    assert isinstance(seen["scan_coeffs"], pl.DataFrame)
+    assert seen["scan_coeffs"].height == 12
+    assert seen["features"]["elution_cycles"].to_list() == [4]
+    assert pd.read_parquet(tmp_path.parent / "filtered_IDs.parquet")["channel"].tolist() == [0, 4]
+
+
 def test_ms1_quant_leaves_the_decoy_channel_out_of_the_fit(monkeypatch):
     """The decoy channel is a null draw, not a sample: neither its rows nor its
     channel go into the MS1 plex fit."""
