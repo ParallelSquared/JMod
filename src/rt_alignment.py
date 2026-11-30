@@ -2184,6 +2184,8 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     fwhm, elution_sd, output_df, _ew1 = elution_analysis.calculate_elution_width(
         output_df, n_channels=1)
     peak_fwhm = float(_ew1["fwhm"][0])
+    if runState is not None:
+        runState.peak_fwhm_by_channel = [peak_fwhm]     # for --feature_rt_windows (src/timeplex_implied.py)
     logger.info("Mean elution width: FWHM {fwhm:.4f}, SD {elution_sd:.4f}; "
                 "median peak FWHM {pf:.4f} (from {n} peaks)".format(
                     fwhm=fwhm, elution_sd=elution_sd, pf=peak_fwhm,
@@ -3799,6 +3801,8 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,mz_tol,runState,ms1=False,result
     _ew = calculate_elution_width(output_df, n_channels=_n_tp)
     _fwhm, elution_sd, output_df, _per_ch_ew = _ew
     elution_fwhm_by_ch = _per_ch_ew["fwhm"]
+    # each time channel's own peak width also sets the feature time windows (--feature_rt_windows)
+    runState.peak_fwhm_by_channel = [float(s) for s in elution_fwhm_by_ch]
     logger.info(f"Mean elution width: FWHM {_fwhm:.4f}, SD {elution_sd:.4f}; "
                 f"per-channel median peak FWHM "
                 f"{[round(float(s), 4) for s in elution_fwhm_by_ch]} "

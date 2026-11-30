@@ -330,6 +330,9 @@ def resolve_auto_defaults():
     if not getattr(args, "tP_decoy_channel", False):
         args.sibling_scores = False
         args.implied_rt_features = False
+    # the isotope-envelope features are measured by the MS1 apex / implied-RT passes: nothing to do without them
+    if not (getattr(args, "ms1_apex_features", False) or getattr(args, "implied_rt_features", False)):
+        args.ms1_isotope_features = False
 
 
 def load_config_from_json(json_path):

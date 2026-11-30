@@ -923,6 +923,7 @@ def first_search(DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder_pa
     runState.ms2_calib_psms = None
     runState.rt_per_ch_boundary = None
     runState.rt_narrow_sigmas = None
+    runState.peak_fwhm_by_channel = None
     runState.rt_tol_curves = None
 
     if getattr(config.args, "lib_int_tune", False):
@@ -1601,4 +1602,5 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                  im_tol=runState.opt_im_precision,
                  target_decoy_ratio=runState.target_decoy_ratio,
                  rt_narrow_sigmas=runState.rt_narrow_sigmas,
+                 peak_fwhm=runState.peak_fwhm_by_channel,
                  split_win=runState.split_win)

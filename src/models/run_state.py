@@ -27,8 +27,11 @@ class RunState:
     ``ms2_calib_psms``, its confident PSMs for --ms2_auto_calib (released once
     the calibration has run); on timeplex ``rt_per_ch_boundary`` and
     ``rt_narrow_sigmas``, each time channel's RT window and the narrow sigma of
-    its RT residuals; and ``rt_tol_curves``, RT windows that vary along the
-    gradient (None unless JMOD_RT_TOL_DYNAMIC is set).  ``ms2_tol_curve`` and
+    its RT residuals; ``peak_fwhm_by_channel``, the median chromatographic peak
+    FWHM (min) of each time channel (one value without timeplex), which sets the
+    time windows of the MS1 apex / implied-RT features; and ``rt_tol_curves``,
+    RT windows that vary along the gradient (None unless JMOD_RT_TOL_DYNAMIC is
+    set).  ``ms2_tol_curve`` and
     ``ms2_merge_ppm`` are the per-peak MS2 windows learned by the MS2
     calibration and the tolerance peaks are merged at (None with a fixed --ppm).
     ``split_win`` is set by the main search: None, or for a --split_win search
@@ -52,6 +55,7 @@ class RunState:
         "ms2_calib_psms",
         "rt_per_ch_boundary",
         "rt_narrow_sigmas",
+        "peak_fwhm_by_channel",
         "rt_tol_curves",
         "ms2_tol_curve",
         "ms2_merge_ppm",

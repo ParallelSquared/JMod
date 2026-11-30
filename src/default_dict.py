@@ -1106,6 +1106,22 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
+    'tP_decoy_weight': {
+        # timePlex with --tP_decoy_channel: training weight of each tP_decoy target row. 'auto' = the number of real
+        # time channels, so the one decoy channel keeps the same share of the training in a 3-timePlex as in a
+        # 10-timePlex; a number sets it, 1 = one row one vote (the behaviour before 11/28/2026). Offline on JD0483
+        # (3-timePlex), 3 vs 1: IDs -1.1%, yeast IDs in the human-only channel -9%, tP_decoy rate 2.8 -> 2.1%;
+        # no cost in training time.
+        'flags': ('--tP_decoy_weight',),
+        'default': 'auto',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     'implied_rt_features': {
         # timePlex: in a second scoring pass, measure the row's own channel (MS2 fragment projection and MS1 M0)
         # at the RT its first-pass-confident sibling channels imply, plus its RT residual relative to them
@@ -1136,6 +1152,40 @@ default_dict = {
         'tk_handle': None,
         'special_upload': False,
         'values': 'any'
+    },
+    'ms1_isotope_features': {
+        # any mode, with --ms1_apex_features and/or --implied_rt_features: the MS1 isotope envelope where those
+        # features look (the row's own apex; on timePlex also the sibling-implied RT) -- M+1/M+2 co-elution with
+        # M0, the M+1 ratio against the averagine expectation, and a peak one neutron lighter (wrong M0).
+        # About +0.75% IDs offline on two timePlex runs, ~30 s per search (src/timeplex_implied.py).
+        # On by default; --no_ms1_isotope_features turns it off.
+        'flags': ('--ms1_isotope_features',),
+        'off_flags': ('--no_ms1_isotope_features',),
+        'default': True,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'feature_rt_windows': {
+        # Time windows of the MS1 apex / isotope features and the implied-RT features (src/timeplex_implied.py).
+        # 'auto': set in each run from the median chromatographic peak width (FWHM) the first search measured in
+        # each time channel -- centre +-0.6 FWHM, flanks 1.5-3 FWHM, profile +-1.5 FWHM -- with floors in scan
+        # intervals and, at a sibling-implied RT, a centre at least as wide as the measured spread of
+        # own-minus-sibling RT error. The log states the values used. 'fixed': 0.06 / 0.15-0.30 / 0.15 min in
+        # every run, as before 11/29/2026 (right only for peaks ~0.1 min wide).
+        'flags': ('--feature_rt_windows',),
+        'default': 'auto',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': 'entry',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['auto', 'fixed']
     },
     'sibling_scores': {
         # timePlex: a second scoring pass adding, for each row, the precursor's best first-pass score in its

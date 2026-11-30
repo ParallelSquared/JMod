@@ -36,6 +36,55 @@ def _frame():
     return df
 
 
+def test_training_weight_follows_the_number_of_real_time_channels(tp3, monkeypatch):
+    from src.tP_decoy import tP_decoy_weight
+    assert tP_decoy_weight() == 3.0                                   # no option given: 'auto'
+    monkeypatch.setattr(config.args, "tP_decoy_weight", "auto", raising=False)
+    assert tP_decoy_weight() == 3.0
+    monkeypatch.setattr(config.args, "num_timeplex", 10, raising=False)
+    assert tP_decoy_weight() == 10.0
+    monkeypatch.setattr(config.args, "tP_decoy_weight", "1", raising=False)
+    assert tP_decoy_weight() == 1.0                                   # one row one vote
+    monkeypatch.setattr(config.args, "tP_decoy_weight", "2.5", raising=False)
+    assert tP_decoy_weight() == 2.5
+    monkeypatch.setattr(config.args, "tP_decoy_weight", "-1", raising=False)
+    assert tP_decoy_weight() == 1.0                                   # nonsense falls back to one row one vote
+
+
+def test_scorer_gets_the_weight_in_every_iteration(tp3, monkeypatch):
+    """score_precursors hands the tP_decoy weight to the model in all three iterations, gives tP_decoy library decoys
+    no weight, and passes no weights after the first iteration when the weight is 1."""
+    import src.fdr_analysis as fa
+    rng = np.random.default_rng(0)
+    n = 400
+    df = pd.DataFrame({"untag_prec": [f"P{i % 100}" for i in range(n)], "stripped_seq": [f"S{i % 100}" for i in range(n)],
+                       "is_decoy": np.arange(n) % 2 == 1, "time_channel": np.arange(n) % 4,
+                       "feat": rng.normal(size=n), "rt": 10.0, "rt_error": 0.0, "mz": 500.0, "coeff": 1.0, "tic": 1.0})
+    ph = df.time_channel.to_numpy() == 3
+    dec = df.is_decoy.to_numpy()
+    seen = []
+
+    def run_model(self, X, y, sample_weight=None, groups=None, train_mask=None):
+        seen.append(None if sample_weight is None else np.array(sample_weight, float))
+        return np.where(np.asarray(y) == 1, 0.9, 0.1) + 1e-6 * np.arange(len(y))
+
+    def run_model_filtered(self, X, y, keep_mask, y_filtered, sample_weight=None, groups=None):
+        seen.append(None if sample_weight is None else np.array(sample_weight, float))
+        return np.where(np.asarray(y) == 1, 0.9, 0.1) + 1e-6 * np.arange(len(y))
+
+    monkeypatch.setattr(fa.score_model, "run_model", run_model)
+    monkeypatch.setattr(fa.score_model, "run_model_filtered", run_model_filtered)
+    fa.score_precursors(df.copy(), target_decoy_ratio=1.0, model_type="xg")
+    assert len(seen) == 3 and all(w is not None for w in seen)
+    for w in seen:
+        assert (w[ph & ~dec] == 3.0).all() and (w[ph & dec] == 0.0).all() and (w[~ph] == 1.0).all()
+
+    seen.clear()
+    monkeypatch.setattr(config.args, "tP_decoy_weight", "1", raising=False)
+    fa.score_precursors(df.copy(), target_decoy_ratio=1.0, model_type="xg")
+    assert (seen[0][ph & ~dec] == 1.0).all() and seen[1] is None and seen[2] is None
+
+
 def test_channel_index_and_mask(tp3, monkeypatch):
     df = _frame()
     assert tP_decoy_tc() == 3

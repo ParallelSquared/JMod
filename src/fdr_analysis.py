@@ -1068,17 +1068,23 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
     # --tP_decoy_channel: library targets in the tP_decoy channel are training NEGATIVES (strong siblings, nothing
     # real in their own window), library decoys in it are left out, and q-values are computed over the real
     # channels only
-    from src.tP_decoy import tP_decoy_mask
+    from src.tP_decoy import tP_decoy_mask, tP_decoy_weight
     ph = tP_decoy_mask(fdc)
     real = real_tag & ~ph          # the rows that count: q-values are over these
     y_train = y.copy()
     w_train = None
+    w_later = None                 # weights for iterations 2-3; None = one row one vote, as before the weight existed
     if ph.any():
         y_train[ph & ~is_decoy] = 0
         w_train = np.ones(len(y))
         w_train[ph & is_decoy] = 0.0
-        logger.info(f"  --tP_decoy_channel: {int((ph & ~is_decoy).sum()):,} tP_decoy target rows as training negatives; "
-                    f"q-values over the {int(real.sum()):,} real-channel rows")
+        # each tP_decoy target row weighs as much as the real time channels it stands for (--tP_decoy_weight)
+        w_ph = tP_decoy_weight()
+        w_train[ph & ~is_decoy] = w_ph
+        if w_ph != 1.0:
+            w_later = w_train
+        logger.info(f"  --tP_decoy_channel: {int((ph & ~is_decoy).sum()):,} tP_decoy target rows as training negatives, "
+                    f"weight {w_ph:g} each; q-values over the {int(real.sum()):,} real-channel rows")
 
     # exclude necessary columns
     drop_colums = ['spec_id', 'Ms1_spec_id', 'seq', 'window_mz', 'frag_names', 'frag_errors', 'frag_mz', 'frag_int', 'obs_int', 'stripped_seq',
@@ -1168,7 +1174,8 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
             logger.info(f"    Kept {n_kept}/{len(keep_mask)} samples, relabeled {n_relabeled} as decoys")
 
             sc_model = score_model(model_type, folder=folder)
-            pred = sc_model.run_model_filtered(X, y, keep_mask, y_filtered, groups=fdc.stripped_seq)
+            pred = sc_model.run_model_filtered(X, y, keep_mask, y_filtered, sample_weight=w_later,
+                                               groups=fdc.stripped_seq)
 
         if len(pred.shape) == 2:
             pred = pred[:, 1]
@@ -1506,7 +1513,9 @@ def add_median_based_features(df, metric_columns, group_col="untag_prec", count_
 
 def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
                  mass_tag=None,timeplex=False,SILAC=None,elution_fwhm=None,vote_sigma=1.0,
-                 rt_narrow_sigmas=None,split_win=None):
+                 rt_narrow_sigmas=None,split_win=None,peak_fwhm=None):
+    # peak_fwhm: the first search's median peak FWHM (min) of each time channel
+    # (RunState.peak_fwhm_by_channel), which sets the feature time windows, or None;
     # ms1_tol, rt_tol, im_tol: the run's fitted tolerances (RunState.opt_*);
     # target_decoy_ratio: targets over decoys among the run's searchable entries;
     # rt_narrow_sigmas: on timeplex, the narrow sigma of each time channel's RT
@@ -1760,7 +1769,11 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
         from src.timeplex_implied import ms1_apex_features
         _fm, _fi = _frag_lists(fdc)
         _ap = ms1_apex_features(fdc, spectra, _fm, _fi, float(config.args.ppm), nproc=_nproc,
-                                ms1_cap_ppm=_ms1_cap)
+                                ms1_cap_ppm=_ms1_cap,
+                                isotopes=bool(getattr(config.args, "ms1_isotope_features", False)),
+                                windows=str(getattr(config.args, "feature_rt_windows", "auto")),
+                                ph=(tP_decoy_mask(fdc) if timeplex and "time_channel" in fdc.columns else None),
+                                peak_fwhm=peak_fwhm)
         _ap.index = fdc.index
         fdc = pd.concat([fdc, _ap], axis=1)
         del _fm, _fi, _ap
@@ -1791,7 +1804,10 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
             from src.timeplex_implied import implied_rt_features
             _fm, _fi = _frag_lists(fdx)
             _imp = implied_rt_features(fdx, _ph, spectra, _fm, _fi, float(config.args.ppm), nproc=_nproc,
-                                       ms1_cap_ppm=_ms1_cap)
+                                       ms1_cap_ppm=_ms1_cap,
+                                       isotopes=bool(getattr(config.args, "ms1_isotope_features", False)),
+                                       windows=str(getattr(config.args, "feature_rt_windows", "auto")),
+                                       peak_fwhm=peak_fwhm)
             for c in _imp.columns:
                 fdc2[c] = _imp[c].to_numpy()
             added += list(_imp.columns)

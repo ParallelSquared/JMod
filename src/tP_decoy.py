@@ -44,6 +44,19 @@ def tP_decoy_tc():
     return int(getattr(config.args, "num_timeplex", 0))
 
 
+def tP_decoy_weight():
+    """Training weight of one tP_decoy target row. Default ('auto'): the number of real time channels, so the single
+    decoy channel carries the same share of the training as in any plex -- with one row one vote it would have a
+    third of the say in a 3-timePlex and a tenth in a 10-timePlex. ``--tP_decoy_weight X`` sets it; 1 is one row one
+    vote, the behaviour before 11/28/2026."""
+    v = getattr(config.args, "tP_decoy_weight", "auto")
+    try:
+        w = float(v)
+    except (TypeError, ValueError):
+        w = float(getattr(config.args, "num_timeplex", 1) or 1)
+    return w if np.isfinite(w) and w > 0 else 1.0
+
+
 def tP_decoy_mask(df):
     """Boolean array: rows in the tP_decoy time channel."""
     tc = tP_decoy_tc()

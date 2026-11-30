@@ -5,7 +5,8 @@ import pytest
 
 import src.config as config
 
-NEW = ("ms2_auto_calib", "ms1_apex_features", "tP_decoy_channel", "sibling_scores", "implied_rt_features")
+NEW = ("ms2_auto_calib", "ms1_apex_features", "tP_decoy_channel", "sibling_scores", "implied_rt_features",
+       "ms1_isotope_features")
 OLD_FLAGS = ["--ms2_auto_calib", "--tP_decoy_channel", "--sibling_scores", "--implied_rt_features",
              "--ms1_apex_features", "--first_ms2_ppm", "20", "--ms2_tol_mode", "intensity_mz",
              "--ms2_tol_mz_beta", "auto", "--ms2_tol_cov", "0.99"]
