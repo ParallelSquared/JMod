@@ -2,6 +2,8 @@
 
 Based on `dev`. Everything new is opt-in: without the new flags, results match `dev`. On a test-mode slice of a 1 ng run, the flags-off output (IDs and search coefficients) is identical to `dev`.
 
+> **In the merged branch** `timePlex_beta_splitwin` (this branch plus the timePlex beta and new features, see [TIMEPLEX_SPLITWIN_NOTES.md](TIMEPLEX_SPLITWIN_NOTES.md)) the new features are on by default, so a search without flags no longer matches `dev`. `--split_win` and `--ms1_envelope` stay opt-in. The numbers in this document were measured before the merge; the merged build reproduces them with `--no_ms2_auto_calib --no_ms1_apex_features`.
+
 ## What it adds
 
 | Change | Flag(s) | Files |
@@ -123,6 +125,13 @@ Measured on the two runs above (2 Th windows, so the nominal edges are ±1 Th):
 Both are stable across m/z thirds. The LF passband sits about 0.15 Th high. In both runs the soft upper edge makes adjacent windows overlap by about 0.2–0.3 Th.
 
 Not yet handled: only the window above is fitted jointly. When the passband is displaced upwards, as for LF, M0 within about 0.2 Th of a window's lower edge is mostly transmitted by the window below.
+
+### Quant with `--split_win`
+
+- **`coeff`** is the fitted coefficient. For a precursor fitted in two windows it is one value for both scans, with the template normalised over both. It is therefore higher than the plain search's `coeff` for such precursors (by a median of 0.1 to 1.2 log2, growing with the share of the envelope in the window above), and it no longer depends on how much of the envelope the precursor's own window isolates.
+- **MS1 quant** (`plex_Area`, `MS1_Area`) does not depend on the isolation windows and is unchanged.
+- **The MS2 refits of the timePlex beta line** (`coeff_ChannelUnique`, the MS2 areas, the cross-channel features) and its MS1 apex features read the precursor's own scans, so they use the own-window template peaks only. The window-above peaks carry frag-code bit 21 and are left out (`ms2_unique_quant.own_window_fragments`).
+- **`coeff_ChannelUnique` and the area / common-apex coefficients are then divided by the share of the isotope envelope in the precursor's own window** (`split_windows.scale_own_window_quant`; the share is the output column `split_own_frac`, never below 0.3). Read from one window, a refit estimates only that part of the precursor, and the share differs between the tag channels of one precursor, so a ratio between channels would be off by the ratio of their shares. After the division the refits estimate the whole precursor, as `coeff` does. A column times `split_own_frac` gives the own-window value back.
 
 ## `--ms1_envelope`
 

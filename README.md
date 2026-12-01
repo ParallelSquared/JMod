@@ -297,6 +297,40 @@ For example, to remove carbamidomethylation from cysteines, add heavy lysine (SI
 
 </details>
 
+<details>
+<summary><strong> New features, on by default </strong></summary>
+
+These features are on by default; each has a `--no_` switch to turn it off. Full descriptions, benchmarks and run times are in [TIMEPLEX_SPLITWIN_NOTES.md](/TIMEPLEX_SPLITWIN_NOTES.md).
+
+```
+--no_ms2_auto_calib
+  Turns off MS2 fragment m/z recalibration and the per-peak MS2 windows learned per run (any mode).
+  With it off, --first_ms2_ppm and --ms2_tol_mode fall back to 10 ppm and fixed.
+--no_ms1_apex_features
+  Turns off MS1 elution evidence at each row's apex as scoring features (any mode).
+--no_tP_decoy_channel
+  timePlex: turns off the decoy time channel before channel 0 (its rows are training negatives
+  and its rate is written to tP_decoy_check.json). Also turns off the two options below.
+--no_sibling_scores
+  timePlex: turns off the second scoring pass with each precursor's first-pass scores in its other time channels.
+--no_implied_rt_features
+  timePlex: turns off measuring the row's own channel at the RT its confident sibling channels imply.
+--no_ms1_isotope_features
+  Turns off the MS1 isotope-envelope scoring features measured at the row's apex and, on timePlex,
+  at the sibling-implied RT.
+--tP_decoy_weight 1
+  timePlex: one vote per decoy time channel row in training. The default, auto,
+  gives each of those rows the weight of the number of real time channels.
+--feature_rt_windows fixed
+  One fixed set of time windows for the MS1 apex and implied-RT features. The default, auto, sets
+  them in each run from the chromatographic peak width its first search measured.
+```
+
+
+`--no_ms2_auto_calib --no_ms1_apex_features --no_tP_decoy_channel` turns off everything that is new in scoring and calibration against the timePlex beta (tag `v2.0.0_timePlex_beta`). In this branch the search underneath is `dev`'s, so the result is close to the beta but not identical.
+
+</details>
+
 
 ####
 JMod can also be run using a configuration file. Each JMod search produces its own configuration file which can be used to initialize other searches. An example configuration can be found in ```data/default_config.json```, and a sample command can be found here:
@@ -360,6 +394,7 @@ JMod produces multiple output files. Each search writes them to a folder determi
 - ```filtered_IDs.parquet```: IDs filtered at 1% FDR with select columns
 - ```filtered_IDs.csv```: IDs filtered at 1% FDR with extended columns
 - ```Summary.txt```: Summary of precursor & protein identifications
+- ```tP_decoy_check.json```: timePlex only (unless `--no_tP_decoy_channel`): the tP_decoy rate (share of decoy-time-channel rows of identified precursors that would pass 1% FDR)
 
 With `--mbr`, the first search of each file is in `first_pass/` and the match between runs library is in `mbr_library/`.
 
