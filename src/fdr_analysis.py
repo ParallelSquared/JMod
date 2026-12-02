@@ -1141,14 +1141,14 @@ def _write_full_parquet(df, path):
     pq.write_table(pa.Table.from_arrays(arrays, names=[str(c) for c in df.columns]), path)
 
 
-def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
+def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,results_folder,
                  mass_tag=None,timeplex=False,SILAC=None,elution_fwhm=None,vote_sigma=1.0,
                  im_accuracy=None):
     # ms1_tol, rt_tol, im_tol: the run's fitted tolerances (RunState.opt_*);
     # target_decoy_ratio: targets over decoys among the run's searchable entries
 
-    # file: the main search's batch parquets, read as one table
-    results_folder = os.path.dirname(os.path.dirname(file[0]))
+    # file: the main search's batch parquets, read as one table (in the run's
+    # temp folder); results_folder: the run's results folder, where the outputs go
     mz_ppm = ms1_tol
 
     # After loading data and adding basic features

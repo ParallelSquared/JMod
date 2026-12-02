@@ -19,6 +19,7 @@ def experiment(monkeypatch, tmp_path, combined):
     monkeypatch.setattr(config.args, "mzml", ["a.mzML", "b.mzML"])
     monkeypatch.setattr(config.args, "speclib", "lib.tsv")
     monkeypatch.setattr(config.args, "output_folder", str(tmp_path / "experiment"))   # made by main()
+    monkeypatch.setattr(config.args, "temp_dir", str(tmp_path / "temp"))
     monkeypatch.setattr(config.args, "config_json", None)
     monkeypatch.setattr(config.args, "plexDIA", config.args.plexDIA)  # main may set it
     monkeypatch.setattr(run_jmod, "set_log_filepath", lambda path: None)
@@ -107,7 +108,8 @@ class TestErrorHandling:
         runState = run_jmod.RunState()
         runState.file_name = str(tmp_path / "missing.mzML")
         with pytest.raises(JModError, match="Data file not found"):
-            run_jmod.process_run(runState, None, None, None, None, str(tmp_path / "experiment"))
+            run_jmod.process_run(runState, None, None, None, None, str(tmp_path / "experiment"),
+                                 str(tmp_path / "temp"))
         assert list(tmp_path.iterdir()) == []  # fails before any results folder is made
 
     def test_error_outside_the_runs_stops_the_experiment(self, experiment, monkeypatch, app_log):
@@ -127,7 +129,7 @@ class TestExperimentFolder:
         parents = []
 
         def process_run(runState, *rest):
-            parents.append(rest[-1])
+            parents.append(rest[-2])
             _finish(runState)
 
         monkeypatch.setattr(experiment, "process_run", process_run)
@@ -305,7 +307,7 @@ class TestMatchBetweenRuns:
         runs, mbr_inputs = [], []
 
         def process_run(runState, *rest):
-            runs.append((runState.file_name, rest[-1], config.args.use_emp_rt))
+            runs.append((runState.file_name, rest[-2], config.args.use_emp_rt))
             _finish(runState)
 
         def build_mbr_library(combined_ids, *rest):
@@ -343,7 +345,7 @@ class TestMatchBetweenRuns:
                             lambda combined_ids, mbr_dir, mass_tag, *rest: (seen.append(mass_tag)
                                                                             or (None, False, None)))
         monkeypatch.setattr(experiment, "prepare_library", lambda *args: SimpleNamespace())
-        _, mbr_tag = experiment.build_mbr_library("ids", "dir", None, None)
+        _, mbr_tag = experiment.build_mbr_library("ids", "dir", None, None, "memmap_dir")
 
         assert seen[0].decoy_channel is None                    # fresh for the library read
         assert seen[0].channel_names == ["0", "4", "8", "12"]
@@ -554,21 +556,28 @@ class TestHitsToArrow:
 
 
 def test_merge_main_search_concatenates_batches_in_order_and_deletes_them(tmp_path):
+    """The batches, in the run's temp folder, end up merged in the results
+    folder, and nothing is left behind in the temp folder."""
     import polars as pl
     import pyarrow.parquet as pq
+    temp = tmp_path / "temp"
+    outputs = tmp_path / "results" / "outputs"
+    temp.mkdir()
+    outputs.mkdir(parents=True)
     batches = []
     for b in range(3):
-        f = tmp_path / f"decoylibsearch_coeffs_batch{b}.parquet"
+        f = temp / f"decoylibsearch_coeffs_batch{b}.parquet"
         # an empty batch (no hits), and batches of several row groups
         df = pl.DataFrame({"spec_id": list(range(10 * b, 10 * b + 4 * b)),
                            "frag_mz": [[1.0, 2.0]] * (4 * b)},
                           schema={"spec_id": pl.Int64, "frag_mz": pl.List(pl.Float64)})
         df.write_parquet(f, row_group_size=3)
         batches.append(str(f))
-    merged = tmp_path / "decoylibsearch_coeffs.parquet"
+    merged = outputs / "decoylibsearch_coeffs.parquet"
     run_jmod.merge_main_search(batches, str(merged))
     out = pl.read_parquet(merged)
     assert out["spec_id"].to_list() == [10, 11, 12, 13, 20, 21, 22, 23, 24, 25, 26, 27]
     assert out["frag_mz"].to_list()[0] == [1.0, 2.0]
-    assert not any(os.path.exists(f) for f in batches)
+    assert pq.ParquetFile(merged).metadata.num_row_groups == 5  # 3+1 and 3+3+2, as written
+    assert list(temp.iterdir()) == []
     assert not os.path.exists(str(merged) + ".partial")

@@ -197,6 +197,12 @@ Some commonly used search parameters are listed below. A more extensive list of 
 -o, --output_folder
   Specify an output folder to send search results
   default = location of files being searched
+--temp_dir
+  Local folder for files written and read back during a run (the main search
+  output, library memory maps). JMod works in a jmod_temp folder it makes
+  inside it, clears leftovers there at startup, and deletes each run's files
+  when the run ends. Keep it on local disk, not a network share
+  default = the system temporary folder
 -l, --speclib
   Spectrum library in DIANN output format (must be .tsv or .parquet)
 -t, --threads

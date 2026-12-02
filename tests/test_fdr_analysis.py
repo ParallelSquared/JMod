@@ -253,7 +253,8 @@ def test_process_data_creates_output_files(tmp_path, monkeypatch):
     )
 
     process_data([str(dummy_file)], spectra, library,
-                 ms1_tol=20e-6, rt_tol=1.0, im_tol=0.01, target_decoy_ratio=1.0)
+                 ms1_tol=20e-6, rt_tol=1.0, im_tol=0.01, target_decoy_ratio=1.0,
+                 results_folder=str(tmp_path.parent))
 
     expected_files = [
         "outputs/all_precursors.parquet",
@@ -574,7 +575,7 @@ def test_process_data_flags_and_filters_the_decoy_channel(tmp_path, monkeypatch)
                         lambda x: x if isinstance(x, list) else [1.0, 2.0])
 
     process_data([str(dummy_file)], None, None, ms1_tol=20e-6, rt_tol=1.0, im_tol=0.01,
-                 target_decoy_ratio=1.0, mass_tag=mass_tag)
+                 target_decoy_ratio=1.0, results_folder=str(tmp_path.parent), mass_tag=mass_tag)
 
     all_ids = pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet")
     assert dict(zip(all_ids["channel"], all_ids["is_decoy_channel"])) == {0: False, 8: True}
