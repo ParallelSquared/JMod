@@ -1353,12 +1353,15 @@ def merge_main_search(batch_files, merged_path):
     """
     logger.info("Merging main search output")
     local_path = os.path.join(os.path.dirname(batch_files[0]), os.path.basename(merged_path))
-    with pq.ParquetWriter(local_path, pq.ParquetFile(batch_files[0]).schema_arrow) as writer:
+    # Every batch is closed before it is deleted: Windows can't delete a file
+    # that is still open
+    with pq.ParquetFile(batch_files[0]) as first:
+        schema = first.schema_arrow
+    with pq.ParquetWriter(local_path, schema) as writer:
         for f in batch_files:
-            pf = pq.ParquetFile(f)
-            for i in range(pf.metadata.num_row_groups):
-                writer.write_table(pf.read_row_group(i))
-            del pf
+            with pq.ParquetFile(f) as pf:
+                for i in range(pf.metadata.num_row_groups):
+                    writer.write_table(pf.read_row_group(i))
             os.remove(f)
     logger.info(f"Copying main search output to {merged_path}")
     tmp_path = merged_path + ".partial"
