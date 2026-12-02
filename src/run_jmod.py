@@ -998,9 +998,53 @@ def first_search(DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder_pa
     ## band spectrum alive while the new, larger set is allocated -- on a large .d
     ## that is an extra ~18 GB held for no reason.
     if DIAspectra.has_ion_mobility:
-        bruker_d.reband_ms2(DIAspectra, 4.0 * runState.opt_im_precision)
+        # TODO: temporary test.  Applies the MS1 m/z correction to the MS2 peaks
+        # of .d runs (reband_ms2 only re-reads .d files); remove, or make it
+        # standard, once the comparison is in.
+        # JMOD_TMP_MS2_MZ_CORR=1 turns it on, so the same code runs both arms.
+        mz_correction = (ms2_mz_correction(funcs, target_iRT)
+                         if os.environ.get("JMOD_TMP_MS2_MZ_CORR") == "1" and not config.args.timeplex
+                         else None)
+        bruker_d.reband_ms2(DIAspectra, 4.0 * runState.opt_im_precision,
+                            mz_correction=mz_correction)
 
     return funcs, target_iRT, rt_models_data, im_cal, elution_fwhm, vote_sigma
+
+
+def ms2_mz_correction(funcs, target_iRT):
+    """The MS1 m/z correction, as a function of an MS2 spectrum's RT and m/z.
+
+    TODO: temporary, for the test of correcting MS2 like MS1 on .d runs.
+
+    MZRTfit models the MS1 error (observed - library) / library as
+    mz_spl(m/z) + f_rt_mz(iRT).  The MS2 peaks are observed values, so they are
+    divided by 1 + that error.  The spectrum's RT is mapped back to iRT through
+    the RT alignment, and m/z and iRT are clamped to the ranges the two curves
+    were fitted on (fragments go below the precursor range; past its ends
+    fast_modal_lowess returns the curve's min/max, not its end values).
+    """
+    rt_spl, mz_func = funcs[:2]
+    mz_spl, f_rt_mz = mz_func.mz_spl, mz_func.f_rt_mz
+    irt_grid = np.linspace(np.nanmin(target_iRT), np.nanmax(target_iRT), 2001)
+    rt_grid = np.asarray(rt_spl(irt_grid), dtype=float)
+    order = np.argsort(rt_grid)
+    rt_grid, irt_grid = rt_grid[order], irt_grid[order]
+    mz_lo, mz_hi = float(mz_spl.x[0]), float(mz_spl.x[-1])
+    irt_lo, irt_hi = float(f_rt_mz.x[0]), float(f_rt_mz.x[-1])
+
+    probe_mz = np.array([200.0, 500.0, 800.0, 1200.0])
+    probe = mz_spl(np.clip(probe_mz, mz_lo, mz_hi)) * 1e6
+    logger.info("MS2 m/z correction from the MS1 fit (temporary test): "
+                + ", ".join(f"{m:.0f}: {p:+.2f}" for m, p in zip(probe_mz, probe))
+                + f" ppm by m/z; RT term {float(np.min(f_rt_mz.y)) * 1e6:+.2f} to "
+                  f"{float(np.max(f_rt_mz.y)) * 1e6:+.2f} ppm")
+
+    def correct(rt, mz):
+        irt = np.clip(np.interp(rt, rt_grid, irt_grid), irt_lo, irt_hi)
+        err = mz_spl(np.clip(mz, mz_lo, mz_hi)) + f_rt_mz(irt)
+        return (mz / (1.0 + err)).astype(mz.dtype, copy=False)
+
+    return correct
 
 
 def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal, ms2scans, runState):

@@ -837,7 +837,7 @@ def _build_spectrum_file(filepath: str, raw_d_path: str, cal: dict, dia_lookup: 
     return sf
 
 
-def reband_ms2(sf: SpectrumFile, width: float) -> bool:
+def reband_ms2(sf: SpectrumFile, width: float, mz_correction=None) -> bool:
     """Rebuild the MS2 IM bands at a new width, in place.
 
     The bands built at load time use a hardcoded width, chosen before anything
@@ -851,6 +851,10 @@ def reband_ms2(sf: SpectrumFile, width: float) -> bool:
 
     The un-banded peaks are not kept in memory for this -- they are streamed again
     from the .d, one RT at a time, at the cost of the initial MS2 read.
+
+    ``mz_correction(rt, mz)``, if given, returns the corrected m/z of one
+    window's peaks at retention time ``rt``; it is applied to the peaks as they
+    are re-read, before banding.
 
     Returns True if the bands were rebuilt, False if there was nothing to do
     (non-IM data, i.e. anything but the .d path).
@@ -886,9 +890,11 @@ def reband_ms2(sf: SpectrumFile, width: float) -> bool:
     scan_counter = (max(sf.ms1_by_id) + 1) if sf.ms1_by_id else 1
 
     logger.info("Re-banding MS2: re-reading un-banded peaks")
-    _band_ms2_groups(sf, _iter_raw_ms2_groups(sf._raw_d_path, sf._cal, sf._dia_lookup,
-                                              sf._min_intensity),
-                     new_bins, scan_counter)
+    groups = _iter_raw_ms2_groups(sf._raw_d_path, sf._cal, sf._dia_lookup, sf._min_intensity)
+    if mz_correction is not None:
+        groups = ((key, (mz_correction(key[0], mz), intens, mob))
+                  for key, (mz, intens, mob) in groups)
+    _band_ms2_groups(sf, groups, new_bins, scan_counter)
     sf.build_ms2_to_ms1_map()
 
     logger.info(

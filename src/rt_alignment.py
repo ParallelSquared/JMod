@@ -202,11 +202,24 @@ def lowess_fit(x,y,frac=.2, it=3):
     return f
 
 
+# Fewest points in a modal-LOWESS window for the MS1 m/z error fits (MZRTfit).
+# With local_frac=.01 a 1,100-ID first search gave ~11, and the RT term followed
+# each point's own error (-18 to +16 ppm on a 200 pg 9plex .d).
+MZ_FIT_MIN_POINTS = 200
+
+
 def fast_modal_lowess(x, y,
                       local_frac=0.2,
                       grid_size=100,
                       anchors=200,
-                      post_smooth_frac=0.1):
+                      post_smooth_frac=0.1,
+                      min_points=None):
+    """Modal LOWESS: at each anchor, the KDE mode of the y values in a window of
+    max(min_points, local_frac * n) points around it, then a LOWESS over the
+    anchors spanning at least the same share of the data (post_smooth_frac,
+    or min_points / n if larger).  *min_points* keeps both steps from shrinking
+    onto each point's own error when n is small; None keeps the plain
+    fractions (with the window at least 5 points)."""
 
     x = np.asarray(x)
     y = np.asarray(y)
@@ -219,7 +232,9 @@ def fast_modal_lowess(x, y,
     n = len(x)
 
     # window size
-    w = max(5, int(local_frac * n))
+    w = min(n, max(min_points or 5, int(local_frac * n)))
+    if min_points:
+        post_smooth_frac = min(1.0, max(post_smooth_frac, min_points / n))
 
     # choose anchor positions
     anchor_idx = np.linspace(0, n - 1, anchors).astype(int)
@@ -2129,27 +2144,33 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
                                 local_frac=.01,
                                 anchors=1000,
                                 grid_size=1000,
-                                post_smooth_frac=0.01)
+                                post_smooth_frac=0.01,
+                                min_points=MZ_FIT_MIN_POINTS)
     
     # mz_spl = twostepfit(np.array(id_mzs)[rt_filter_bool],(diffs-f_rt_mz(dia_rt))[r t_filter_bool],1)
-    mz_spl = fast_modal_lowess(np.array(output_df.mz)[cor_filter],(diffs-f_rt_mz(new_lib_rt))[cor_filter],)
+    mz_spl = fast_modal_lowess(np.array(output_df.mz)[cor_filter],(diffs-f_rt_mz(new_lib_rt))[cor_filter],
+                               min_points=MZ_FIT_MIN_POINTS)
 
 
     def mz_func(mz,rt):
         return mz+((mz_spl(mz)+f_rt_mz(rt))*mz)
+    # TODO: temporary.  The two halves are exposed so the .d path can apply the
+    # same correction to the MS2 peaks (run_jmod.ms2_mz_correction); remove
+    # with that test.
+    mz_func.mz_spl = mz_spl
+    mz_func.f_rt_mz = f_rt_mz
     
     # orig_mzs = id_mzs+(diffs*np.array(id_mzs))
     # plt.hist(((mz_func(id_mzs,rts)-orig_mzs)/id_mzs)[rt_filter_bool],100)
     
     corrected_mz_diffs = (diffs-(f_rt_mz(new_lib_rt)+mz_spl(output_df.mz)))[cor_filter]
-    # TODO: the MS1 tolerance collapses when the first search keeps few IDs
+    # TODO: the MS1 tolerance collapsed when the first search kept few IDs
     # (15-min 200pg runs: ~1,100 at percentile 98 gave 7.7 and 3.2 ppm, against
-    # 12-14 ppm on the long-gradient runs).  local_frac=.01 leaves ~11 points
-    # per window, so the modal LOWESS fits each point's own error and piles the
-    # corrected errors up at 0; the narrower GMM component is that spike, and
-    # 4 sigma of it is the tolerance.  Give the smoother a minimum number of
-    # points per window, and set the tolerance from residuals not fitted to
-    # themselves (cross-fitted), not from the narrow component alone.
+    # 12-14 ppm on the long-gradient runs): local_frac=.01 left ~11 points per
+    # window, so the modal LOWESS fitted each point's own error.  The m/z fits
+    # now take at least MZ_FIT_MIN_POINTS per window; still to do, set the
+    # tolerance from residuals not fitted to themselves (cross-fitted), not
+    # from the narrow GMM component alone.
     mz_weights, mz_sigmas = fit_zero_mean_gmm_1d(corrected_mz_diffs, n_components=2)
     mz_order = np.argsort(mz_sigmas)
     mz_sigmas = mz_sigmas[mz_order]
