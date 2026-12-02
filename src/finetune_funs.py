@@ -243,6 +243,21 @@ def save_model(model, path):
         logger.warning(f"Could not save the fine-tuned model to {path}: {type(e).__name__}: {e}")
 
 
+import contextlib
+
+
+@contextlib.contextmanager
+def _fixed_fit_seed(seed):
+    """Seed TensorFlow (and Python / numpy, restored on exit) for one model fit."""
+    import random as _random
+    _py, _np = _random.getstate(), np.random.get_state()
+    try:
+        tf.keras.utils.set_random_seed(int(seed))
+        yield
+    finally:
+        _random.setstate(_py); np.random.set_state(_np)
+
+
 def train_models(models,train_data,results_folder=None):
         
     X_train, Y_train = train_data
@@ -254,7 +269,11 @@ def train_models(models,train_data,results_folder=None):
     for i, model in enumerate(models):
         logger.info(f"Fitting Model {i+1} of {len(models)}")
         model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=1e-4), loss='mae')
-        history = model.fit(np.array(X_train), Y_train, epochs=50, batch_size=24, validation_split=0.1, callbacks=[early_stopping],verbose=1)
+        # A fixed seed per model, so the same data gives the same fine-tuned model on every run (the batches
+        # were shuffled from an unseeded generator). Python's and numpy's generators are put back afterwards,
+        # so nothing else in the search sees a changed random state.
+        with _fixed_fit_seed(config.RANDOM_SEED + i):
+            history = model.fit(np.array(X_train), Y_train, epochs=50, batch_size=24, validation_split=0.1, callbacks=[early_stopping],verbose=1)
         all_history.append(history)
         if results_folder:
             save_model(model, os.path.join(results_folder, "first_search", "fine_tuning", f"iRT_updated_model{i}"))

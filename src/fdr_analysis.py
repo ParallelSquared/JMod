@@ -53,6 +53,25 @@ from pyteomics import mass
 from numba import njit
 
 
+def write_full_table(df, stem, csv=False, csv_path=None):
+    """Write a wide result table with every column as ``<stem>.parquet``; with ``csv`` (--write_csv) also as CSV
+    (``csv_path``, default ``<stem>.csv``). A column whose values Parquet cannot type (mixed objects) is written
+    as text, which is what the CSV held."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    if csv:
+        df.to_csv(csv_path or stem + ".csv", index=False)
+    cols = {}
+    for c in df.columns:
+        v = df[c]
+        try:
+            cols[c] = pa.array(v, from_pandas=True)
+        except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError):
+            cols[c] = pa.array(v.map(lambda x: None if x is None or (isinstance(x, float) and x != x) else str(x)),
+                               type=pa.string())
+    pq.write_table(pa.table(cols), stem + ".parquet")
+
+
 
 # Grouping key for the cross-channel scoring features: one plexDIA set, i.e. the
 # co-isolated mass-tag channels of a precursor within a single acquisition. Built
@@ -1717,6 +1736,7 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
             plexDIA=bool(config.args.plexDIA or mass_tag is not None),
             ppm=float(config.args.ppm),
             n_chunks=int(getattr(config.args, "ms2_prescoring_chunks", 12)),
+            workers=int(os.environ.get("JMOD_PRESCORING_WORKERS", 0) or getattr(config.args, "threads", 1) or 1),
             want_areas=bool(getattr(config.args, "ms2_areas", True)),
             n_adjacent=int(getattr(config.args,
                                    "ms2_area_adjacent_scans", 1)),
@@ -1991,7 +2011,8 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
     logger.info("")
     logger.info(f"Saving Results to Folder - {os.path.abspath(results_folder)}")
     ## save to results folder
-    fdx_quant.to_csv(results_folder+"/outputs/all_IDs.csv",index=False)
+    _write_csv = bool(getattr(config.args, "write_csv", False))
+    write_full_table(fdx_quant, results_folder+"/outputs/all_IDs", csv=_write_csv)
     filtered = fdx_quant[np.logical_and.reduce([~fdx_quant["is_decoy"],
                                                 ~fdx_quant["is_decoy_channel"],
                                                 fdx_quant["BestChannel_Qvalue"] < config.fdr_threshold])].copy()
@@ -2011,7 +2032,8 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
             if codes is not None and len(codes) > 0 else []
             for codes in filtered["frag_names"]
         ]
-    filtered.to_csv(results_folder+"/filtered_IDs.csv",index=False)
+    write_full_table(filtered, results_folder+"/filtered_IDs_all_columns", csv=_write_csv,
+                     csv_path=results_folder+"/filtered_IDs.csv")
     # fdx_quant[np.logical_and(~fdx_quant["is_decoy"],fdx_quant["BestChannel_Qvalue"]<config.fdr_threshold)].to_csv(results_folder+"/filtered_IDs.csv",index=False)
 
     ### select minimum columns for parquet

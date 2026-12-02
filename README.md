@@ -392,7 +392,7 @@ JMod produces multiple output files. Each search writes them to a folder determi
 - ```JMod_config.json```: Configuration file for this current search
 - ```JMod_log.log```: Log of the search
 - ```filtered_IDs.parquet```: IDs filtered at 1% FDR with select columns
-- ```filtered_IDs.csv```: IDs filtered at 1% FDR with extended columns
+- ```filtered_IDs_all_columns.parquet```: IDs filtered at 1% FDR with every column (`--write_csv` also writes it as `filtered_IDs.csv`)
 - ```Summary.txt```: Summary of precursor & protein identifications
 - ```tP_decoy_check.json```: timePlex only (unless `--no_tP_decoy_channel`): the tP_decoy rate (share of decoy-time-channel rows of identified precursors that would pass 1% FDR)
 
@@ -537,7 +537,7 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
 │   └── [experiment_plots].png
 └── [file]_results/
     ├── filtered_IDs.parquet
-    ├── filtered_IDs.csv
+    ├── filtered_IDs_all_columns.parquet
     ├── Summary.txt
     ├── first_search/
     │   └── firstSearch.tsv
@@ -549,7 +549,7 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
     │       └── [feature].png
     ├── outputs/
     │   ├── all_IDs_filtered.parquet
-    │   ├── all_IDs.csv
+    │   ├── all_IDs.parquet
     │   ├── config.json
     │   ├── decoylibsearch_coeffs.parquet
     │   └── params.txt

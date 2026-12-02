@@ -351,8 +351,8 @@ def test_process_data_creates_output_files(tmp_path, monkeypatch):
                  ms1_tol=20e-6, rt_tol=1.0, im_tol=0.01, target_decoy_ratio=1.0)
 
     expected_files = [
-        "outputs/all_IDs.csv",
-        "filtered_IDs.csv",
+        "outputs/all_IDs.parquet",
+        "filtered_IDs_all_columns.parquet",
         "outputs/all_IDs_filtered.parquet",
     ]
 
@@ -362,9 +362,9 @@ def test_process_data_creates_output_files(tmp_path, monkeypatch):
     written = pd.read_parquet(tmp_path.parent / "outputs/all_IDs_filtered.parquet")
     assert written["untag_prec_Qvalue"].tolist() == written["Qvalue"].tolist()
     # gauss_r2_joint in all_IDs.csv; MS1_quality only with the filtered IDs
-    assert "gauss_r2_joint" in pd.read_csv(tmp_path.parent / "outputs/all_IDs.csv").columns
-    assert "MS1_quality" not in pd.read_csv(tmp_path.parent / "outputs/all_IDs.csv").columns
-    assert "MS1_quality" in pd.read_csv(tmp_path.parent / "filtered_IDs.csv").columns
+    assert "gauss_r2_joint" in pd.read_parquet(tmp_path.parent / "outputs/all_IDs.parquet").columns
+    assert "MS1_quality" not in pd.read_parquet(tmp_path.parent / "outputs/all_IDs.parquet").columns
+    assert "MS1_quality" in pd.read_parquet(tmp_path.parent / "filtered_IDs_all_columns.parquet").columns
     assert "MS1_quality" in pd.read_parquet(tmp_path.parent / "filtered_IDs.parquet").columns
 
 
@@ -634,8 +634,8 @@ def test_process_data_flags_and_filters_the_decoy_channel(tmp_path, monkeypatch)
     process_data(str(dummy_file), None, None, ms1_tol=20e-6, rt_tol=1.0, im_tol=0.01,
                  target_decoy_ratio=1.0, mass_tag=mass_tag)
 
-    all_ids = pd.read_csv(tmp_path.parent / "outputs/all_IDs.csv")
+    all_ids = pd.read_parquet(tmp_path.parent / "outputs/all_IDs.parquet")
     assert dict(zip(all_ids["channel"], all_ids["is_decoy_channel"])) == {0: False, 8: True}
-    filtered = pd.read_csv(tmp_path.parent / "filtered_IDs.csv")
+    filtered = pd.read_parquet(tmp_path.parent / "filtered_IDs_all_columns.parquet")
     assert filtered["channel"].tolist() == [0, 0]
     assert "is_decoy_channel" in pd.read_parquet(tmp_path.parent / "outputs/all_IDs_filtered.parquet").columns

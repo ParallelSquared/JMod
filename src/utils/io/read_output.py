@@ -596,8 +596,10 @@ def read_results(file,
 
     results_folder = os.path.dirname(file)
 
-    all_fdx = pd.read_csv(results_folder+"/all_IDs.csv")
-    filtered_fdx = pd.read_csv(results_folder+"/filtered_IDs.csv")
+    def _table(stem, csv):
+        return pd.read_parquet(stem + ".parquet") if os.path.exists(stem + ".parquet") else pd.read_csv(csv)
+    all_fdx = _table(results_folder+"/all_IDs", results_folder+"/all_IDs.csv")
+    filtered_fdx = _table(results_folder+"/filtered_IDs_all_columns", results_folder+"/filtered_IDs.csv")
 
     return decoy_coeffs,all_fdx,filtered_fdx
 

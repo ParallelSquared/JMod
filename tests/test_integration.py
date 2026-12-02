@@ -156,8 +156,8 @@ class TestJModIntegration:
         expected_files = [
             # 'ms2scans.csv',
             'outputs/decoylibsearch_coeffs.parquet',
-            'outputs/all_IDs.csv',
-            'filtered_IDs.csv',
+            'outputs/all_IDs.parquet',
+            'filtered_IDs_all_columns.parquet',
             'outputs/params.txt'
         ]
 
@@ -171,10 +171,10 @@ class TestJModIntegration:
         assert results_folder is not None, "No results folder"
 
         # Check all_IDs.csv has expected columns
-        all_ids_path = os.path.join(results_folder, 'outputs/all_IDs.csv')
+        all_ids_path = os.path.join(results_folder, 'outputs/all_IDs.parquet')
         assert os.path.exists(all_ids_path), "all_IDs.csv not found"
 
-        df = pd.read_csv(all_ids_path)
+        df = pd.read_parquet(all_ids_path)
         assert len(df) > 0, "outputs/all_IDs.csv is empty"
 
         # Check for key columns
@@ -187,14 +187,14 @@ class TestJModIntegration:
         results_folder = pipeline_results['results_folder']
         assert results_folder is not None, "No results folder"
 
-        all_ids_path = os.path.join(results_folder, 'outputs/all_IDs.csv')
-        filtered_ids_path = os.path.join(results_folder, 'filtered_IDs.csv')
+        all_ids_path = os.path.join(results_folder, 'outputs/all_IDs.parquet')
+        filtered_ids_path = os.path.join(results_folder, 'filtered_IDs_all_columns.parquet')
 
         assert os.path.exists(all_ids_path), "outputs/all_IDs.csv not found"
         assert os.path.exists(filtered_ids_path), "filtered_IDs.csv not found"
 
-        all_ids = pd.read_csv(all_ids_path)
-        filtered_ids = pd.read_csv(filtered_ids_path)
+        all_ids = pd.read_parquet(all_ids_path)
+        filtered_ids = pd.read_parquet(filtered_ids_path)
 
         # Filtered should have fewer or equal rows
         assert len(filtered_ids) <= len(all_ids), \
@@ -205,10 +205,10 @@ class TestJModIntegration:
         results_folder = pipeline_results['results_folder']
         assert results_folder is not None, "No results folder"
 
-        filtered_ids_path = os.path.join(results_folder, 'filtered_IDs.csv')
+        filtered_ids_path = os.path.join(results_folder, 'filtered_IDs_all_columns.parquet')
         assert os.path.exists(filtered_ids_path), "filtered_IDs.csv not found"
 
-        filtered_ids = pd.read_csv(filtered_ids_path)
+        filtered_ids = pd.read_parquet(filtered_ids_path)
 
         if 'is_decoy' in filtered_ids.columns:
             decoy_count = filtered_ids['is_decoy'].sum()
@@ -289,8 +289,8 @@ class TestSILACIntegration:
         expected_files = [
            # 'ms2scans.csv',
             'outputs/decoylibsearch_coeffs.parquet',
-            'outputs/all_IDs.csv',
-            'filtered_IDs.csv',
+            'outputs/all_IDs.parquet',
+            'filtered_IDs_all_columns.parquet',
             'outputs/params.txt'
         ]
 

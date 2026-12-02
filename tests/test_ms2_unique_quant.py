@@ -637,12 +637,15 @@ class TestOptionalMs2FlagsAreActuallyWired(unittest.TestCase):
                    "min_siblings=min_siblings",
                    "weighted_apex=weighted_apex", "n_adjacent=n_adjacent"):
             self.assertIn(kw, src, msg=f"{kw} not forwarded")
+        # add_prescoring_ms2 packs them into ``opts``; _fit_chunk (the per-chunk function, also what a chunk
+        # process runs) hands them to the two workers
+        src = self._src(pre._fit_chunk)
         # the areas need the correction too, or they disagree with the
         # single-scan value they are supposed to be the area of
         self.assertIn("add_common_apex_coeff", src)
         # and every shared flag must reach BOTH workers, not just one --
-        for kw in ("isotope_correct=isotope_correct",
-                   "min_siblings=min_siblings",):
+        for kw in ('isotope_correct=o["isotope_correct"]',
+                   'min_siblings=o["min_siblings"]',):
             self.assertGreaterEqual(
                 src.count(kw), 2,
                 msg=f"{kw} reaches only one of the two MS2 workers")

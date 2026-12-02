@@ -208,6 +208,15 @@ def fragment_isotope_pattern(mod_seq, base_ion_type, tag, n_iso=5, cache=None):
     rel_int : np.ndarray, shape (n_iso,)
         Isotope order i's intensity relative to order 0 (rel_int[0] == 1).
     """
+    # The pattern is a pure function of (sequence, fragment, tag, n_iso). Working out the fragment's composition
+    # from the sequence costs far more than the lookup, and the same fragment of the same sequence is asked for
+    # many times (every sibling fit, every scan of an area window), so remember the answer by what was asked.
+    seq_key = None
+    if cache is not None:
+        seq_key = ("seq", mod_seq, base_ion_type, tag.name, n_iso)
+        hit = cache.get(seq_key)
+        if hit is not None:
+            return hit
     split_frag_seq, frag_info = fragment_seq(mod_seq, base_ion_type)
     frag_type, _frag_idx, loss, frag_z = frag_info
     frag_z = int(frag_z)
@@ -227,6 +236,7 @@ def fragment_isotope_pattern(mod_seq, base_ion_type, tag, n_iso=5, cache=None):
         key = (str(sorted(frag_comp.items())), frag_z, n_iso)
         hit = cache.get(key)
         if hit is not None:
+            cache[seq_key] = hit
             return hit
 
     isotopes = isotopic_variants(frag_comp, npeaks=n_iso, charge=frag_z)
@@ -236,6 +246,7 @@ def fragment_isotope_pattern(mod_seq, base_ion_type, tag, n_iso=5, cache=None):
 
     if cache is not None:
         cache[key] = (mz_offset, rel_int)
+        cache[seq_key] = (mz_offset, rel_int)
     return mz_offset, rel_int
 
 

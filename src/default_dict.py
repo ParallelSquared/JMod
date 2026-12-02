@@ -681,6 +681,20 @@ default_dict = {
         'special_upload': False,
         'values': '+'
     },
+    # The two wide CSV tables (outputs/all_IDs.csv, filtered_IDs.csv) are no longer written by default: they are several GB
+    # on a multiplexed run and take minutes to write. The same tables, every column, are written as Parquet
+    # (outputs/all_IDs.parquet, filtered_IDs_all_columns.parquet). --write_csv also writes the CSVs.
+    'write_csv': {
+        'flags': ('--write_csv',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     # Add MS1_FWHM (minutes) and MS1_FWHM_R2 columns: Gaussian fit to each confident
     # precursor's plex-fit MS1 elution profile. Computed after scoring/quant; changes nothing else.
     'ms1_fwhm': {

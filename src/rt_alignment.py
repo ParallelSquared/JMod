@@ -3740,6 +3740,19 @@ def fit_timeplex_channels(output_df, n_timeplex, results_folder=None):
 
     return rt_spls, shared_shape, offsets, d, filtered_output, residuals
 
+
+def _finetune_one_channel(job):
+    """Fine-tune the RT model on one time channel: (held-out residuals, library predictions on the observed scale).
+    A module-level function so that a channel can be fitted in its own process."""
+    gdf, uniq, results_folder, tag = job
+    data_split, models, convertor = fine_tune_rt(gdf, qc_plots=True, results_path=results_folder, tag=tag)
+    val_pred = convertor(np.mean([m.predict(np.array(data_split[1])) for m in models], axis=0).flatten())
+    val_diff = np.asarray(data_split[3]) - val_pred
+    lib_oh = [one_hot_encode_sequence(q) for q in uniq]
+    lp = convertor(np.mean([m.predict(np.array(lib_oh)) for m in models], axis=0).flatten())
+    return val_diff, np.asarray(lp)
+
+
 def MZRTfit_timeplex(dia_spectra,librarySpectra,mz_tol,runState,ms1=False,results_folder=None,ms2=False,mass_tag=None,SILAC=None):
     """
     Perform a preliminary search of the timeplex spectra to align the library mz and RT values
@@ -4058,6 +4071,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,mz_tol,runState,ms1=False,result
         # a different estimator. This does the plain per-channel fit.
         lib_pred_by_ch, val_diffs_by_ch, ft_hist = [], [], []
         emp_paired = {}
+        _ft_gdfs = []
         for k in range(n_timeplex):
             # one RT per sequence for this channel (median over duplicate charges)
             srt, slib = {}, {}
@@ -4090,21 +4104,34 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,mz_tol,runState,ms1=False,result
                     emp_paired[k] = _rte[_oke] - np.asarray(_f(_lte[_oke]))
             except Exception as _e:
                 logger.warning(f"  channel {k}: paired empirical hold-out failed ({_e})")
-            data_split, models, convertor = fine_tune_rt(
-                gdf, qc_plots=True, results_path=results_folder, tag=config.tag)
+            _ft_gdfs.append(gdf)
+
+        # The channels' fits do not depend on one another, so they run side by side, each in its own process,
+        # at most --threads at a time (one channel, or --threads 1: in this process, as before).
+        _ft_jobs = [(gdf, uniq, results_folder, config.tag) for gdf in _ft_gdfs]
+        _ft_workers = max(1, min(n_timeplex, int(getattr(config.args, "threads", 1) or 1)))
+        if os.environ.get("JMOD_FINETUNE_WORKERS"):
+            _ft_workers = max(1, min(n_timeplex, int(os.environ["JMOD_FINETUNE_WORKERS"])))
+        _ft_out = None
+        if _ft_workers > 1:
+            try:
+                import multiprocessing as _mp
+                with _mp.get_context("spawn").Pool(_ft_workers) as _pool:
+                    _ft_out = _pool.map(_finetune_one_channel, _ft_jobs, chunksize=1)
+            except Exception as _e:
+                logger.warning(f"side-by-side channel fine-tuning failed ({_e}); fitting one channel at a time")
+                _ft_out = None
+        if _ft_out is None:
+            _ft_out = [_finetune_one_channel(j) for j in _ft_jobs]
+        for k, (_vd, lp) in enumerate(_ft_out):
             # held-out validation residuals for THIS channel -> fair vs empirical
-            val_pred = convertor(np.mean([m.predict(np.array(data_split[1]))
-                                          for m in models], axis=0).flatten())
-            val_diffs_by_ch.append(np.asarray(data_split[3]) - val_pred)
+            val_diffs_by_ch.append(_vd)
             # library predictions for this channel, on the observed scale
-            lib_oh = [one_hot_encode_sequence(q) for q in uniq]
-            lp = convertor(np.mean([m.predict(np.array(lib_oh))
-                                    for m in models], axis=0).flatten())
             lib_pred_by_ch.append(dict(zip(uniq, lp)))
             ft_hist.append({"oob_medae": [], "best_epoch": 0})
             logger.info(f"  timeplex channel {k}: fine-tune held-out |dRT| median = "
                         f"{np.median(np.abs(val_diffs_by_ch[k])):.3f} min "
-                        f"({len(gdf):,} peptides)")
+                        f"({len(_ft_gdfs[k]):,} peptides)")
 
         # per-channel fine-tune training curve (held-out OOB MedAE vs epoch)
         if results_folder is not None:
