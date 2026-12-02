@@ -856,6 +856,22 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
+    'ms2_tol_max_ppm': {
+        # --ms2_tol_mode intensity / intensity_mz: ceiling (ppm) on the learned per-peak MS2 windows, after
+        # calibration. The learned window can reach ~19-20 ppm on Astral / PSMtag runs (dim peaks get the widest).
+        # Applies everywhere the windows are used: the spectral fit, the fragment index, peak merging and the
+        # median window the quant extraction uses. Only windows above the ceiling change; every window that would
+        # have been lower is unchanged. Default 15; 0 = no ceiling beyond the calibration's own range.
+        'flags': ('--ms2_tol_max_ppm',),
+        'default': 15.0,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     'first_ms2_ppm': {
         # Fragment tolerance (+-ppm) of the first (alignment) search only; the main
         # search keeps --ppm. Was fixed at 10. 0 (default) = 20 with --ms2_auto_calib (the

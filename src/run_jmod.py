@@ -1251,7 +1251,16 @@ def calibrate_spectra(DIAspectra, funcs, spectrumLibrary, runState):
         logger.warning(f"--ms2_tol_mode {_mode}: no tolerance curve learned; using fixed --ppm")
         return
 
-    _c = runState.ms2_tol_curve = _cal.tol_curve
+    _c = _cal.tol_curve
+    _cap = float(getattr(config.args, "ms2_tol_max_ppm", 0.0) or 0.0)
+    if _cap > 0:
+        # --ms2_tol_max_ppm: no per-peak window wider than the ceiling (x knots, window at m_ref, m_ref, beta,
+        # floor, cap); every use below clips to the curve's own cap, so lowering it caps them all
+        _xs, _ws, _mref, _beta, _wmin, _wmax = _c
+        logger.info(f"--ms2_tol_max_ppm {_cap:g}: learned per-peak windows {np.min(_ws):.2f}-{np.max(_ws):.2f} ppm, "
+                    f"cap {_wmax:.1f} -> {min(_wmax, _cap):.1f}")
+        _c = (_xs, _ws, _mref, _beta, min(_wmin, _cap), min(_wmax, _cap))   # final window only; knots kept
+    _c = runState.ms2_tol_curve = _c
     logger.info(f"--ms2_tol_mode {_mode}: per-peak MS2 windows {_c[1].min():.2f}-{_c[1].max():.2f} ppm"
                 + (f" at m/z {_c[2]:.0f}, x (m/z / {_c[2]:.0f})^{_c[3]:g}" if _c[3] else "")
                 + f", clipped to [{_c[4]:g}, {_c[5]:.1f}]")
