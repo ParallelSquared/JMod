@@ -104,9 +104,13 @@ def walk_to_local_max(fitted, start_pos, apex_jitter=None, area_radius=1):
 
 
 # The MS1 quant's per-scan outputs, one array per ID (numeric list columns in
-# the outputs; None where the ID has no MS1 quant)
+# the outputs; None where the ID has no MS1 quant), in _channel_outputs' order.
+# plexfit_bg_all: the plex fit's flat on-grid background per row at each scan
+# of plexfittrace_spec_all (fit_rows' b), the same for every channel of a set;
+# a fit row's fitted value is sum_k M[row, k] c_k + b, so comparing observed
+# rows (all_ms1_iso{k}vals) with c x envelope alone is off by it
 MS1_LIST_COLUMNS = (["plexfittrace", "plexfit_ps", "plexfittrace_spec_all", "plexfittrace_all",
-                     "plexfittrace_ps_all", "all_ms1_specs"]
+                     "plexfittrace_ps_all", "plexfit_bg_all", "all_ms1_specs"]
                     + [f"all_ms1_iso{i}vals" for i in range(config.num_iso_ms1)])
 # Its scalar outputs, in the order they are added to the IDs
 MS1_SCALAR_COLUMNS = ["plexfitMS1", "plexfitMS1_p", "plex_Area", "plex_bg", "plex_snr", "ms1_apex_scan",
@@ -615,7 +619,7 @@ def _channel_outputs(s, fitted, bg, ps, has_fit, trace, k, num_iso_r, area_radiu
                s.scans[apex_pos],
                spec_pearsons[0], traceproduct, iso_ratio.statistic, ms1_int,
                np.trapezoid(trace[:, 0], s.scans.astype(float)))
-    lists = (fitted, ps_or_0, s.scans, fitted, ps, s.scans) + tuple(trace[:, j] for j in range(trace.shape[1]))
+    lists = (fitted, ps_or_0, s.scans, fitted, ps, bg, s.scans) + tuple(trace[:, j] for j in range(trace.shape[1]))
     return scalars, lists
 
 
@@ -633,7 +637,7 @@ def _quant_frame(per_row, index):
     frame = pd.DataFrame({**{c: num[:, j] for j, c in enumerate(MS1_SCALAR_COLUMNS)},
                           **{c: lists[:, j] for j, c in enumerate(MS1_LIST_COLUMNS)}}, index=index)
     return frame[["plexfitMS1", "plexfitMS1_p", "plexfittrace", "plexfit_ps", "plexfittrace_spec_all",
-                  "plexfittrace_all", "plexfittrace_ps_all", "plex_Area", "plex_bg", "plex_snr",
+                  "plexfittrace_all", "plexfittrace_ps_all", "plexfit_bg_all", "plex_Area", "plex_bg", "plex_snr",
                   "ms1_apex_scan", "ms1_cor", "traceproduct", "iso_cor", "MS1_Int", "all_ms1_specs",
                   "MS1_Area"] + [f"all_ms1_iso{i}vals" for i in range(config.num_iso_ms1)]]
 

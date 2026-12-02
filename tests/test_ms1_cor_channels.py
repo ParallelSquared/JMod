@@ -1546,6 +1546,32 @@ class Test_ms1_cor_channels():
         # MS2 is flat in the fixture: no MS1-MS2 correlation
         assert q["ms1_cor"].isna().all()
 
+    def test_background_per_scan(self):
+        """plexfit_bg_all: the fit's on-grid background at each scan of the
+        window, aligned with plexfittrace_spec_all, the same on every channel of
+        the set, and summing over the apex +- plex_area_scan_radius to plex_bg."""
+        from src.ms1_cor_channels import flank_mz
+        all_spectra, fdc, dc = self.get_spectra_and_dfs_for_testing()
+        helper = TestFitChannelsWithBackground()
+        all_iso = helper._group()
+        truth = np.array([8000.0, 2000.0, 8000.0, 1000.0, 4000.0])
+        background = [100.0, 200.0, 300.0, 200.0, 100.0]      # MS1 scans 101 .. 141
+        for spec, b in zip(all_spectra.ms1scans, background):
+            spec.mz, spec.intens = helper._spectrum(all_iso, truth, background=b, flanks=flank_mz(all_iso))
+        tag = read_json_to_massTag("tests/MassTags/", "PSMtag_5plex.json")
+        # 10 ppm, the tolerance _spectrum lays one background peak per fit row at
+        q = ms1_cor_channels(all_spectra, fdc, dc, 10e-6, 0.05, tag, None, False, 6, 2, 0)
+
+        same_set = [0, 1, 2, 3, 4, 6, 7, 8, 9]
+        for i in same_set:
+            assert len(q["plexfit_bg_all"][i]) == len(q["plexfittrace_spec_all"][i]) == 5
+            np.testing.assert_allclose(q["plexfit_bg_all"][i], background, rtol=0.05)
+            np.testing.assert_array_equal(q["plexfit_bg_all"][i], q["plexfit_bg_all"][0])
+        # apex 121, radius 1: scans 111, 121, 131
+        assert np.allclose(q["plex_bg"][same_set], np.sum(q["plexfit_bg_all"][0][1:4]))
+        # PEPTIDEK's window is cut at the run's last MS1 scan: three scans
+        assert len(q["plexfit_bg_all"][10]) == 3
+
     def test_timeplex(self):
         q = self._quant(True)
         # time channel 2 is its own set, and the one with the signal
