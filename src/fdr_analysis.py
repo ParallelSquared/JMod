@@ -1396,6 +1396,13 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
     # merge below (a left join on a unique key: same rows, same order)
     fdx_quant["gauss_r2_joint"] = gauss_r2_joint(fdx_quant, dc, timeplex)
 
+    # Experimental: each passing plex set fitted against each cycle's combined
+    # MS2 scans, into <results>/only_ms2_fit (ms2_set_fit).  Needs MS1 quant's
+    # voted apex, so after it; nothing reads it back yet
+    from src.ms2_set_fit import run_ms2_set_fit
+    run_ms2_set_fit(fdx_quant, dc, spectra, library, mass_tag, SILAC, results_folder, config.fdr_threshold,
+                    im_tol=im_tol, workers=config.args.threads)
+
     # Channel-level evidence, before the list columns are merged back: it reads
     # the apex scan's fragments straight from polars, and needs ms1_quant's
     # outputs, so it sits between the two
