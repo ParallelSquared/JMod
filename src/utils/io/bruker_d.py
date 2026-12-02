@@ -709,6 +709,11 @@ def _iter_raw_ms2_groups(d_path: str, cal: dict, dia_lookup: pl.DataFrame,
     Only one RT's un-banded peaks are held at a time, instead of the whole run's
     (~35 GB on a 20 ng timsTOF .d).
     """
+    # TODO: decode and band the MS2 frames across threads.  This loop runs on
+    # one core (58-77% CPU on a 10-core Mac, ~0 MB/s off the share, so not I/O
+    # bound) and runs twice per .d: at load, then again in reband_ms2 after the
+    # IM tolerance is optimized.  On the 2026-11-25 d0 10 ng triplicate .d
+    # (~850M MS2 peaks) the two reads took 10 min and 8 min.
     rt_by_frame, ms_level_by_frame = _frame_tables(cal)
     windows = _windows_by_frame(dia_lookup)
     logger.info(f"Reading raw MS2 frames from {d_path}/analysis.tdf_bin, banding as they are read")
