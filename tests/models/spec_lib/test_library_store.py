@@ -416,9 +416,11 @@ class TestSerialization:
             store[key]['parent_idx'] = i
 
         path = str(tmp_path / "test_store.npz")
-        store.save(path)
+        source = tmp_path / "library.tsv"  # stands in for the library file
+        source.write_text("")
+        store.save(path, str(source))
 
-        loaded = SpectrumLibraryStore.load(path)
+        loaded = SpectrumLibraryStore.load(path, str(source))
         assert len(loaded) == len(store)
         for key in store:
             orig = store[key]

@@ -271,29 +271,97 @@ class TestMemmapFinalize:
 
 
 class TestCacheVersioning:
-    def test_round_trip_current_version(self, tmp_path):
-        store = parse_fixture("library_edgecases", "tsv")
+    @pytest.fixture
+    def source(self, tmp_path):
+        """The edge-case library, copied so the tests can change it."""
+        import shutil
+        path = str(tmp_path / "library_edgecases.tsv")
+        shutil.copy(os.path.join(FIXTURE_DIR, "library_edgecases.tsv"), path)
+        return path
+
+    @staticmethod
+    def _rewrite(path, **changes):
+        """Rewrite the cache *path* with members changed (None removes one)."""
+        with np.load(path, allow_pickle=True) as npz:
+            data = {name: npz[name] for name in npz.files}
+        for name, value in changes.items():
+            if value is None:
+                del data[name]
+            else:
+                data[name] = value
+        with open(path, "wb") as f:
+            np.savez(f, **data)
+
+    def test_round_trip_current_version(self, tmp_path, source):
+        store = SpectrumLibraryStore.from_tsv(source)
         path = str(tmp_path / "lib_store.npz")
-        store.save(path)
-        loaded = SpectrumLibraryStore.load(path)
+        store.save(path, source)
+        loaded = SpectrumLibraryStore.load(path, source)
         assert_snapshots_identical(snapshot(loaded), snapshot(store))
 
-    def test_unstamped_cache_rejected(self, tmp_path):
-        store = parse_fixture("library_edgecases", "tsv")
+    def test_unstamped_cache_rejected(self, tmp_path, source):
         path = str(tmp_path / "lib_store.npz")
-        store.save(path)
-        data = dict(np.load(path, allow_pickle=True))
-        del data["store_version"]
-        np.savez(path, **data)
+        SpectrumLibraryStore.from_tsv(source).save(path, source)
+        self._rewrite(path, store_version=None)
         with pytest.raises(StaleStoreCacheError):
-            SpectrumLibraryStore.load(path)
+            SpectrumLibraryStore.load(path, source)
 
-    def test_old_version_cache_rejected(self, tmp_path):
-        store = parse_fixture("library_edgecases", "tsv")
+    def test_old_version_cache_rejected(self, tmp_path, source):
         path = str(tmp_path / "lib_store.npz")
-        store.save(path)
-        data = dict(np.load(path, allow_pickle=True))
-        data["store_version"] = np.array(STORE_VERSION - 1)
-        np.savez(path, **data)
+        SpectrumLibraryStore.from_tsv(source).save(path, source)
+        self._rewrite(path, store_version=np.array(STORE_VERSION - 1))
         with pytest.raises(StaleStoreCacheError):
-            SpectrumLibraryStore.load(path)
+            SpectrumLibraryStore.load(path, source)
+
+    def test_cache_without_source_stamp_rejected(self, tmp_path, source):
+        path = str(tmp_path / "lib_store.npz")
+        SpectrumLibraryStore.from_tsv(source).save(path, source)
+        self._rewrite(path, source_size=None, source_mtime=None)
+        with pytest.raises(StaleStoreCacheError, match="does not record"):
+            SpectrumLibraryStore.load(path, source)
+
+    def test_changed_library_size_rejected(self, tmp_path, source):
+        path = str(tmp_path / "lib_store.npz")
+        SpectrumLibraryStore.from_tsv(source).save(path, source)
+        mtime = os.stat(source).st_mtime
+        with open(source, "a") as f:
+            f.write("\n")
+        os.utime(source, (mtime, mtime))  # same time, only the size differs
+        with pytest.raises(StaleStoreCacheError, match="has changed"):
+            SpectrumLibraryStore.load(path, source)
+
+    def test_changed_library_mtime_rejected(self, tmp_path, source):
+        path = str(tmp_path / "lib_store.npz")
+        SpectrumLibraryStore.from_tsv(source).save(path, source)
+        mtime = os.stat(source).st_mtime
+        os.utime(source, (mtime + 10, mtime + 10))
+        with pytest.raises(StaleStoreCacheError, match="has changed"):
+            SpectrumLibraryStore.load(path, source)
+
+    def test_truncated_cache_is_stale(self, tmp_path, source):
+        path = str(tmp_path / "lib_store.npz")
+        SpectrumLibraryStore.from_tsv(source).save(path, source)
+        with open(path, "r+b") as f:
+            f.truncate(os.path.getsize(path) // 2)
+        with pytest.raises(StaleStoreCacheError, match="unreadable"):
+            SpectrumLibraryStore.load(path, source)
+
+    def test_failed_save_leaves_no_file(self, tmp_path, source, monkeypatch):
+        store = SpectrumLibraryStore.from_tsv(source)
+        path = str(tmp_path / "lib_store.npz")
+
+        def fail(self, f, *args):
+            f.write(b"partial")
+            raise OSError("disk full")
+        monkeypatch.setattr(SpectrumLibraryStore, "_savez", fail)
+        with pytest.raises(OSError, match="disk full"):
+            store.save(path, source)
+        assert os.listdir(tmp_path) == [os.path.basename(source)]
+
+    def test_save_replaces_an_old_cache(self, tmp_path, source):
+        path = str(tmp_path / "lib_store.npz")
+        with open(path, "wb") as f:
+            f.write(b"not a zip")
+        SpectrumLibraryStore.from_tsv(source).save(path, source)
+        SpectrumLibraryStore.load(path, source)
+        assert sorted(os.listdir(tmp_path)) == sorted([os.path.basename(source), "lib_store.npz"])
