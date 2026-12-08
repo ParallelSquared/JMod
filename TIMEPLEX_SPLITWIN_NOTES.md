@@ -106,14 +106,19 @@ A warning that starts `feature time windows: no peak width from the first search
 3. Every MS2 peak is corrected before the main search.
 
 **Per-peak windows** (`--ms2_tol_mode intensity_mz`)
-- Each MS2 peak gets its own tolerance, learned per run as the width that keeps 99% (`--ms2_tol_cov`) of real matches for its intensity.
+- Each MS2 peak gets its own tolerance, learned per run for its intensity.
+  - The calibrated fragment errors of each intensity (× m/z) cell are fitted as a narrow Gaussian (centroid error), a broad Gaussian (overlapping and neighbouring peaks) and a flat background (chance matches).
+  - The window is `--ms2_tol_core_k` (default 3.5) × the narrow component's SD. The narrow SD falls from about 3 ppm for dim fragments to about 0.5 ppm for bright ones, so windows run from about 10 ppm (dim) to about 2 ppm (bright); no window is below 1.5 ppm.
+  - `--ms2_tol_core_k 0` gives the earlier rule: the width that keeps 99% (`--ms2_tol_cov`) of all matches above the chance background. That counts the broad component as real and gives 15 to 20 ppm windows at every intensity.
+  - `--ms2_tol_max_ppm` (default 15) is a ceiling on every window; 0 = none.
 - The window also scales with (m/z / median m/z)^beta.
-  - With `--ms2_tol_mz_beta auto`, beta is chosen per run on held-out peptides as the value with the fewest chance matches.
+  - With `--ms2_tol_mz_beta auto`, beta is chosen per run on held-out peptides as the value with the fewest chance matches (with the 99% coverage rule).
   - If too few fragment pairs are available, beta falls back to the analyser in the mzML header: 0 for TOF/Astral, 0.5 for Orbitrap.
 - The windows are used in the spectral fit only.
   - MS2 quant extraction and fragment correlations use the run's median window.
   - `--ms2_quant_peak_windows` would use per-peak windows there too. It is off and not recommended: dim peaks get the widest windows, which pulls neighbouring signal into dim channels and compresses MS2 ratios.
-- On Astral and PSMtag runs the learned median window is about 19 to 20 ppm, against 8 to 9 ppm on the Exploris label-free and mTRAQ runs. `coeff_ChannelUnique` is less compressed at 10 ppm and more precise at 20 ppm; `--ms2_tol_mode fixed` keeps `--ppm`.
+- The median window, used for the quant extraction, is set by the dim fragments, which are most of each scan. With k = 3.5 it is about 9 to 10 ppm on PSMtag runs (Orbitrap and Astral); with the 99% coverage rule it was 15 ppm (the ceiling).
+- Tighter windows trade MS2 quant accuracy for precision and coverage. Measured with k = 3 (the default 3.5 lies between k = 3 and k = 4): against the 15 ppm ceiling, k = 3 raised the yeast `coeff_ChannelUnique_Area_rtnorm` ratio slope from 0.80 to 0.88 (Orbitrap 9-plex) and from 0.75 to 0.93 (Astral 3 × 9-plex), widened the yeast ratio IQR by 0 to 9%, and left about 10 percentage points more channels without an MS2 value. Proteins at 1% protein FDR rose 2% (Orbitrap) and 5% (Astral). `--ms2_tol_mode fixed` keeps `--ppm`.
 
 **Benefit:** all modes. This is the largest single gain; see the middle column of the table in section 4.1.
 
@@ -218,6 +223,9 @@ The main search reports each precursor at one scan, and every quant column is ta
 - `--decoy_rt {parent, shuffle}` (default `parent`): where decoys are searched in RT.
 - `--test_mode` works with MS2 calibration: test mode rebuilds its MS2 scan lookups after trimming scans.
 - `--ms1_ppm` is honoured on timePlex runs; before, only the search without timePlex read it.
+- **MS1 tolerance on timePlex runs:** 4 × the SD of the narrow component of a zero-mean two-Gaussian fit, as without timePlex. The timePlex beta fitted one Gaussian, which also takes in the chance MS1 matches of wrong first-search IDs; on Astral and single-cell timePlex runs it gave 25 to 37 ppm windows where the narrow component gives 3.5 to 5 ppm. The log line `MS1 m/z error SD ... (narrow component of a zero-mean 2-GMM)` shows it.
+- **Speed:** the MS2 pre-scoring chunks run in separate processes (at most `--threads`), fragment isotope patterns are cached, and the per-channel RT fine-tuning runs one process per time channel with a fixed seed. A 3-timePlex mTRAQ run went from 1 h 42 to 1 h 25 with identical results.
+- **Output:** the wide tables are written as Parquet (`filtered_IDs_all_columns.parquet`, `outputs/all_IDs.parquet`); `--write_csv` also writes the CSVs.
 
 ---
 
@@ -426,7 +434,7 @@ Details and measurements: [SPLITWIN_NOTES.md](SPLITWIN_NOTES.md).
 - `src/config.py` and `src/default_dict.py`: defaults and `--no_` switches
 - `src/run_jmod_from_GUI.py`: a loaded JSON with a feature off becomes `--no_X`
 
-**Tests:** `pytest tests`: 1,166 pass, 1 skipped. New test files: `tests/test_tP_decoy.py`, `tests/test_default_switches.py`, `tests/test_ms1_isotope_features.py`, `tests/test_feature_rt_windows.py`.
+**Tests:** `pytest tests`: see the count in the commit message. New test files: `tests/test_tP_decoy.py`, `tests/test_default_switches.py`, `tests/test_ms1_isotope_features.py`, `tests/test_feature_rt_windows.py`, `tests/test_ms2_core_tol.py`.
 
 ---
 
@@ -442,4 +450,5 @@ Details and measurements: [SPLITWIN_NOTES.md](SPLITWIN_NOTES.md).
 - **The MS1 apex features do not separate targets from decoys on the single-cell run.** An MS1 peak is found at the apex in 42.3% of target rows and 41.1% of decoy rows, with any choice of windows. On the bulk run it is 38.7% against 22.0%.
 - **Thin flanks when the implied RT is less precise than the peak is wide.** On the single-cell run the spread of own-minus-sibling RT error is 0.09 to 0.11 min against peaks of 0.03 min. The centre of the implied-RT features is then that spread, and the flanks are a 3-scan band just outside it. The rule was left as it is.
 - **Single-cell timePlex: early-gradient precursors are searched at guessed times.** The per-channel RT curves are fitted on peptides seen in every time channel. On a single-cell run the early gradient has too few of them, so the curve there is an extrapolation. Precursors with library RT below that range are searched at guessed times, and the sibling and implied-RT features still carry some through (about 4% of reported rows on one run; the timePlex beta reports calls in the same region). A fix is in testing and is not in this branch.
-- **Open from the merge:** the choice of reported scan (`--apex_scan`, section 3.8), the MS2 quant window on Astral data (section 3.1), the channel q-value on plexDIA × timePlex (with the decoy tag channel it keeps far fewer precursors than on plexDIA alone), and the sensitivity of a 9-plex search to the per-channel RT sigmas.
+- **MS2 window width is a trade-off** (section 3.1): k = 3.5 was chosen between k = 3 and k = 4 on one Orbitrap 9-plex and one Astral 3 × 9-plex run; it has not been entrapment-checked on its own.
+- **Open from the merge:** the choice of reported scan (`--apex_scan`, section 3.8), the channel q-value on plexDIA × timePlex (with the decoy tag channel it keeps far fewer precursors than on plexDIA alone), and the sensitivity of a 9-plex search to the per-channel RT sigmas.

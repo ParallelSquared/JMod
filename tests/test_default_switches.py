@@ -30,6 +30,7 @@ def test_no_flags_is_the_recommended_set(monkeypatch):
     assert a.ms2_tol_mz_beta == "auto"
     assert a.ms2_tol_cov == pytest.approx(0.99)
     assert a.first_ms2_ppm == pytest.approx(20.0)
+    assert a.ms2_tol_core_k == pytest.approx(3.5)
 
 
 def test_old_explicit_flags_still_mean_on(monkeypatch):

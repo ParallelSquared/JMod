@@ -1238,7 +1238,8 @@ def calibrate_spectra(DIAspectra, funcs, spectrumLibrary, runState):
                          tol_mz_beta=((lambda b: b if str(b).lower() == "auto" else float(b))(
                                           getattr(config.args, "ms2_tol_mz_beta", 0.5))
                                       if _mode == "intensity_mz" else None),
-                         spectra_path=runState.file_name.replace("\\","/"))
+                         spectra_path=runState.file_name.replace("\\","/"),
+                         core_k=float(getattr(config.args, "ms2_tol_core_k", 3.5) or 0.0))
     del psms
     _k = float(getattr(config.args, "ms2_tol_sd", 0.0) or 0.0)
     if _k > 0 and _cal is not None and np.isfinite(getattr(_cal, "tol_sigma", np.nan)):

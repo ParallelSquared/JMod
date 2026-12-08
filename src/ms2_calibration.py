@@ -199,8 +199,35 @@ TOL_BINS = 10            # intensity bins for the per-peak tolerance curve
 TOL_MIN = 1.5            # ppm floor of any per-peak window
 
 
-def tolerance_curve(resid, lint, pred, wide_ppm=WIDE_PPM, cov=0.99, n_bins=TOL_BINS):
-    """Per intensity bin, the half-width that keeps `cov` of the real fragment matches.
+def core_sd(a, L, n_iter=300):
+    """SD of the narrow component of a zero-mean narrow Gaussian + broad Gaussian + uniform mixture,
+    fitted by EM to |residual| (a <= L; folded, so the uniform density is 1/L). The broad component takes
+    the excess near the true m/z that is not centroid error (merged and neighbouring peaks), which a
+    coverage window counts as real."""
+    a = np.asarray(a, dtype=np.float64)
+    if a.size < 50:
+        return np.nan
+    s1, s2, p1, p2 = 1.5, 6.0, 0.4, 0.2
+    u = 1.0 / L
+    c = np.sqrt(2.0 / np.pi)
+    for _ in range(n_iter):
+        g1 = p1 * c / s1 * np.exp(-0.5 * (a / s1) ** 2)
+        g2 = p2 * c / s2 * np.exp(-0.5 * (a / s2) ** 2)
+        t = g1 + g2 + (1.0 - p1 - p2) * u
+        r1, r2 = g1 / t, g2 / t
+        p1, p2 = float(r1.mean()), float(r2.mean())
+        s1 = max(float(np.sqrt(np.sum(r1 * a * a) / r1.sum())), 0.2)
+        s2 = max(float(np.sqrt(np.sum(r2 * a * a) / r2.sum())), 1.5 * s1)
+        if not np.isfinite(s1 + s2 + p1 + p2):
+            return np.nan
+    if p1 < 0.05:                       # no narrow component to speak of
+        return np.nan
+    return s1
+
+
+def tolerance_curve(resid, lint, pred, wide_ppm=WIDE_PPM, cov=0.99, n_bins=TOL_BINS, core_k=0.0):
+    """Per intensity bin, the half-width that keeps `cov` of the real fragment matches, or with core_k > 0
+    core_k x the SD of the narrow (centroid-error) component of the bin's errors (see core_sd).
 
     Every peak within +-wide_ppm of a library fragment was collected, so after calibration the
     residuals are complete only within +-L, L = wide_ppm - max|correction|. Real matches are the
@@ -222,10 +249,14 @@ def tolerance_curve(resid, lint, pred, wide_ppm=WIDE_PPM, cov=0.99, n_bins=TOL_B
         n_true = len(rb) - bg * 2 * L
         if n_true < 200:
             continue
-        beyond = len(rb) - np.searchsorted(rb, grid, side="right")
-        out = (beyond - bg * 2 * (L - grid)) / n_true
-        hit = np.nonzero(out <= 1 - cov)[0]
-        w = float(grid[hit[0]]) if len(hit) else L
+        w = float(core_k * core_sd(rb, L)) if core_k > 0 else np.nan    # --ms2_tol_core_k
+        if not (np.isfinite(w) and w > 0):                           # coverage rule (core_k 0, or a failed fit)
+            if core_k > 0:
+                logger.warning(f"--ms2_tol_core_k: no narrow component in intensity bin {b}; coverage window used")
+            beyond = len(rb) - np.searchsorted(rb, grid, side="right")
+            out = (beyond - bg * 2 * (L - grid)) / n_true
+            hit = np.nonzero(out <= 1 - cov)[0]
+            w = float(grid[hit[0]]) if len(hit) else L
         xs.append(float(np.median(li[q == b])))
         ws.append(w)
         rows.append((b, xs[-1], len(rb), int(n_true), w))
@@ -235,7 +266,7 @@ def tolerance_curve(resid, lint, pred, wide_ppm=WIDE_PPM, cov=0.99, n_bins=TOL_B
 
 
 def tolerance_curve_mz(resid, lint, mz, pred, wide_ppm=WIDE_PPM, cov=0.99, beta=0.5, n_bins=TOL_BINS, n_mz=4,
-                       min_cell=500):
+                       min_cell=500, core_k=0.0):
     """Window = level(intensity) x (fragment m/z / m_ref)^beta.
 
     Orbitrap peaks widen in ppm roughly with sqrt(m/z), so at equal intensity a heavier fragment's centroid
@@ -266,9 +297,14 @@ def tolerance_curve_mz(resid, lint, mz, pred, wide_ppm=WIDE_PPM, cov=0.99, beta=
             n_true = len(rb) - bg * 2 * L
             if n_true < 100:
                 continue
-            out = (len(rb) - np.searchsorted(rb, grid, side="right") - bg * 2 * (L - grid)) / n_true
-            hit = np.nonzero(out <= 1 - cov)[0]
-            w = float(grid[hit[0]]) if len(hit) else L
+            w = float(core_k * core_sd(rb, L)) if core_k > 0 else np.nan    # --ms2_tol_core_k
+            if not (np.isfinite(w) and w > 0):                           # coverage rule (core_k 0, or a failed fit)
+                if core_k > 0:
+                    logger.warning(f"--ms2_tol_core_k: no narrow component in intensity bin {b}, m/z bin {j}; "
+                                   f"coverage window used")
+                out = (len(rb) - np.searchsorted(rb, grid, side="right") - bg * 2 * (L - grid)) / n_true
+                hit = np.nonzero(out <= 1 - cov)[0]
+                w = float(grid[hit[0]]) if len(hit) else L
             acc.append(np.log(w) - beta * np.log(np.median(m[k]) / m_ref))
             rows.append((b, j, float(np.median(li[k])), float(np.median(m[k])), int(k.sum()), w))
         if acc:
@@ -455,7 +491,7 @@ def _plot(T, model, path):
 
 
 def calibrate_ms2(dia_spectra, psms, store, results_folder=None, wide_ppm=WIDE_PPM, tol_cov=0.99, tol_mz_beta=None,
-                  spectra_path=None):
+                  spectra_path=None, core_k=3.5):
     """Measure the MS2 error model on the first-search PSMs and apply it to every MS2 scan."""
     T = collect_fragment_errors(dia_spectra.ms2scans, dia_spectra.ms2_by_id, psms, store, wide_ppm)
     if len(T) == 0:
@@ -481,7 +517,7 @@ def calibrate_ms2(dia_spectra, psms, store, results_folder=None, wide_ppm=WIDE_P
                 f"(narrow component of a zero-mean 2-GMM, as the MS1 tolerance uses)")
     resid, lint = T["err"].to_numpy() - pred, T["lint"].to_numpy()
     if tol_mz_beta is None:                       # intensity only
-        xs, ws, rows = tolerance_curve(resid, lint, pred, wide_ppm, tol_cov)
+        xs, ws, rows = tolerance_curve(resid, lint, pred, wide_ppm, tol_cov, core_k=core_k)
         m_ref, beta, L = 1.0, 0.0, float(wide_ppm - np.max(np.abs(pred)) - 0.5)
         cols = ["bin", "median_log10_intensity", "pairs", "est_real_matches", "window_ppm"]
     else:                                         # intensity x m/z
@@ -500,11 +536,13 @@ def calibrate_ms2(dia_spectra, psms, store, results_folder=None, wide_ppm=WIDE_P
                             f"instrument default beta {b0:g} ({why})")
         else:
             beta = float(tol_mz_beta)
-        xs, ws, m_ref, L, rows = tolerance_curve_mz(resid, lint, T["mz"].to_numpy(), pred, wide_ppm, tol_cov, beta)
+        xs, ws, m_ref, L, rows = tolerance_curve_mz(resid, lint, T["mz"].to_numpy(), pred, wide_ppm, tol_cov, beta,
+                                                    core_k=core_k)
         cols = ["intensity_bin", "mz_bin", "median_log10_intensity", "median_mz", "pairs", "window_ppm"]
     # (x knots, window at m_ref, m_ref, beta, floor, cap) -- what the per-peak matcher uses
     model.tol_curve = (xs, ws, m_ref, beta, TOL_MIN, L) if len(xs) >= 2 else None
-    logger.info(f"--ms2_auto_calib: per-peak window keeping {tol_cov:.1%} of real matches"
+    logger.info((f"--ms2_auto_calib: per-peak window {core_k:g} x narrow-component SD" if core_k > 0 else
+                 f"--ms2_auto_calib: per-peak window keeping {tol_cov:.1%} of real matches")
                 + (f", x (m/z / {m_ref:.0f})^{beta:g}" if beta else "") + ", by intensity bin "
                 "(log10 intensity: window ppm): " + ", ".join(f"{x:.2f}: {w:.2f}" for x, w in zip(xs, ws)))
     if results_folder is not None:

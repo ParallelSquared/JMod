@@ -4448,8 +4448,22 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,mz_tol,runState,ms1=False,result
         corrected_mz_diffs = corrected_mz_diffs - intensity_mz_error(int_mz_fit, ms1_intensity)
     corrected_mz_diffs = corrected_mz_diffs[rt_mz_filter_bool]
 
-    mz_amplitude, mz_mean, mz_stddev = fit_gaussian(corrected_mz_diffs)
-    
+    # MS1 tolerance SD = narrow component of a zero-mean 2-GMM, as without timePlex. A single Gaussian fitted
+    # to these errors also absorbs the chance MS1 matches of wrong first-search IDs (matched_lib_pct > 90 is
+    # only a proxy): on Astral and single-cell timePlex runs it gave 25-37 ppm windows where the narrow component
+    # gives 3.5-5 ppm.
+    _cmz = np.asarray(corrected_mz_diffs, dtype=float)
+    _cmz = _cmz[np.isfinite(_cmz)]
+    try:
+        mz_weights, mz_sigmas = fit_zero_mean_gmm_1d(_cmz, n_components=2)
+        mz_stddev = float(np.sort(mz_sigmas)[0])
+        if not (np.isfinite(mz_stddev) and mz_stddev > 0):
+            raise ValueError(f"narrow SD {mz_stddev}")
+        logger.info(f"MS1 m/z error SD {mz_stddev*1e6:.2f} ppm (narrow component of a zero-mean 2-GMM)")
+    except Exception as _e:
+        logger.warning(f"MS1 GMM fit failed ({_e}); single-Gaussian SD used")
+        mz_stddev = float(fit_gaussian(_cmz)[2])
+
     # plt.hist(np.array(diffs)[rt_mz_filter_bool],100,density=True)
     # vals,bins,_ = plt.hist(corrected_mz_diffs,100,alpha=.5,density=True)
     # plt.plot(bins,gaussian(bins, mz_amplitude, mz_mean, mz_stddev))

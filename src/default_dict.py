@@ -754,8 +754,8 @@ default_dict = {
     },
     'ms1_tol_sd': {
         # MS1 tolerance = this many SDs of the first-search MS1 m/z error after the
-        # RT / m/z / intensity corrections (narrow GMM component; timePlex: fitted
-        # gaussian). Was hard-coded 4. --ms1_ppm still overrides.
+        # RT / m/z / intensity corrections (narrow component of a zero-mean 2-GMM, with and without timePlex).
+        # Was hard-coded 4. --ms1_ppm still overrides.
         'flags': ('--ms1_tol_sd',),
         'default': 4.0,
         'takes_value': True,
@@ -797,8 +797,9 @@ default_dict = {
     'ms2_tol_mode': {
         # 'fixed': one MS2 tolerance (--ppm) for every peak. 'intensity' (needs
         # --ms2_auto_calib): each observed MS2 peak gets its own window from its
-        # intensity, learned on the confident first-search fragments as the width
-        # keeping --ms2_tol_cov of real matches per intensity bin (src/ms2_calibration.py).
+        # intensity, learned on the confident first-search fragments per intensity bin as
+        # --ms2_tol_core_k x the SD of the centroid error (--ms2_tol_core_k 0: the width keeping
+        # --ms2_tol_cov of real matches) (src/ms2_calibration.py).
         # 'intensity_mz' also scales the window with fragment m/z (--ms2_tol_mz_beta).
         # 'auto' (default): 'intensity_mz' with --ms2_auto_calib, 'fixed' with --no_ms2_auto_calib
         # (resolved by config.resolve_auto_defaults).
@@ -831,6 +832,23 @@ default_dict = {
         # --ms2_tol_mode intensity: share of real fragment matches each window keeps.
         'flags': ('--ms2_tol_cov',),
         'default': 0.99,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'ms2_tol_core_k': {
+        # --ms2_tol_mode intensity / intensity_mz: each per-peak window is k x the SD of the NARROW component
+        # of a zero-mean narrow Gaussian + broad Gaussian + uniform fit to the calibrated fragment errors of
+        # its intensity (x m/z) cell. The narrow component is the centroid error; the broad one is overlapping
+        # and neighbouring peaks, which a coverage window would count as real (windows of 15-20 ppm at every
+        # intensity, while the narrow SD falls from ~3 ppm for dim to ~0.5 ppm for bright fragments).
+        # 0 = the previous rule: each window keeps --ms2_tol_cov of the excess over the chance background.
+        'flags': ('--ms2_tol_core_k',),
+        'default': 3.5,
         'takes_value': True,
         'in_GUI': False,
         'type': 'float',
