@@ -584,6 +584,62 @@ def test_process_data_flags_and_filters_the_decoy_channel(tmp_path, monkeypatch)
     assert "is_decoy_channel" in pd.read_parquet(tmp_path.parent / "outputs/all_IDs_filtered.parquet").columns
 
 
+def test_process_data_gives_the_channel_fdr_the_decoy_channel_fit(tmp_path, monkeypatch):
+    """With a decoy channel, MS1 quant runs twice: the run's quant (real channels
+    only) into the outputs, and a pass with the decoy channel fitted into the
+    channel FDR's IDs, so the decoy channel has MS1 evidence there."""
+    from src.mass_tags import available_tags
+    mass_tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
+    seqs = [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)]
+    dummy_file = tmp_path / "input.mzML"
+    dummy_file.write_text("dummy")
+    (tmp_path.parent / "outputs").mkdir(exist_ok=True)
+    fdc = pd.DataFrame({
+        "seq": seqs, "z": [2.0] * 3, "rt": [10.0] * 3, "mz": [500.0, 502.0, 504.0], "rt_error": [0.1] * 3,
+        "mz_error": [5] * 3, "gof_stats": [0.1] * 3, "scribe_scores": [1] * 3, "max_matched_residuals": [0.5] * 3,
+        "manhattan_distances": [5] * 3, "frac_lib_int": [1] * 3, "file_name": ["f"] * 3, "time_channel": [0] * 3,
+        "silac_channel": [np.nan] * 3, "is_decoy": [False] * 3, "stripped_seq": ["AAAA"] * 3, "__fdc_idx": [0, 1, 2],
+    })
+    fdc_list_cols = pl.DataFrame({"__fdc_idx": [0, 1, 2], "frag_errors": [[1.0, 2.0]] * 3,
+                                  "frag_mz": [[200.0, 300.0]] * 3, "frag_int": [[1.0, 2.0]] * 3})
+    batch = tmp_path / "decoylibsearch_coeffs_batch0.parquet"
+    pl.DataFrame({"seq": seqs, "z": [2.0] * 3, "coeff": [1.0] * 3, "rt": [10.0] * 3,
+                  "Ms1_spec_id": [1] * 3, "spec_id": [1] * 3}).write_parquet(batch)
+    dc = MainSearchRows(MainSearchFiles([str(batch)]), ["seq", "z", "coeff", "rt", "Ms1_spec_id", "spec_id"],
+                        ["seq", "z"])
+    monkeypatch.setattr("src.fdr_analysis.get_large_prec", lambda *args, **kwargs: (None, fdc, dc, fdc_list_cols))
+    monkeypatch.setattr("src.fdr_analysis.score_precursors",
+                        lambda fdc, *args, **kwargs: fdc.assign(PredVal=0.9, Qvalue=0.001))
+    calls = []
+
+    def quant(dat, *args, with_decoy_channel=False, **kwargs):
+        calls.append(with_decoy_channel)
+        # the decoy channel has a fit only in the pass that fits it
+        p = [0.9, 0.8, 0.4 if with_decoy_channel else 0.0]
+        return dat.assign(plex_Area=100.0, plex_bg=5.0, plex_snr=20.0, plexfitMS1=1.0, plexfitMS1_p=p,
+                          plexfittrace_spec_all=None, plexfittrace_all=None, ms1_apex_scan=0)
+
+    seen = {}
+
+    def channel_fdr(ids, *args, **kwargs):
+        seen["ids"] = ids.copy()
+
+    monkeypatch.setattr("src.fdr_analysis.ms1_quant", quant)
+    monkeypatch.setattr("src.channel_fdr.run_channel_fdr", channel_fdr)
+    monkeypatch.setattr("src.fdr_analysis.compute_protein_FDR",
+                        lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0, protein="P12345"))
+    monkeypatch.setattr("src.fdr_analysis.unstring_floats", lambda x: x if isinstance(x, list) else [1.0, 2.0])
+
+    process_data([str(dummy_file)], None, None, ms1_tol=20e-6, rt_tol=1.0, im_tol=0.01,
+                 target_decoy_ratio=1.0, results_folder=str(tmp_path.parent), mass_tag=mass_tag)
+
+    assert calls == [False, True]
+    by_channel = dict(zip(seen["ids"]["channel"], seen["ids"]["plexfitMS1_p"]))
+    assert by_channel == {0: 0.9, 4: 0.8, 8: 0.4}
+    written = pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet")
+    assert dict(zip(written["channel"], written["plexfitMS1_p"])) == {0: 0.9, 4: 0.8, 8: 0.0}
+
+
 def test_ms1_quant_leaves_the_decoy_channel_out_of_the_fit(monkeypatch):
     """The decoy channel is a null draw, not a sample: neither its rows nor its
     channel go into the MS1 plex fit."""
@@ -604,4 +660,62 @@ def test_ms1_quant_leaves_the_decoy_channel_out_of_the_fit(monkeypatch):
     fdr_analysis.ms1_quant(dat, None, None, mass_tag, None, None, 10e-6, 1.0, 0.01)
     assert seen["channels"] == [0, 4]
     assert seen["tag"].channel_names == ["0", "4"]
+
+
+def test_ms1_quant_with_the_decoy_channel_fits_it_like_the_rest(monkeypatch):
+    """The channel FDR's pass: the decoy channel's rows and channel both go into
+    the fit, so the null gets MS1 evidence of its own."""
+    from src import fdr_analysis
+    from src.mass_tags import available_tags
+    mass_tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
+    dat = pd.DataFrame({"seq": [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)], "z": 2.0,
+                        "channel": [0, 4, 8], "is_decoy": False, "is_decoy_channel": [False, False, True],
+                        "BestChannel_Qvalue": 0.001})
+    seen = {}
+
+    def fake_fit(spectra, fdc, dc, **kwargs):
+        seen["channels"], seen["tag"] = fdc["channel"].tolist(), kwargs["tag"]
+        return pd.DataFrame(index=fdc.index)
+
+    monkeypatch.setattr(fdr_analysis.ms1_mod, "ms1_cor_channels", fake_fit)
+    monkeypatch.setattr(fdr_analysis, "process_ms1_quant", lambda dat, *args, **kwargs: dat)
+    fdr_analysis.ms1_quant(dat, None, None, mass_tag, None, None, 10e-6, 1.0, 0.01, with_decoy_channel=True)
+    assert seen["channels"] == [0, 4, 8]
+    assert seen["tag"].channel_names == ["0", "4", "8"]
+
+
+def _quant_frame(values):
+    """IDs after ms1_quant: one set, channels 0 / 4 / 8 (8 the decoy channel),
+    *values* the plex fit's per-row plexfitMS1_p and a 3-scan trace each."""
+    return pd.DataFrame({"untag_prec": "AAAA_2", "channel": [0, 4, 8], "silac_channel": np.nan,
+                         "seq": [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)], "z": 2.0,
+                         "plexfitMS1_p": values, "plex_Area": [10.0 * v for v in values],
+                         "plexfittrace_all": [np.array([v, 2 * v, v]) for v in values],
+                         "plexfittrace_spec_all": [np.array([1, 2, 3])] * 3, "ms1_apex_scan": 2,
+                         "last_aa": "A"})
+
+
+def test_ms1_fit_with_decoy_channel_replaces_the_quant_columns_only(monkeypatch):
+    """The channel FDR's IDs: every MS1 quant column from the pass with the decoy
+    channel fitted, gauss_r2_joint recomputed from it, everything else (and the
+    run's own frame) as it was."""
+    from src import fdr_analysis
+    monkeypatch.setattr(fdr_analysis, "gauss_r2_joint", lambda ids, dc, timeplex=False: ids["plexfitMS1_p"] * 2)
+    quant = _quant_frame([0.9, 0.8, 0.0])            # the decoy channel had no fit
+    with_decoy = _quant_frame([0.9, 0.7, 0.4])
+    out = fdr_analysis.ms1_fit_with_decoy_channel(quant, with_decoy, dc=None)
+    assert out["plexfitMS1_p"].tolist() == [0.9, 0.7, 0.4]
+    assert out["plex_Area"].tolist() == [9.0, 7.0, 4.0]
+    assert list(out["plexfittrace_all"][2]) == [0.4, 0.8, 0.4]
+    assert out["gauss_r2_joint"].tolist() == [1.8, 1.4, 0.8]
+    assert out["last_aa"].tolist() == ["A"] * 3
+    assert quant["plexfitMS1_p"].tolist() == [0.9, 0.8, 0.0]
+
+
+def test_ms1_fit_with_decoy_channel_refuses_other_rows():
+    from src import fdr_analysis
+    with pytest.raises(ValueError, match="not the quant's"):
+        fdr_analysis.ms1_fit_with_decoy_channel(_quant_frame([1.0, 1.0, 1.0]),
+                                                _quant_frame([1.0, 1.0, 1.0]).iloc[[1, 0, 2]], dc=None)
+
 

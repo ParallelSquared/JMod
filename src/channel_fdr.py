@@ -28,7 +28,9 @@ sequence carries a tag, and which residues an ion spans), never by comparing m/z
 MS1 adds the other half: ms1_quant fits every channel of a set jointly, scan by
 scan, so each channel has its own coefficient trace across the set's MS1 fit
 window.  A channel that is really there elutes as a peak there; an empty one is
-flat or noise.  Counts are monoisotopic: the number of isotope peaks a library
+flat or noise.  The channel FDR reads a pass of it with the decoy channel fitted
+too (fdr_analysis.ms1_fit_with_decoy_channel), not the run's quant, which leaves
+the decoy channel out.  Counts are monoisotopic: the number of isotope peaks a library
 entry has is set by --num_iso, not by evidence.  Intensities come both ways.
 """
 
@@ -662,24 +664,29 @@ def build_channel_features(ids, list_cols, scan_coeffs, scan_cycles, library, ma
         .hstack(pl.DataFrame(ms1, schema={name: pl.Float64 for name in _MS1_FEATURES})))
 
 
-# The features made from ms1_quant's plex fit.  MS1 quant leaves the decoy
-# channel out (fdr_analysis.ms1_quant), so the decoy channel has none of them and
-# every real channel does: fitted on, they would tell the model which rows are the
-# decoy channel by their presence alone.  Kept in the feature table, out of the
-# model.
-# TODO: give the channel FDR its own MS1 evidence for every channel, decoy
-# included, instead of reusing the quant's fit, and put these back.
-# With them, their comparisons within the set (add_set_comparisons).
+# The features made from ms1_quant's plex fit (with their comparisons within the
+# set, add_set_comparisons).  The run's quant leaves the decoy channel out, so the
+# channel FDR is given a pass of it with the decoy channel fitted like the rest
+# (fdr_analysis.ms1_fit_with_decoy_channel): every channel has them, and they are
+# fitted on with the others.  Without that pass the decoy channel would have none
+# of them and every real channel would, and they would tell the model which rows
+# are the decoy channel by their presence alone
 _MS1_FIT_FEATURES = _MS1_FEATURES + ["ms1_cor", "iso_cor", "traceproduct", "gauss_r2_joint", "plexfitMS1_p"]
-_MS1_FIT_COLUMNS = _MS1_FIT_FEATURES + [f"{f}_from_{end}" for f in _MS1_FIT_FEATURES
-                                        for end in ("max", "min", "best")]
+# Even with the decoy channel fitted, these still mark it: on a 9plex run (d14
+# the decoy channel, d2 a channel left empty) they were missing far more often
+# on d14 than on d2 -- yeast sets: iso_cor 40% vs 27% (and AUC 0.69 between
+# the two empty channels), ms1_cor 44% vs 36%, traceproduct 72% vs 65% -- and
+# the model reads a missing value as a value.  Kept in the feature table, out
+# of the model, with their comparisons within the set
+_MS1_LEFT_OUT = ["ms1_cor", "iso_cor", "traceproduct"]
+_MS1_LEFT_OUT_COLUMNS = _MS1_LEFT_OUT + [f"{f}_from_{end}" for f in _MS1_LEFT_OUT for end in ("max", "min", "best")]
 
 
 def model_columns(features):
     """The columns of the channel feature table the channel FDR is fitted on:
-    every one but the identity columns, its own outputs and the MS1 plex-fit
-    features with their set comparisons (_MS1_FIT_COLUMNS)."""
-    return [c for c in features.columns if c not in _ID_COLUMNS + SCORE_COLUMNS + _MS1_FIT_COLUMNS]
+    every one but the identity columns, its own outputs and the MS1 features
+    that still mark the decoy channel (_MS1_LEFT_OUT_COLUMNS)."""
+    return [c for c in features.columns if c not in _ID_COLUMNS + SCORE_COLUMNS + _MS1_LEFT_OUT_COLUMNS]
 
 
 # ---------------------------------------------------------------------------
