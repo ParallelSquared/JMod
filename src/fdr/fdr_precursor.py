@@ -121,10 +121,12 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
 
     X[np.isnan(X)]=0 ## set nans to zero (mostly for r2 values)
 
-    output, qvalues, importance = fit_semi_supervised(
-        X, is_decoy, fdc.stripped_seq, model_type, XGB_MAX_DEPTH, XGB_ROUNDS,
-        target_decoy_ratio=target_decoy_ratio,
-        name="Precursor scoring", unit="target precursor")
+    fitted = fit_semi_supervised(X, is_decoy, fdc.stripped_seq, model_type, XGB_MAX_DEPTH, XGB_ROUNDS,
+                                 target_decoy_ratio=target_decoy_ratio,
+                                 name="Precursor scoring", unit="target precursor")
+    if fitted is None:   # everything downstream needs a Qvalue
+        raise JModError("Precursor scoring: no feature varies on this run. Nothing to score with")
+    output, qvalues, importance = fitted
     fdc["PredVal"] = output
     fdc["Qvalue"] = qvalues
 

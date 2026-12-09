@@ -209,14 +209,22 @@ def fit_semi_supervised(X, is_decoy, groups, model_type, max_depth, rounds, refi
     by; by default target_decoy_qvalues (with *target_decoy_ratio*) and
     estimate_pep over the *train_mask* rows, NaN for the rest.
 
+    Columns of *X* with no information on this run are left out first
+    (informative_features); with none left there is nothing to fit, and None
+    is returned, with a warning.
+
     A refit needs both classes.  It has none of its positives when no target
     reached TRAIN_Q in the last fit, and none of its negatives with no decoy
     (only the precursor scoring is run without any).  Then the last fit's scores
     are kept, with a warning naming *name* and *unit* (what a target is).
 
     Returns (score, q-values, the last fit's feature importance: None for the
-    "lda" and "nn" models).
+    "lda" and "nn" models), or None.
     """
+    X = informative_features(X, name)
+    if X.shape[1] == 0:
+        logger.warning(f"{name}: no feature varies on this run. Nothing is scored")
+        return None
     is_decoy = np.asarray(is_decoy, bool)
     trainable = np.ones(len(is_decoy), bool) if train_mask is None else np.asarray(train_mask, bool)
     if qvalues is None:
@@ -260,16 +268,25 @@ def fit_semi_supervised(X, is_decoy, groups, model_type, max_depth, rounds, refi
 
 
 def model_matrix(features, columns):
-    """The model's input: *columns* of *features* as floats, less those with
-    fewer than two values (all null, say, when the run has no ion mobility).
-    Returns (the matrix, the columns dropped)."""
+    """The model's input: *columns* of *features* (polars) as floats.  An
+    infinite value is an error, except in a column with no information,
+    which the fit leaves out anyway (informative_features)."""
     X = features.select(columns).to_pandas().astype(float)
-    dead = [c for c in X.columns if X[c].nunique(dropna=True) < 2]
-    X = X.drop(columns=dead)
-    infinite = X.columns[np.isinf(X.to_numpy()).any(axis=0)].tolist()
+    infinite = [c for c in X.columns if np.isinf(X[c]).any() and X[c].nunique(dropna=True) > 1]
     if infinite:
-        raise ValueError(f"Channel FDR: infinite values in {infinite}")
-    return X, dead
+        raise ValueError(f"Infinite values in the model's features: {infinite}")
+    return X
+
+
+def informative_features(X, name):
+    """*X* less its columns with fewer than two distinct values (all null, say,
+    or all 0 on a run with no ion mobility), which no model can learn from:
+    left out of every fit (fit_semi_supervised), and logged by *name*."""
+    dead = [c for c in X.columns if X[c].nunique(dropna=True) < 2]
+    left_out = (f" ({len(dead)} left out, no information on this run: {', '.join(map(str, dead))})"
+                if dead else "")
+    logger.info(f"{name}: {X.shape[1] - len(dead)} features{left_out}")
+    return X.drop(columns=dead)
 
 
 def feature_importance(model):

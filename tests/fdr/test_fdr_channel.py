@@ -758,17 +758,19 @@ class TestPerChannelPep:
 
 
 class TestModelMatrix:
-    def test_columns_with_no_information_are_left_out(self):
-        features = pl.DataFrame({"a": [1.0, 2.0, None], "constant": [3.0, 3.0, 3.0],
-                                 "empty": [None, None, None], "n": [1, 2, 3]},
-                                schema_overrides={"empty": pl.Float64})
-        X, dead = model_matrix(features, ["a", "constant", "empty", "n"])
-        assert list(X.columns) == ["a", "n"] and dead == ["constant", "empty"]
+    def test_the_columns_as_floats_missing_values_kept(self):
+        features = pl.DataFrame({"a": [1.0, 2.0, None], "constant": [3.0, 3.0, 3.0], "n": [1, 2, 3]})
+        X = model_matrix(features, ["a", "constant", "n"])
+        assert list(X.columns) == ["a", "constant", "n"] and (X.dtypes == float).all()
         assert np.isnan(X["a"].iloc[2])                       # a missing value stays missing
 
     def test_infinite_values_are_an_error(self):
-        with pytest.raises(ValueError, match="infinite"):
+        with pytest.raises(ValueError, match="Infinite"):
             model_matrix(pl.DataFrame({"a": [1.0, np.inf, 2.0]}), ["a"])
+
+    def test_but_not_in_a_column_the_fit_leaves_out(self):
+        X = model_matrix(pl.DataFrame({"a": [1.0, 2.0, 3.0], "all_inf": [np.inf] * 3}), ["a", "all_inf"])
+        assert list(X.columns) == ["a", "all_inf"]
 
 
 def _fit_run(n_peptides=150, seed=0):

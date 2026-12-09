@@ -85,3 +85,9 @@ def test_score_precursors_without_decoys_still_scores_but_warns(app_log):
 def test_score_precursors_too_few_to_cross_validate_is_an_error():
     with pytest.raises(JModError, match="only 4 precursors"):
         score_precursors(_precursors(4, np.array([False, True] * 2)), model_type="xg", target_decoy_ratio=1.0)
+
+
+def test_score_precursors_with_no_feature_that_varies_is_an_error():
+    precursors = _precursors(30, np.array([False, True] * 15)).assign(feature1=1.0, rt_error=0.5, mz_error=0.1)
+    with pytest.raises(JModError, match="no feature varies"):
+        score_precursors(precursors, model_type="xg", target_decoy_ratio=1.0)

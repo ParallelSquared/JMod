@@ -593,7 +593,7 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None):
     fitted on its *columns* (model.fit_semi_supervised).  Returns (score,
     q-values, feature importance), aligned with the rows; or None, with a
     warning, when there is no decoy set or no target one, fewer sets than
-    model.CV_FOLDS, or no feature with information.  Fewer than
+    model.CV_FOLDS, or no feature with information (model.informative_features).  Fewer than
     model.MIN_DECOYS decoy sets are fitted, with a warning that the q-values
     are coarse."""
     from src.fdr.model import CV_FOLDS, MIN_DECOYS, fit_semi_supervised, model_matrix
@@ -606,17 +606,13 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None):
     if n_decoys < MIN_DECOYS:
         logger.warning(f"Plex-set scoring: only {n_decoys} decoy plex sets; Qvalue is coarse")
     groups = features[GROUP_COLUMN].to_numpy()
-    X, dead = model_matrix(features, columns)
+    X = model_matrix(features, columns)
     model_type = model_type or config.score_model
     if model_type not in _NAN_MODELS:
         logger.warning(f"Plex-set scoring: the {model_type!r} model cannot take missing features; using 'xg'")
         model_type = "xg"
-    left_out = f" ({len(dead)} left out, no information on this run: {', '.join(dead)})" if dead else ""
-    logger.info(f"{X.shape[1]} plex-set features{left_out}")
-    if features.height < CV_FOLDS or X.shape[1] == 0:
-        problem = (f"only {features.height} plex sets" if features.height < CV_FOLDS
-                   else "no feature varies")
-        logger.warning(f"Plex-set scoring: {problem}. No Qvalue")
+    if features.height < CV_FOLDS:
+        logger.warning(f"Plex-set scoring: only {features.height} plex sets. No Qvalue")
         return None
     return fit_semi_supervised(X, is_decoy, groups, model_type, XGB_MAX_DEPTH, XGB_ROUNDS,
                                target_decoy_ratio=target_decoy_ratio,

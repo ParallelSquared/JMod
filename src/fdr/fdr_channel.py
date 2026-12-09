@@ -741,16 +741,13 @@ def fit_channel_fdr(features, columns, model_type=None, train_mask=None):
     if pd.isna(groups).any():
         raise ValueError(f"Channel FDR: null {GROUP_COLUMN} in the channel features")
 
-    X, dead = model_matrix(features, columns)
+    X = model_matrix(features, columns)
     model_type = model_type or config.score_model
     if model_type not in _NAN_MODELS:
         logger.warning(f"Channel FDR: the {model_type!r} model cannot take missing features; using 'xg'")
         model_type = "xg"
-    left_out = f" ({len(dead)} left out, no information on this run: {', '.join(dead)})" if dead else ""
-    logger.info(f"{X.shape[1]} features{left_out}")
-    if len(features) < CV_FOLDS or X.shape[1] == 0:
-        problem = f"only {len(features)} precursors" if len(features) < CV_FOLDS else "no feature varies"
-        logger.warning(f"Channel FDR: {problem}. No Channel_Qvalue")
+    if len(features) < CV_FOLDS:
+        logger.warning(f"Channel FDR: only {len(features)} precursors. No Channel_Qvalue")
         return None
     logger.info("Scoring Channel IDs")
     return fit_semi_supervised(X, is_decoy, groups, model_type, XGB_MAX_DEPTH, XGB_ROUNDS, XGB_REFIT_ROUNDS,

@@ -127,3 +127,32 @@ def test_target_decoy_qvalues_of_a_subset():
     # as the rows ranked alone: no decoy, so 1/1, 1/2, 1/3, the lowest from below
     assert np.isnan(q[1]) and q[rows] == pytest.approx([1 / 3] * 3)
     assert q[rows] == pytest.approx(target_decoy_qvalues(score[rows], is_decoy[rows]))
+
+
+def test_columns_with_no_information_are_left_out_and_logged(app_log):
+    from src.fdr.model import informative_features
+    X = pd.DataFrame({"a": [1.0, 2.0, np.nan], "constant": [3.0, 3.0, 3.0],
+                      "empty": [np.nan] * 3, "n": [1.0, 2.0, 3.0]})
+    kept = informative_features(X, "Test scoring")
+    assert list(kept.columns) == ["a", "n"]
+    assert any(r.getMessage() == "Test scoring: 2 features (2 left out, no information on this run: constant, empty)"
+               for r in app_log)
+
+
+def test_every_scoring_leaves_them_out_of_the_fit(monkeypatch):
+    """fit_semi_supervised drops them itself, so the precursor, plex-set and
+    channel scoring all do; the importance lists only what was fitted."""
+    from src.fdr.model import fit_semi_supervised
+    monkeypatch.setattr("src.fdr.model.N_ITERATIONS", 1)
+    rng = np.random.default_rng(0)
+    is_decoy = np.arange(300) >= 200
+    X = pd.DataFrame({"signal": rng.normal(size=300) + np.where(is_decoy, 0.0, 2.0), "constant": 0.0})
+    score, q, importance = fit_semi_supervised(X, is_decoy, None, "xg", max_depth=2, rounds=5)
+    assert list(importance.index) == ["signal"] and len(score) == 300
+
+
+def test_with_no_feature_left_nothing_is_fitted(app_log):
+    from src.fdr.model import fit_semi_supervised
+    X = pd.DataFrame({"constant": np.zeros(20)})
+    assert fit_semi_supervised(X, np.arange(20) >= 10, None, "xg", max_depth=2, rounds=5, name="Test scoring") is None
+    assert any("Test scoring: no feature varies on this run" in r.getMessage() for r in app_log)
