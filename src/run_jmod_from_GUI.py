@@ -49,10 +49,11 @@ from src.utils.gui_utils import load_settings, save_settings
 
 
 
-# Options removed from JMod (aa82426) that config JSONs written before then still list:
-# loading such a JSON ignores them without a warning
+# Options removed from JMod that config JSONs written before then still list:
+# loading such a JSON ignores them without a warning.
 REMOVED_OPTIONS = {"use_rt", "use_features", "mTRAQ", "pp_file", "timspeak_file",
-                   "initial_percentile", "user_percentile", "dummy_value"}
+                   "initial_percentile", "user_percentile", "dummy_value",
+                   "scoring", "plexDIA"}
 
 
 
