@@ -476,6 +476,18 @@ class MainSearchRows:
         return frame
 
 
+def apex_prior_scales(rt_tol, elution_fwhm, im_accuracy):
+    """get_large_prec's apex log-prior scales (rt_sigma, im_scale), recovered
+    from the run's fitted tolerances; None where there is none to recover."""
+    # RT tolerance = 4*sigma + 8*elution_sd (rt_alignment); IM accuracy tolerance = b*ln(100) of a
+    # zero-mean Laplace core (_im_error_model).
+    rt_sigma = None
+    if rt_tol and elution_fwhm:
+        rt_sigma = max((float(rt_tol) - 8.0 * float(elution_fwhm) / 2.3548200450309493) / 4.0, 1e-6)
+    im_scale = float(im_accuracy) / np.log(100.0) if im_accuracy else None
+    return rt_sigma, im_scale
+
+
 def get_large_prec(files,
                    rt_tol,
                    timeplex=False,

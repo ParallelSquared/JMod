@@ -41,7 +41,8 @@ NOT_FEATURES = ['spec_id', 'Ms1_spec_id', 'seq', 'window_mz', 'frag_names', 'fra
               "unique_obs_int",
               "file_name",
               "protein",
-              "is_decoy_channel"]
+              "is_decoy_channel",
+              "last_aa", "seq_len"]
 
 # The model's XGBoost: deeper than the plex-set scoring's and the channel
 # FDR's, 500 boosting rounds in every fit

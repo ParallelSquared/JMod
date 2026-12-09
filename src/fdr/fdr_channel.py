@@ -101,7 +101,7 @@ _CARRIED_FEATURES = [
     "manhattan_distances_nearby_max", "max_matched_residuals_nearby_min",
     "gof_stats_nearby_min", "scribe_scores_nearby_min",
     # MS1.  gauss_r2_joint: one Gaussian fit to this channel's MS1 plex-fit trace
-    # and its MS2 coefficients on the same cycles (fdr_analysis.gauss_r2_joint).
+    # and its MS2 coefficients on the same cycles (ms1_quant.gauss_r2_joint).
     # MS1_quality is built from it, and must never be carried itself: it exists
     # only for filtered_IDs, which leave the decoy channel out, so it is missing
     # for exactly the decoy channel's rows -- the label itself.  plexfitMS1_p:
@@ -628,7 +628,7 @@ def build_channel_features(ids, list_cols, scan_coeffs, scan_cycles, library, ma
 
 
 # The features made from ms1_quant's plex fit.  MS1 quant leaves the decoy
-# channel out (fdr_analysis.ms1_quant), so the decoy channel has none of them and
+# channel out (ms1_quant.ms1_quant), so the decoy channel has none of them and
 # every real channel does: fitted on, they would tell the model which rows are the
 # decoy channel by their presence alone.  Kept in the feature table, out of the
 # model.

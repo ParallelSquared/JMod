@@ -39,10 +39,13 @@ from src.rt_alignment import MZRTfit, MZRTfit_timeplex, aligned_library_im
 from src.utils.misc_functions import datestamped
 import polars as pl
 import pyarrow.parquet as pq
-from src.utils.io.read_output import get_parquet_schema
+from src.utils.io.read_output import apex_prior_scales, get_large_prec, get_parquet_schema
 from src import iso_functions as iso_f
 from src.mass_tags import tag_library, available_tags, set_config_tag, resolve_decoy_channel
-from src.fdr_analysis import process_data
+from src.row_features import add_row_features
+from src.fdr.score_run import channel_and_protein_fdr, score_ids
+from src.ms1_quant import quantify_ms1
+from src.run_outputs import report_id_counts, write_run_outputs
 from src.utils.gui_utils import load_settings, save_settings
 from src.models.run_state import RunState
 from src.utils.errors import JModError, report_error, mark_run_failed
@@ -1276,7 +1279,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
         logger.info(f"Batch {batch_idx+1}: {n_results} results written")
 
     # Free large objects no longer needed after search (keep spectrumLibrary
-    # alive for fragment correlation features computed inside process_data).
+    # alive for the fragment correlation features, row_features.add_row_features).
     # _fit_kwargs holds the frag index too, so it has to go for the index to.
     del _fit_kwargs, frag_index, _ms1_rt, _im_bin_ms1, spectra_to_fit, all_keys
     gc.collect()
@@ -1290,22 +1293,33 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
 
 def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                      mass_tag, SILAC, elution_fwhm, vote_sigma, runState):
-    """Select apex scans, score and FDR-filter, quantify, and write the reports."""
+    """Select apex scans, score and FDR-filter, quantify, and write the reports.
+
+    *decoylib_search_path* is the main search's batch parquets, read as one
+    table; the run's fitted tolerances and target/decoy ratio come from
+    *runState*.  Each step is its own module's: the apex scans
+    (get_large_prec), the per-row columns (row_features), the run-level score
+    and q-value (fdr.score_run.score_ids), the MS1 quant (ms1_quant), the
+    channel and protein FDR (fdr.score_run.channel_and_protein_fdr), the ID
+    counts and the ID tables (run_outputs).
+    """
     logger.info("")
     logger.info("Selecting apex scans and scoring")
-    process_data(file=decoylib_search_path,
-                 spectra=DIAspectra,
-                 library=spectrumLibrary,
-                 mass_tag=mass_tag,
-                 SILAC=SILAC,
-                 timeplex=config.args.timeplex,
-                 elution_fwhm=elution_fwhm,
-                 vote_sigma=vote_sigma,
-                 ms1_tol=runState.opt_ms1_tol,
-                 rt_tol=runState.opt_rt_tol,
-                 im_tol=runState.opt_im_precision,
-                 target_decoy_ratio=runState.target_decoy_ratio,
-                 im_accuracy=getattr(runState, "opt_im_accuracy", None))
+    results_folder = runState.results_folder
+    timeplex = config.args.timeplex
+    rt_tol, im_tol, ratio = runState.opt_rt_tol, runState.opt_im_precision, runState.target_decoy_ratio
+    rt_sigma, im_scale = apex_prior_scales(rt_tol, elution_fwhm, getattr(runState, "opt_im_accuracy", None))
+    large_prec, ids, scans, list_cols = get_large_prec(decoylib_search_path, rt_tol, timeplex=timeplex,
+                                                       rt_sigma=rt_sigma, im_scale=im_scale)
+    ids = add_row_features(ids, list_cols, DIAspectra, spectrumLibrary, mass_tag, SILAC, timeplex,
+                           elution_fwhm, im_tol)
+    ids = score_ids(ids, DIAspectra, scans, list_cols, mass_tag, SILAC, ratio, results_folder)
+    ids, scans = quantify_ms1(ids, large_prec, scans, mass_tag, SILAC, DIAspectra, runState.opt_ms1_tol,
+                              rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
+    ids = channel_and_protein_fdr(ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, ratio,
+                                  results_folder)
+    report_id_counts(ids, results_folder)
+    write_run_outputs(ids, list_cols, results_folder)
     merge_main_search(decoylib_search_path,
                       os.path.join(runState.results_folder, "outputs", "decoylibsearch_coeffs.parquet"))
 

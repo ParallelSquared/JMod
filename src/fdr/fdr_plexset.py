@@ -13,7 +13,7 @@
 #  limitations under the License.
 
 """Plex-set scoring: the scoring of a run with 2 or more channels, one row per
-plex set, giving each set's PredVal and Qvalue (fdr_analysis.process_data;
+plex set, giving each set's PredVal and Qvalue (fdr.score_run.score_ids;
 label-free runs are scored per precursor, score_precursors).
 
 A plex set is one untagged precursor in one run: the same peptide searched once

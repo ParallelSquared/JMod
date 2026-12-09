@@ -334,8 +334,8 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
-    # TODO: --unmatched does nothing but label the ModelScore.png title
-    # (fdr_analysis).  The unmatched-fragment handling is fixed at type "c" (a
+    # TODO: --unmatched does nothing (it only labelled the precursor scoring's old
+    # ModelScore.png, since removed).  The unmatched-fragment handling is fixed at type "c" (a
     # zero-intensity penalty row per unmatched library fragment, in
     # spectral_fitting._assemble_coo_jit); "a" and "b" no longer exist.  Remove it.
     'unmatched': {

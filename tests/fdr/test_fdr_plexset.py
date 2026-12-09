@@ -39,6 +39,16 @@ class TestSetFeatures:
         assert features.height == 3
         assert features["n_channels"].to_list() == [2, 1, 1]
 
+    def test_on_timeplex_each_time_channel_is_its_own_set(self):
+        """The time channels are separate injections: one peptide in two time
+        channels is two plex sets (set_keys adds time_channel where there is one)."""
+        rows = _rows(untag_prec=["A_2"] * 4, time_channel=[0.0, 0.0, 1.0, 1.0], PredVal=[0.9, 0.8, 0.7, 0.6])
+        assert fdr_plexset.set_keys(rows.columns) == ["file_name", "untag_prec", "is_decoy", "time_channel"]
+        assert fdr_plexset.set_keys(rows.drop(columns="time_channel").columns) == ["file_name", "untag_prec",
+                                                                                    "is_decoy"]
+        features = set_features(rows)
+        assert features.height == 2 and features["n_channels"].to_list() == [2, 2]
+
     def test_the_decoy_channel_is_left_out(self):
         # B is seen only in the decoy channel
         rows = _rows(untag_prec=["A_2", "A_2", "B_2"], is_decoy_channel=[False, True, True],
