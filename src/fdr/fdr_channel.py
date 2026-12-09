@@ -50,9 +50,6 @@ _NTERM_IONS = (0, 2, 3)
 FEATURE_FOLDER = "channel_fdr"
 FEATURE_FILE = "channel_features.parquet"
 FEATURE_IMPORTANCE_FILE = "feature_importance.csv"
-# Each feature's share of the model's gain, over the CV folds: mean and spread
-IMPORTANCE_COLUMN = "share_of_gain"
-IMPORTANCE_SPREAD_COLUMN = "share_of_gain_sd"
 # The channel FDR's outputs, written into the feature table after the fit
 SCORE_COLUMNS = ["ChannelScore", "Channel_Qvalue"]
 
@@ -702,9 +699,9 @@ _NAN_MODELS = ("xg", "rf")
 
 def per_channel_qvalues(channel, score, is_decoy, ratio=1.0):
     """Each real channel's q-values against the whole decoy channel (JMod's
-    estimator, fdr_analysis.target_decoy_qvalues); NaN for the decoy channel,
+    estimator, model.target_decoy_qvalues); NaN for the decoy channel,
     which has none."""
-    from src.fdr_analysis import target_decoy_qvalues   # here, so the plots' worker processes need not load the models
+    from src.fdr.model import target_decoy_qvalues   # here, so the plots' worker processes need not load the models
     q = np.full(channel.size, np.nan)
     for ch in np.unique(channel[~is_decoy]):
         rows = (channel == ch) | is_decoy
@@ -719,43 +716,13 @@ def per_channel_pep(channel, score, is_decoy):
     each of them has its own null, as large as the decoy channel, so a pooled
     PEP would put several channels' false hits against one channel's decoys and
     come out several times too low."""
-    from src.fdr_analysis import estimate_pep     # here, so the plots' worker processes need not load the models
+    from src.fdr.model import estimate_pep     # here, so the plots' worker processes need not load the models
     pep = np.full(channel.size, np.nan)
     for ch in np.unique(channel[~is_decoy]):
         rows = np.flatnonzero((channel == ch) | is_decoy)
         in_channel = ~is_decoy[rows]
         pep[rows[in_channel]] = estimate_pep(score[rows], is_decoy[rows])[in_channel]
     return pep
-
-
-def model_matrix(features, columns):
-    """The model's input: *columns* of *features* as floats, less those with
-    fewer than two values (all null, say, when the run has no ion mobility).
-    Returns (the matrix, the columns dropped)."""
-    X = features.select(columns).to_pandas().astype(float)
-    dead = [c for c in X.columns if X[c].nunique(dropna=True) < 2]
-    X = X.drop(columns=dead)
-    infinite = X.columns[np.isinf(X.to_numpy()).any(axis=0)].tolist()
-    if infinite:
-        raise ValueError(f"Channel FDR: infinite values in {infinite}")
-    return X, dead
-
-
-def feature_importance(model):
-    """Each feature's share of the model's gain: a table, one row per feature,
-    highest first, of its mean (IMPORTANCE_COLUMN) and standard deviation
-    (IMPORTANCE_SPREAD_COLUMN) over the CV folds' models."""
-    rows = []
-    for fold in model.models:
-        if model.model_type == "xg":
-            gain = fold.model.get_score(importance_type="gain")
-            rows.append([gain.get(c, 0.0) for c in model.columns])
-        else:
-            rows.append(list(np.asarray(fold.model.feature_importances_, dtype=float)))
-    table = pd.DataFrame(rows, columns=model.columns)
-    table = table.div(table.sum(axis=1).replace(0, np.nan), axis=0)
-    return (pd.DataFrame({IMPORTANCE_COLUMN: table.mean(), IMPORTANCE_SPREAD_COLUMN: table.std(ddof=0)})
-            .rename_axis("feature").sort_values(IMPORTANCE_COLUMN, ascending=False))
 
 
 def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_Q, pep_cut=PEP_CUT,
@@ -769,10 +736,10 @@ def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_
     Returns (score, q-values, feature importance), the first two aligned with
     the rows, the q-values NaN for the decoy channel's rows; or None, with a
     warning, when there is no decoy-channel row or no real one, fewer rows
-    than fdr_analysis.CV_FOLDS, or no feature with information.  Fewer than MIN_DECOYS
+    than model.CV_FOLDS, or no feature with information.  Fewer than MIN_DECOYS
     decoy-channel rows are fitted, with a warning that the q-values are coarse.
     """
-    from src.fdr_analysis import CV_FOLDS, score_model   # here, so the plots' worker processes need not load the models
+    from src.fdr.model import CV_FOLDS, feature_importance, model_matrix, score_model   # here, so the plots' worker processes need not load the models
     is_decoy = features["is_decoy_channel"].to_numpy().astype(bool)
     channel = features["channel"].to_numpy().astype(float)
     n_decoys, n_real = int(is_decoy.sum()), int((~is_decoy).sum())
@@ -840,12 +807,12 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
       - FEATURE_IMPORTANCE_FILE: each feature's share of the model's gain
       - every column's ECDF (in *workers* processes), the best channel by
         PredVal, IDs vs Channel_Qvalue, the IDs retained at *fdr_threshold*
-        and the feature importance (channel_fdr_plots.plot_channel_fdr); with
+        and the feature importance (report_channel.plot_channel_fdr); with
         *plots* an amino acid ("K"), every plot but the importance split into
         the peptides ending in it and the rest; none with "off"
       - always, "off" or not, once fitted: logit(ChannelScore) per channel,
         with each channel's score cutoff at *fdr_threshold*
-        (channel_fdr_plots.plot_channel_scores)
+        (report_channel.plot_channel_scores)
 
     Returns the table, for channel_qvalues to put Channel_Qvalue onto the run's
     IDs.  Without a decoy channel there is nothing to measure the channels
@@ -876,7 +843,7 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
             write_feature_importance(importance, folder)
     features.write_parquet(os.path.join(folder, FEATURE_FILE))
     if features.height:
-        from src.channel_fdr_plots import plot_channel_fdr, plot_channel_scores
+        from src.fdr.report_channel import plot_channel_fdr, plot_channel_scores
         plot_channel_fdr(features, folder, importance=importance, split=plots,
                          fdr_threshold=fdr_threshold, workers=workers)
         # always, whatever *plots* says: one figure, and the quickest look at
@@ -923,42 +890,3 @@ def channel_qvalues(ids, features, column="Channel_Qvalue"):
     # a left merge keeps the left frame's rows, in their order
     merged = ids[keys].merge(q, on=keys, how="left")
     return pd.Series(merged[column].to_numpy(dtype=float), index=ids.index)
-
-
-def protein_channel_qvalues(ids, features):
-    """Protein_Channel_Qvalue for every row of the run's IDs: whether the row's
-    protein is in the row's channel.
-
-    Each (protein, channel) of the channel feature table is scored by the best
-    ChannelScore of the protein's precursors in that channel -- the decoy
-    channel's too -- and each real channel's proteins are ranked against the
-    decoy channel's (per_channel_qvalues), as Channel_Qvalue ranks precursors.
-    A false call is the protein missing from the channel or from the run: the
-    decoy channel is the null for both.  So every protein in the table is
-    scored, not only those passing the run's Protein_Qvalue: one that is not in
-    the run at all is a null in every channel, the decoy channel's included,
-    and the two sides stay balanced.
-
-    Returns one value per *ids* row, in its order and with its index: the
-    q-value of its (protein, channel), for the target rows; null for the
-    library decoys (which share their target's protein name), the decoy
-    channel, a protein or channel not scored, or when nothing was fitted.
-    """
-    nothing = pd.Series(np.nan, index=ids.index)
-    if features is None or "ChannelScore" not in features.columns or "protein" not in features.columns:
-        return nothing
-    keys = ["protein", "channel"]
-    best = (features
-            .filter(pl.col("protein").is_not_null() & pl.col("ChannelScore").is_not_null())
-            .group_by(keys + ["is_decoy_channel"]).agg(pl.col("ChannelScore").max())
-            .sort(keys))               # group_by's order is arbitrary; the estimator's ties keep the row order
-    if best.height == 0:
-        return nothing
-    q = per_channel_qvalues(best["channel"].to_numpy(), best["ChannelScore"].to_numpy(),
-                            best["is_decoy_channel"].to_numpy().astype(bool))
-    table = best.select(keys).to_pandas().assign(Protein_Channel_Qvalue=q)
-    table["channel"] = table["channel"].astype(ids["channel"].dtype)
-    merged = ids[keys].merge(table, on=keys, how="left")    # left: the ids' rows, in their order
-    q = merged["Protein_Channel_Qvalue"].to_numpy(dtype=float, copy=True)
-    q[ids["is_decoy"].to_numpy(dtype=bool)] = np.nan
-    return pd.Series(q, index=ids.index)

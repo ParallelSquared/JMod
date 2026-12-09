@@ -14,25 +14,12 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
-from src.utils.errors import JModError
 from src.utils.io.read_output import get_large_prec
-
-from sklearn.model_selection import KFold,GroupKFold
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.isotonic import IsotonicRegression
-from sklearn.metrics import roc_curve,auc 
-from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
-from sklearn.neural_network import MLPClassifier
-from sklearn import preprocessing
-from scipy import stats
-import xgboost as xgb
+from src.fdr.fdr_precursor import score_precursors
+from src.fdr.fdr_protein import compute_protein_FDR
 
 import numpy as np
 import polars as pl
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import tqdm
 import re
 from src.utils.parse_peptides import untag_sequences
 import os
@@ -321,7 +308,7 @@ def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,timeplex=
     # TODO: the channel FDR reads its MS1 evidence (the plex-fit traces,
     # plexfitMS1_p, gauss_r2_joint, ...) from this quant, so with the decoy
     # channel left out it has none for the null and leaves those features out
-    # (channel_fdr._MS1_FIT_FEATURES).  The channel FDR should compute its own MS1
+    # (fdr_channel._MS1_FIT_FEATURES).  The channel FDR should compute its own MS1
     # evidence for every channel, decoy included, instead of reusing the quant's.
     real = ~dat["is_decoy"]
     if "is_decoy_channel" in dat.columns:
@@ -375,466 +362,6 @@ def process_ms1_quant(dat, fdc, quant):
     dat = dat.merge(pd.concat([fdc[keys], quant], axis=1), how="left", on=keys)
     return fill_ms1_quant_gaps(dat)
 
-
-
-def estimate_pep(scores, is_decoy):
-    """Estimate Posterior Error Probability via isotonic regression.
-
-    Fits a non-decreasing decoy probability curve over the score distribution.
-    PEP = decoy_prob / (1 - decoy_prob), clamped to [0, 1].
-    """
-    order = np.argsort(-scores, kind='stable')  # descending
-    labels = is_decoy[order].astype(float)  # decoy=1, target=0
-
-    ir = IsotonicRegression(y_min=0, y_max=1, increasing=True)
-    fitted = ir.fit_transform(np.arange(len(labels)), labels)
-
-    pep = fitted / (1 - fitted + 1e-10)
-    pep = np.clip(pep, 0, 1)
-
-    # Map back to original order
-    result = np.empty_like(pep)
-    result[order] = pep
-    return result
-
-
-class model_instance():
-    def __init__(self,model_type):
-        self.mode_type = model_type
-        
-    def predict(self,X):
-        pred = self.__predict_fn__(X)
-        #First column of pred is target probabilities and second column is decoys
-        #If for some reason there were no decoys in one of the training folds
-        #only a single column is returned. Handle this case...
-        if len(pred.shape)==2:
-            if pred.shape[1]==2:
-                output = pred[:,1]
-            else:
-                output = pred[:,0]
-        else:
-            output = pred
-        return output
-        
-        
-# score_model's cross-validation folds: fewer rows than this cannot be split
-# into them, so nothing can be scored
-CV_FOLDS = 5
-# Below this many decoys the q-values are coarse (the smallest is 1 / the rows
-# ahead of the first decoy): still scored, with a warning.  The channel FDR and
-# the plex-set scoring keep their own (channel_fdr.MIN_DECOYS,
-# plex_scoring.MIN_DECOYS)
-MIN_DECOYS = 100
-
-
-class score_model():
-    """*xgb_params* override the XGBoost parameters below; *xgb_rounds* is
-    run_model's boosting rounds and *xgb_refit_rounds* run_model_filtered's
-    (default: *xgb_rounds*).  The channel FDR sets all three
-    (channel_fdr.XGB_PARAMS); the precursor scoring keeps these."""
-
-    def __init__(self,model_type,n_splits=5,xgb_params=None,xgb_rounds=500,xgb_refit_rounds=None):
-        self.model_type=model_type
-        self.n_splits = n_splits
-        self.xgb_params = dict(xgb_params or {})
-        self.xgb_rounds = xgb_rounds
-        self.xgb_refit_rounds = xgb_rounds if xgb_refit_rounds is None else xgb_refit_rounds
-                
-    def run_model(self,X,y,sample_weight=None,groups=None,train_mask=None):
-        """Out-of-fold predictions for every row of *X*.  With *train_mask*,
-        only its rows are trained on; the others are still predicted, by the
-        fold that holds them out."""
-        # logger.info(f"{config.tree_max_depth}")
-        if self.model_type=="rf":
-            
-            ### Random Forest
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    m.model = RandomForestClassifier(n_estimators = 200,max_depth=config.tree_max_depth,n_jobs=-1, random_state=config.RANDOM_SEED)
-                    m.model.fit(X,y,sample_weight=sample_weight)
-                    m.__predict_fn__ = m.model.predict_proba
-
-                    return m
-                
-            # self.model = fit_model(X,y)
-            
-        
-        elif self.model_type=="lda":
-            
-            ## Linear Disriminant Analysis
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    m.model = LinearDiscriminantAnalysis()
-                    m.model.fit(X,y)
-                    m.__predict_fn__ = m.model.predict_proba
-                    return m
-                
-            # self.model = fit_model(X,y)
-            
-            
-        elif self.model_type == "xg":
-            
-            ## XGBoost
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    dTrain = xgb.DMatrix(X,y,weight=sample_weight,feature_names=list(X.columns))
-                    # param = {
-                    #     'max_depth': config.tree_max_depth, 
-                    #     'eta': .1, 
-                    #     'objective': 'binary:logistic',}
-                    param = {
-                        # 'max_depth': config.tree_max_depth, 
-                        # 'eta': .1, 
-                        # 'objective': 'binary:logistic',
-                        
-                        'objective': 'binary:logistic',  
-                         'eval_metric': 'aucpr',    
-                         'eta': 0.1,
-                         'max_depth': 10,          
-                         'subsample': 0.8,
-                         'colsample_bytree': 0.8,   
-                         'tree_method': 'hist',         
-                         'nthread': -1,                   
-                         'seed': config.RANDOM_SEED,
-                         'min_child_weight': .5,
-                         **self.xgb_params
-                        }
-
-                    # param['nthread'] = 4
-                    # param['eval_metric'] = 'pre'
-                    
-                    m.model = xgb.train(param, dtrain=dTrain,num_boost_round=self.xgb_rounds)
-                    def xg_predict(X):
-                        X_convert = xgb.DMatrix(X,feature_names=list(X.columns))
-                        return m.model.predict(X_convert)
-                    m.__predict_fn__ = xg_predict
-                    
-                    return m
-                
-            # self.model = fit_model(X,y)
-        
-            
-        elif self.model_type == "nn":
-            columns = X.columns
-            X = pd.DataFrame(preprocessing.StandardScaler().fit(X).transform(X),columns=columns)
-            ## Neural network
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    # m.model = MLPClassifier((32,16,8,4),activation="relu")
-                    m.model = MLPClassifier((20,20,4),activation="relu")
-                    m.model.fit(X,y)
-                    m.__predict_fn__ = m.model.predict_proba
-                    return m
-                
-        else:
-            raise JModError("Unsupported model type")
-        
-        trained = np.ones(len(y), bool) if train_mask is None else np.asarray(train_mask, bool)
-        n_positive = int(np.asarray(y)[trained].sum())
-        logger.info(f"Total samples: {int(trained.sum())}, Positive: {n_positive}, "
-                    f"Negative: {int(trained.sum()) - n_positive}")
-
-        kf = KFold(n_splits=self.n_splits,shuffle=True, random_state = config.RANDOM_SEED)
-        k_orders = [i for i in kf.split(X,y)]
-        rev_order = np.argsort(np.concatenate([i[1] for i in k_orders], ), kind='stable') # collapse test sets and get order
-
-        if groups is not None:
-            unique_groups = np.unique(groups)
-            if len(unique_groups) < 5:
-                logger.warning(f"Warning: Only {len(unique_groups)} unique groups for 5-fold CV. Using KFold instead.")
-                gfk = KFold(n_splits=5, shuffle=True, random_state=config.RANDOM_SEED)
-            else:
-                gfk = GroupKFold(n_splits=5)
-        
-            #k_orders = [i for i in kf.split(X,y)] old way
-            k_orders = [i for i in gfk.split(X, y, groups=groups)]
-            rev_order = np.argsort(np.concatenate([i[1] for i in k_orders]), kind='stable') # collapse test sets and get order
-            
-            # permutation = np.random.permutation(len(X))
-            # X_shuffled = X.iloc[permutation]
-            # y_shuffled = y[permutation]
-            # groups_shuffled = np.array(self.groups)[permutation]
-            # k_orders = [i for i in gfk.split(X_shuffled,y_shuffled,groups=groups_shuffled)]
-            # rev_order = np.argsort(np.concatenate([i[1] for i in k_orders])) # collapse test sets and get order
-
-        self.models = []
-        self.predictions=[]
-        for model_idx, (train_idx, test_idx) in enumerate(tqdm.tqdm(k_orders)):
-            train_idx = train_idx[trained[train_idx]]
-            X_train = X.iloc[train_idx]
-            y_train = y[train_idx]
-            weights = sample_weight[train_idx] if sample_weight is not None else None
-            m = fit_model(X_train, y_train, sample_weight=weights, idx=model_idx)
-            self.models.append(m)
-            self.predictions.append(m.predict(X.iloc[test_idx]))
-
-        return np.concatenate(self.predictions)[rev_order]
-
-    def run_model_filtered(self, X, y, keep_mask, y_filtered, sample_weight=None, groups=None):
-        """Train with per-fold filtering: CV folds on full data, filter/relabel training portion only.
-
-        For each CV fold:
-          - Take the training indices from the full dataset
-          - Apply keep_mask to retain only selected training samples
-          - Use y_filtered (with negative-mined labels) for training
-          - Predict on the FULL test split (unfiltered, unbiased)
-        """
-        if self.model_type=="rf":
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    m.model = RandomForestClassifier(n_estimators = 200,max_depth=config.tree_max_depth,n_jobs=-1, random_state=config.RANDOM_SEED)
-                    m.model.fit(X,y,sample_weight=sample_weight)
-                    m.__predict_fn__ = m.model.predict_proba
-                    return m
-        elif self.model_type=="lda":
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    m.model = LinearDiscriminantAnalysis()
-                    m.model.fit(X,y)
-                    m.__predict_fn__ = m.model.predict_proba
-                    return m
-        elif self.model_type == "xg":
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    dTrain = xgb.DMatrix(X,y,weight=sample_weight,feature_names=list(X.columns))
-                    param = {
-                        'objective': 'binary:logistic',
-                         'eval_metric': 'aucpr',
-                         'eta': 0.1,
-                         'max_depth': 10,
-                         'subsample': 0.8,
-                         'colsample_bytree': 0.8,
-                         'tree_method': 'hist',
-                         'nthread': -1,
-                         'seed': config.RANDOM_SEED,
-                         'min_child_weight': .5,
-                         **self.xgb_params
-                        }
-                    m.model = xgb.train(param, dtrain=dTrain,num_boost_round=self.xgb_refit_rounds)
-                    def xg_predict(X):
-                        X_convert = xgb.DMatrix(X,feature_names=list(X.columns))
-                        return m.model.predict(X_convert)
-                    m.__predict_fn__ = xg_predict
-                    return m
-        elif self.model_type == "nn":
-            columns = X.columns
-            X = pd.DataFrame(preprocessing.StandardScaler().fit(X).transform(X),columns=columns)
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    m.model = MLPClassifier((20,20,4),activation="relu")
-                    m.model.fit(X,y)
-                    m.__predict_fn__ = m.model.predict_proba
-                    return m
-        else:
-            raise ValueError("Unsupported model type")
-
-        logger.debug(f"Total samples: {len(y)}, Kept for training: {keep_mask.sum()}")
-
-        # CV folds on the FULL dataset (same as run_model)
-        kf = KFold(n_splits=self.n_splits,shuffle=True, random_state = config.RANDOM_SEED)
-        k_orders = [i for i in kf.split(X,y)]
-
-        if groups is not None:
-            unique_groups = np.unique(groups)
-            if len(unique_groups) < 5:
-                gfk = KFold(n_splits=5, shuffle=True, random_state=config.RANDOM_SEED)
-            else:
-                gfk = GroupKFold(n_splits=5)
-            k_orders = [i for i in gfk.split(X, y, groups=groups)]
-
-        rev_order = np.argsort(np.concatenate([i[1] for i in k_orders]), kind='stable')
-
-        self.models = []
-        self.predictions = []
-        model_idx = 0
-        for train_idx, test_idx in tqdm.tqdm(k_orders):
-            # Filter training portion: keep only samples in keep_mask, use relabeled y
-            fold_keep = keep_mask[train_idx]
-            filtered_train_idx = train_idx[fold_keep]
-            X_train_fold = X.iloc[filtered_train_idx]
-            y_train_fold = y_filtered[filtered_train_idx]
-            sw = sample_weight[filtered_train_idx] if sample_weight is not None else None
-
-            m = fit_model(X_train_fold, y_train_fold, sample_weight=sw, idx=model_idx)
-            self.models.append(m)
-            # Predict on FULL test split (unfiltered)
-            self.predictions.append(m.predict(X.iloc[test_idx]))
-            model_idx += 1
-
-        return np.concatenate(self.predictions)[rev_order]
-
-
-def target_decoy_qvalues(scores, is_decoy, target_decoy_ratio=1.0, rows=None):
-    """JMod's target-decoy q-values, ranked by *scores* (highest first):
-    (1 + decoys at or above) / (targets at or above) x *target_decoy_ratio*,
-    monotonized, so each is the lowest at or below it.  Ties keep the order of
-    the rows (a stable sort).  Every q-value JMod reports is this: Qvalue,
-    Protein_Qvalue, Channel_Qvalue and the experiment's global q-values
-    (multi_run.global_qvalues).
-
-    With *rows* (a mask), of those rows alone, NaN for every other.
-    """
-    q = np.full(len(scores), np.nan)
-    idx = np.arange(len(scores)) if rows is None else np.flatnonzero(rows)
-    order = idx[np.argsort(-np.asarray(scores)[idx], kind="stable")]
-    decoy = np.asarray(is_decoy, bool)[order]
-    with np.errstate(divide="ignore"):   # no target yet at the very top: inf, monotonized away
-        q_ordered = (1 + np.cumsum(decoy)) / np.cumsum(~decoy) * target_decoy_ratio
-    q[order] = np.minimum.accumulate(q_ordered[::-1])[::-1]
-    return q
-
-
-# The columns of the run's IDs that the precursor scoring (score_precursors)
-# never trains on: identity, list columns, MS1 quant's outputs and labels.  Also
-# read by the plex-set scoring (plex_scoring), so both models see the same
-# per-channel evidence
-NOT_FEATURES = ['spec_id', 'Ms1_spec_id', 'seq', 'window_mz', 'frag_names', 'frag_errors', 'frag_mz', 'frag_int', 'obs_int', 'stripped_seq',
-              'untag_seq', 'is_decoy', 'all_ms1_specs', 'all_ms1_iso0vals', 'all_ms1_iso1vals', 'all_ms1_iso2vals','all_ms1_iso3vals', 'all_ms1_iso4vals',
-              'all_ms1_iso5vals','all_ms1_iso6vals','all_ms1_iso7vals',"plexfittrace","plexfit_ps","untag_prec","plexfittrace_spec_all","plexfittrace_all",
-              "plexfittrace_ps_all",
-              "unique_frag_mz", "untag_prec",
-              "channels_matched",
-              "unique_obs_int", 'MS1_Int',"MS1_Area", "iso_cor", "cosine", "traceproduct","iso1_cor","iso2_cor","ms1_cor","plexfitMS1","plexfitMS1_p","plex_Area", "untag_prec","channel","time_channel",
-              "silac_channel",
-              "unique_frag_mz",
-              "unique_obs_int",
-              "file_name",
-              "protein",
-              "is_decoy_channel"]
-
-
-def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder=None):
-    """
-    Parameters
-    ----------
-    fdc : pandas.DataFrame
-        All PSMs identified.
-    model_type : string [autogluon]
-                 Type of ML model used to discriminate targets and decoys.
-                 Only 'autogluon' is supported in this implementation.
-    fdr_t : float
-        False discovery rate threshold.
-    folder : str, optional
-        The run's results folder: the scoring report goes into its scoring/
-        (scoring_report.write_scoring_report), as the plex-set scoring's does.
-
-    Returns
-    -------
-    fdc : pandas.DataFrame
-        Updated dataframe with prediction values and Q-values.
-
-    The decoy channel's rows (is_decoy_channel: the tag channel left empty in
-    the sample, its targets and its library decoys) are scored -- the channel
-    FDR needs their PredVal -- but never trained on nor counted: a channel with
-    nothing in it is no target, and its library decoys have no targets to
-    stand for.  Their Qvalue is NaN.
-    """
-
-    assert model_type in ["lda", "rf", "xg"], 'model_type must be one of ["lda", "rf", "xg"]'
-
-    logger.info("Scoring IDs")
-
-
-    ## Only decoys are negatives - all targets are positives
-    y = np.array(~fdc["is_decoy"], dtype=int)
-    is_decoy = fdc["is_decoy"].to_numpy(bool)
-    real = (~fdc["is_decoy_channel"].to_numpy(bool) if "is_decoy_channel" in fdc.columns
-            else np.ones(len(fdc), bool))
-    # As the channel FDR and the plex-set scoring check theirs, except that
-    # everything downstream needs a Qvalue: too few rows to cross-validate is an
-    # error, and without decoys (or targets) it is still scored, with a warning
-    n_decoys, n_targets = int((is_decoy & real).sum()), int((~is_decoy & real).sum())
-    if n_decoys + n_targets < CV_FOLDS:
-        raise JModError(f"Precursor scoring: only {n_decoys + n_targets} precursors. Too few to score")
-    if n_decoys == 0 or n_targets == 0:
-        logger.warning(f"Precursor scoring: no {'decoy' if n_decoys == 0 else 'target'} precursors; "
-                       f"Qvalue is not an FDR estimate")
-    elif n_decoys < MIN_DECOYS:
-        logger.warning(f"Precursor scoring: only {n_decoys} decoy precursors; Qvalue is coarse")
-
-    X = fdc.drop([c for c in NOT_FEATURES if c in fdc.columns], axis=1)
-    # Internal bookkeeping columns are never features. __fdc_idx in particular is
-    # a row index whose ordering encodes the label -- each spectrum writes its
-    # targets before its decoys -- so leaving it in lets the model read the answer
-    # off the index and inflates the apparent separation. Dropped by prefix rather
-    # than by name so future internal columns cannot leak the same way.
-    X = X.drop(columns=[c for c in X.columns if str(c).startswith("__")])
-
-    # Compute predicted RT (library RT) from observed RT minus RT error
-    if 'rt' in X.columns and 'rt_error' in X.columns:
-        X['predicted_rt'] = X['rt'] - X['rt_error']
-    X = X.drop(columns=[c for c in ['rt'] if c in X.columns])
-
-    # Quantile-bin positional/intensity features into 100 bins
-    QBIN_FEATURES = ['predicted_rt', 'mz', 'coeff', 'tic']
-    for col in QBIN_FEATURES:
-        if col in X.columns:
-            vals = X[col].values.astype(float)
-            valid = vals[~np.isnan(vals)]
-            if len(valid) > 0:
-                edges = np.quantile(valid, np.linspace(0, 1, 101))
-                binned = np.searchsorted(edges, vals, side='right').astype(float)
-                binned = np.clip(binned, 1, 100)
-                X[col + '_qbin'] = binned
-            X = X.drop(columns=[col])
-
-    X[np.isnan(X)]=0 ## set nans to zero (mostly for r2 values)
-
-    # Iterative training: 3 iterations with target filtering and negative mining
-    n_iterations = 3
-    pred = None
-    fdc_qvalues = None
-
-    for itr in range(n_iterations):
-        logger.info(f"  scoring iteration {itr + 1}/{n_iterations}")
-
-        if itr == 0:
-            sc_model = score_model(model_type)
-            pred = sc_model.run_model(X, y, groups=fdc.stripped_seq, train_mask=real)
-        else:
-            pep_values = np.full(len(pred), np.nan)
-            pep_values[real] = estimate_pep(pred[real], is_decoy[real])
-
-            y_filtered = y.copy()
-            neg_mine_mask = (y_filtered == 1) & (pep_values >= 0.90)
-            y_filtered[neg_mine_mask] = 0
-
-            keep_mask = real & (is_decoy | (fdc_qvalues <= 0.01) | neg_mine_mask)
-
-            n_kept = keep_mask.sum()
-            n_relabeled = neg_mine_mask[keep_mask].sum()
-            logger.info(f"    Kept {n_kept}/{len(keep_mask)} samples, relabeled {n_relabeled} as decoys")
-
-            sc_model = score_model(model_type)
-            pred = sc_model.run_model_filtered(X, y, keep_mask, y_filtered, groups=fdc.stripped_seq)
-
-        # Compute q-values for this iteration
-        fdc_qvalues = target_decoy_qvalues(pred, is_decoy, target_decoy_ratio, real)
-
-    if len(pred.shape)==2:
-        output = pred[:,1]
-    else:
-        output = pred
-
-    qvalues = target_decoy_qvalues(output, is_decoy, target_decoy_ratio, real)
-    fdc["PredVal"] = output
-    fdc["Qvalue"] = qvalues
-
-    if folder:
-        # The report of the last iteration's model, as the plex-set scoring's:
-        # over the rows it scores and counts (not the decoy channel)
-        from src.channel_fdr import feature_importance
-        from src.scoring_report import FOLDER, write_scoring_report
-        importance = None
-        if model_type in ("xg", "rf"):
-            sc_model.columns = list(X.columns)
-            importance = feature_importance(sc_model)
-        table = pl.from_pandas(X[real].rename(columns=str).reset_index(drop=True)).with_columns(
-            pl.Series("is_decoy", is_decoy[real]), pl.Series("PredVal", output[real]),
-            pl.Series("Qvalue", qvalues[real]))
-        write_scoring_report(table, importance, os.path.join(folder, FOLDER), fdr_t, unit="precursor")
-
-    return fdc
 
 
 # The ID counts' FDR, in the log and Summary.txt
@@ -938,35 +465,6 @@ def n_real_channels(fdc):
     return len(fdc.loc[real, ["channel", "silac_channel"]].drop_duplicates())
 
 
-def compute_protein_FDR(df, target_decoy_ratio):
-    """Protein_Qvalue onto *df*: each protein in the run, by its best PredVal at
-    Qvalue < 0.01 -- its best plex set's, or label-free its best precursor's --
-    against the library's decoy proteins."""
-    logger.info("")
-    logger.info("Computing Protein FDR")
-
-    qvalue, score = "Qvalue", "PredVal"
-    df["run_chan"] = df["file_name"].astype(str) + df["channel"].astype(str)+ df["silac_channel"].astype(str)
-    df_seqchargeqvals = df[df[qvalue] < 0.01].copy().reset_index(drop=True) #filter
-    df_seqchargeqvals["best_score"] = df_seqchargeqvals.groupby(["protein", "is_decoy"])[score].transform("max")
-    df_seqchargeqvals = df_seqchargeqvals.drop_duplicates(subset=["protein", "is_decoy"]).reset_index(drop=True)
-
-    # Each protein, target and decoy apart, ranked by its best set (or precursor)
-    df_seqchargeqvals["Protein_Qvalue"] = target_decoy_qvalues(
-        df_seqchargeqvals["best_score"].to_numpy(), df_seqchargeqvals["is_decoy"].to_numpy(), target_decoy_ratio)
-    
-    # Filter for non-decoy proteins and select distinct protein values
-    df_seqchargeqvals_distinct = (
-        df_seqchargeqvals[~df_seqchargeqvals["is_decoy"]]
-        .drop_duplicates(subset=["protein"])
-        [["protein", "Protein_Qvalue"]]
-    )
-    
-    df = df.drop(columns=["Protein_Qvalue"], errors="ignore")
-    df = df.merge(df_seqchargeqvals_distinct, on="protein", how="left")
-    return df
-
-
 def report_id_counts(df, results_folder=None):
     """The run's ID table (id_counts): into the log, its run-level IDs alone
     (Qvalue and Protein_Qvalue); into <results_folder>/Summary.txt, those and, when the run
@@ -1047,12 +545,12 @@ def _write_full_parquet(df, path):
 
 def _plex_set_scores(fdx, spectra, dc, fdc_list_cols, mass_tag, SILAC, target_decoy_ratio, results_folder):
     """(PredVal, Qvalue) of every row of *fdx*, its plex set's, by the plex-set
-    model (plex_scoring.run_plex_scoring), with its elution and fragment
+    model (fdr_plexset.run_plex_scoring), with its elution and fragment
     features: the run's per-scan coefficients (*dc*, get_large_prec's
     MainSearchRows, read here for fdx's precursors) on its DIA cycles, and the
     apex scans' fragments (*fdc_list_cols*), tagged by the mass tag or SILAC."""
-    from src.channel_fdr import ms2_cycles
-    from src.plex_scoring import run_plex_scoring
+    from src.fdr.fdr_channel import ms2_cycles
+    from src.fdr.fdr_plexset import run_plex_scoring
     scan_cycles = ms2_cycles([spectrum.scan_num for spectrum in spectra.ms2scans],
                              [spectrum.ms1window for spectrum in spectra.ms2scans])
     # the label whose sites make a fragment channel-specific
@@ -1174,7 +672,7 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
 
     # The run's score and q-value, PredVal and Qvalue, which everything
     # downstream reads.  With 2 or more channels each plex set is scored as a
-    # whole (plex_scoring), and each of its rows gets the set's; label-free (one
+    # whole (fdr_plexset), and each of its rows gets the set's; label-free (one
     # channel) each precursor is scored on its own (score_precursors)
     n_channels = n_real_channels(fdc)
     if n_channels >= 2:
@@ -1216,7 +714,8 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
     # Channel-level evidence, before the list columns are merged back: it reads
     # the apex scan's fragments straight from polars, and needs ms1_quant's
     # outputs, so it sits between the two
-    from src.channel_fdr import channel_qvalues, protein_channel_qvalues, run_channel_fdr
+    from src.fdr.fdr_channel import channel_qvalues, run_channel_fdr
+    from src.fdr.fdr_protein import protein_channel_qvalues
     channel_features = run_channel_fdr(fdx_quant, fdc_list_cols, dc, spectra, library, mass_tag,
                                        results_folder, config.fdr_threshold,
                                        plots=config.args.channel_fdr_plots, workers=config.args.threads)

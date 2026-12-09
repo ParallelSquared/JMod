@@ -27,7 +27,7 @@ import polars as pl
 
 from statsmodels.nonparametric.smoothers_lowess import lowess
 
-from src.fdr_analysis import target_decoy_qvalues
+from src.fdr.model import target_decoy_qvalues
 from src.logger import logger
 from src.utils.parse_peptides import untag_sequences
 from src.utils.errors import JModError
@@ -214,7 +214,7 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
 
     untag_prec_global_qs = global_qvalues(df, "untag_prec", target_decoy_ratio, "Global_Qvalue")
     # Each protein by its best precursor; rows without a protein are left out, as
-    # the run-level protein q-value leaves them out (fdr_analysis.compute_protein_FDR)
+    # the run-level protein q-value leaves them out (fdr_protein.compute_protein_FDR)
     protein_global_qs = global_qvalues(df.filter(pl.col("protein").is_not_null()), "protein",
                                        target_decoy_ratio, "Protein_Global_Qvalue")
 
@@ -250,7 +250,7 @@ def global_qvalues(df, key, target_decoy_ratio, qvalue_name):
     is_decoy with its best score, the run it came from (BestRun) and that run's
     channel (Best_channel and so on, one per channel column), the number of runs
     and of (run, channel) units it was scored in, and the q-value, named
-    *qvalue_name*: JMod's estimator (fdr_analysis.target_decoy_qvalues), with
+    *qvalue_name*: JMod's estimator (model.target_decoy_qvalues), with
     tied scores ranked targets first, then by *key*, so the order never depends
     on the runs' row order.
     """

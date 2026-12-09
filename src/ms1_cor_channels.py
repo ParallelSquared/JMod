@@ -43,7 +43,7 @@ import numba as nb
 min_int = 1e-3
 import csv
 from src.logger import logger
-from src.channel_fdr import MIN_MS1_POINTS
+from src.fdr.fdr_channel import MIN_MS1_POINTS
 
 def area(x, apex_idx, area_radius=1):
     """Sum of ``x`` over the apex and ``area_radius`` scans on either side"""

@@ -13,12 +13,12 @@
 #  limitations under the License.
 
 """What the run's scoring writes, into <run>/scoring/, whichever scored it:
-the precursors label-free (fdr_analysis.score_precursors) or the plex sets
-with 2 or more channels (plex_scoring.run_plex_scoring).
+the precursors label-free (fdr_precursor.score_precursors) or the plex sets
+with 2 or more channels (fdr_plexset.run_plex_scoring).
 
 Both hand over the same table, one row per scored unit (a precursor or a plex
 set), with is_decoy, PredVal, Qvalue and the features the model was fitted on,
-and the model's feature importance (channel_fdr.feature_importance), and get
+and the model's feature importance (model.feature_importance), and get
 the same files (write_scoring_report).
 """
 
@@ -41,20 +41,24 @@ SCORE_PLOT = "score.png"
 ECDF_PLOT = "ecdf_top_features.png"
 HIST_PLOT = "hist_top_features.png"
 N_PLOTTED_FEATURES = 30
+# Each feature's share of the model's gain, over the CV folds: mean and spread
+# (model.feature_importance's table)
+IMPORTANCE_COLUMN = "share_of_gain"
+IMPORTANCE_SPREAD_COLUMN = "share_of_gain_sd"
+IMPORTANCE_DPI = 120
 
 
 def write_scoring_report(table, importance, folder, fdr_threshold, unit):
     """The scoring's files for one run into *folder*: FEATURE_IMPORTANCE_FILE
-    and its plot (channel_fdr_plots.plot_feature_importance), the IDs against
+    and its plot (report.plot_feature_importance), the IDs against
     Qvalue, the score of the targets and the decoys, and the top features'
     distributions.  *table* is one row per scored *unit* ("precursor" or
     "plex set"): its is_decoy, PredVal, Qvalue and features; *importance*
-    channel_fdr.feature_importance's table, or None for a model without one
+    model.feature_importance's table, or None for a model without one
     (no importance file, nor feature distributions, which are ranked by it)."""
     os.makedirs(folder, exist_ok=True)
     if importance is not None:
         importance.to_csv(os.path.join(folder, FEATURE_IMPORTANCE_FILE))
-        from src.channel_fdr_plots import plot_feature_importance
         plot_feature_importance(importance, folder)
         plot_feature_distributions(table, importance, folder, fdr_threshold, unit=unit)
     plot_ids_vs_qvalue(table, folder, fdr_threshold, unit=unit)
@@ -159,7 +163,6 @@ def plot_feature_distributions(table, importance, folder, fdr_threshold=0.01, n=
     *table* (or with no value in any group) are left out; nothing is drawn
     without a Qvalue.
     """
-    from src.channel_fdr import IMPORTANCE_COLUMN
     if "Qvalue" not in table.columns:
         return
     targets = ~table["is_decoy"].cast(pl.Boolean)
@@ -214,6 +217,31 @@ def plot_feature_distributions(table, importance, folder, fdr_threshold=0.01, n=
     fig.suptitle(f"Top {unit} features: density ({ids_label}; clipped to {clip})", y=1.0)
     fig.tight_layout()
     _save(fig, os.path.join(folder, HIST_PLOT), dpi=_DISTRIBUTION_DPI)
+
+
+IMPORTANCE_PLOT = "feature_importance.png"
+# The importance plot shows this many features, the most important; the rest
+# are in the CSV
+TOP_FEATURES = 30
+
+
+def plot_feature_importance(importance, folder, top=TOP_FEATURES):
+    """The *top* features of *importance* (model.feature_importance's
+    table), the most important at the top: each one's mean share of the gain
+    over the CV folds' models, with their standard deviation as error bars.  In
+    the style of the run's own scoring plots (score_model), which draw one of
+    these per fold.  Into *folder*/IMPORTANCE_PLOT."""
+    shown = importance.sort_values(IMPORTANCE_COLUMN, ascending=False).head(top).iloc[::-1]
+    fig, ax = plt.subplots(figsize=(8, max(3.0, len(shown) * 0.3)))
+    ax.barh(shown.index, shown[IMPORTANCE_COLUMN], xerr=shown[IMPORTANCE_SPREAD_COLUMN], capsize=2,
+            error_kw=dict(elinewidth=0.8))
+    ax.set_title("Feature Importance" + (f" (top {len(shown)} of {len(importance)})"
+                                         if len(shown) < len(importance) else ""))
+    ax.set_xlabel("Share of gain, mean +/- SD over the CV folds")
+    fig.tight_layout()
+    path = os.path.join(folder, IMPORTANCE_PLOT)
+    _save(fig, path, dpi=IMPORTANCE_DPI)
+    return path
 
 
 def _save(fig, path, dpi=300):

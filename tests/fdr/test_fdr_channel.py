@@ -6,14 +6,14 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from src.channel_fdr import (FEATURE_FILE, FEATURE_FOLDER, FEATURE_IMPORTANCE_FILE, MIN_DECOYS,
+from src.fdr.fdr_channel import (FEATURE_FILE, FEATURE_FOLDER, FEATURE_IMPORTANCE_FILE, MIN_DECOYS,
                              add_set_comparisons, build_channel_features, _FROM_EXTREME, channel_qvalues, channel_specific_mask, fit_channel_fdr,
-                             model_columns, model_matrix, per_channel_pep, per_channel_qvalues,
-                             protein_channel_qvalues,
+                             model_columns, per_channel_pep, per_channel_qvalues,
                              first_of_each, frag_error_features, longest_consecutive_scans, ms1_features, ms2_cycles, null_placeholders,
                              read_feature_importance, run_channel_fdr, tag_sites, write_feature_importance, _CARRIED_FEATURES,
                              _row_features)
-from src.fdr_analysis import estimate_pep, target_decoy_qvalues
+from src.fdr.model import estimate_pep, model_matrix, target_decoy_qvalues
+from src.fdr.fdr_protein import protein_channel_qvalues
 from src.mass_tags import available_tags
 from src.models.spec_lib.library_store import SpectrumLibraryStore
 from src.utils.frag_encoding import encode_frag_names
@@ -687,9 +687,9 @@ class TestWriteChannelFeatures:
             ["ECDF", FEATURE_FILE])
 
     def test_written_beside_the_table(self, tmp_path, monkeypatch):
-        import src.channel_fdr_plots
+        import src.fdr.report_channel
         calls = []
-        monkeypatch.setattr(src.channel_fdr_plots, "plot_channel_fdr",
+        monkeypatch.setattr(src.fdr.report_channel, "plot_channel_fdr",
                             lambda features, folder, importance, split, fdr_threshold, workers:
                             calls.append((features.height, folder, importance, split, fdr_threshold)))
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
@@ -701,9 +701,9 @@ class TestWriteChannelFeatures:
         assert calls[1][3:] == ("all", 0.01)                           # the default: one panel
 
     def test_the_score_plot_whatever_the_plots_option(self, tmp_path, monkeypatch):
-        import src.channel_fdr_plots
+        import src.fdr.report_channel
         calls = []
-        monkeypatch.setattr(src.channel_fdr_plots, "plot_channel_scores",
+        monkeypatch.setattr(src.fdr.report_channel, "plot_channel_scores",
                             lambda features, folder, split, fdr_threshold: calls.append((folder, split, fdr_threshold)))
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
@@ -822,7 +822,7 @@ class TestFit:
         def spy(params, dtrain, **kwargs):
             trained.append(dtrain.num_row())
             return real_train(params, dtrain, **kwargs)
-        monkeypatch.setattr("src.fdr_analysis.xgb.train", spy)
+        monkeypatch.setattr("src.fdr.model.xgb.train", spy)
         score, q, _ = fit_channel_fdr(features, ["signal", "noise"], model_type="xg", train_mask=trainable)
         # the first iteration's five folds train on each trainable row four times; the refits on fewer
         assert sum(trained[:5]) == 4 * trainable.sum()
@@ -831,14 +831,14 @@ class TestFit:
 
     def test_its_own_xgboost_shallower_and_shorter_than_the_precursor_scoring(self, monkeypatch):
         import xgboost
-        from src.channel_fdr import XGB_PARAMS, XGB_ROUNDS, XGB_REFIT_ROUNDS, N_ITERATIONS
+        from src.fdr.fdr_channel import XGB_PARAMS, XGB_ROUNDS, XGB_REFIT_ROUNDS, N_ITERATIONS
         assert (XGB_PARAMS, XGB_ROUNDS, XGB_REFIT_ROUNDS, N_ITERATIONS) == ({"max_depth": 6, "eta": 0.1}, 100, 50, 3)
         fits, real_train = [], xgboost.train
 
         def spy(params, dtrain, num_boost_round=10, **kwargs):
             fits.append((params["max_depth"], params["eta"], params["subsample"], num_boost_round))
             return real_train(params, dtrain, num_boost_round=num_boost_round, **kwargs)
-        monkeypatch.setattr("src.fdr_analysis.xgb.train", spy)
+        monkeypatch.setattr("src.fdr.model.xgb.train", spy)
         # enough peptides for rows at q <= TRAIN_Q (the smallest q is 1 / the rows ahead of the first decoy),
         # so the refits run
         fit_channel_fdr(_fit_run(n_peptides=400), ["signal", "noise"], model_type="xg")

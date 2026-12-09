@@ -21,8 +21,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 
-from src.channel_fdr import (IMPORTANCE_COLUMN, IMPORTANCE_SPREAD_COLUMN, SCORE_COLUMNS, _AMINO_ACIDS,
-                             _ID_COLUMNS, read_feature_importance)
+from src.fdr.fdr_channel import SCORE_COLUMNS, _AMINO_ACIDS, _ID_COLUMNS, read_feature_importance
+from src.fdr.report import plot_feature_importance
 from src.logger import logger
 
 ECDF_FOLDER = "ECDF"
@@ -219,31 +219,6 @@ def plot_feature_ecdfs(features, folder, split="all", workers=1):
         with multiprocessing.get_context("spawn").Pool(workers) as pool:
             pool.map(_ecdf_job, jobs)
     return len(jobs)
-
-
-IMPORTANCE_PLOT = "feature_importance.png"
-# The importance plot shows this many features, the most important; the rest
-# are in the CSV
-TOP_FEATURES = 30
-
-
-def plot_feature_importance(importance, folder, top=TOP_FEATURES):
-    """The *top* features of *importance* (channel_fdr.feature_importance's
-    table), the most important at the top: each one's mean share of the gain
-    over the CV folds' models, with their standard deviation as error bars.  In
-    the style of the run's own scoring plots (score_model), which draw one of
-    these per fold.  Into *folder*/IMPORTANCE_PLOT."""
-    shown = importance.sort_values(IMPORTANCE_COLUMN, ascending=False).head(top).iloc[::-1]
-    fig, ax = plt.subplots(figsize=(8, max(3.0, len(shown) * 0.3)))
-    ax.barh(shown.index, shown[IMPORTANCE_COLUMN], xerr=shown[IMPORTANCE_SPREAD_COLUMN], capsize=2,
-            error_kw=dict(elinewidth=0.8))
-    ax.set_title("Feature Importance" + (f" (top {len(shown)} of {len(importance)})"
-                                         if len(shown) < len(importance) else ""))
-    ax.set_xlabel("Share of gain, mean +/- SD over the CV folds")
-    fig.tight_layout()
-    path = os.path.join(folder, IMPORTANCE_PLOT)
-    _save(fig, path)
-    return path
 
 
 def _save(fig, path):

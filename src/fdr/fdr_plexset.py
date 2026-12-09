@@ -25,7 +25,7 @@ channels of one peptide co-elute and share their errors; the channels of a
 false set are independent draws and need not.
 
 It is built from the same per-channel measurements the precursor scoring
-trains on (fdr_analysis.NOT_FEATURES says which are not), and from no score
+trains on (fdr_precursor.NOT_FEATURES says which are not), and from no score
 or q-value (FIRST_MODEL_OUTPUTS).  Nothing from MS1 quant either: it
 quantifies targets alone, so anything it computes would tell the targets from
 the decoys.  The decoy channel's rows are left out, as they are of the
@@ -47,7 +47,7 @@ import polars as pl
 from src import config
 from src.logger import logger
 
-# Into the run's scoring folder (scoring_report.FOLDER), beside the report
+# Into the run's scoring folder (report.FOLDER), beside the report
 FEATURE_FILE = "plex_set_features.parquet"
 SCORE_COLUMNS = ["PredVal", "Qvalue"]
 
@@ -122,10 +122,10 @@ _NAN_MODELS = ("xg", "rf")
 
 def channel_columns(rows):
     """The per-channel measurements of *rows* the model is built from: the
-    precursor scoring's inputs (every numeric column but fdr_analysis.NOT_FEATURES
+    precursor scoring's inputs (every numeric column but fdr_precursor.NOT_FEATURES
     and the internal "__" ones), with its predicted_rt in place of rt, and none
     of FIRST_MODEL_OUTPUTS."""
-    from src.fdr_analysis import NOT_FEATURES
+    from src.fdr.fdr_precursor import NOT_FEATURES
     excluded = set(NOT_FEATURES) | set(FIRST_MODEL_OUTPUTS) | {"rt"}
     columns = [c for c in rows.columns
                if c not in excluded and not str(c).startswith("__")
@@ -135,11 +135,11 @@ def channel_columns(rows):
 
 def placeholder_rules(columns):
     """{column: the rows where its value is one of JMod's placeholders} for the
-    columns in *columns*: the channel FDR's rules (channel_fdr._PLACEHOLDERS,
+    columns in *columns*: the channel FDR's rules (fdr_channel._PLACEHOLDERS,
     each checked against a real run), plus sq_mz_error, the square of
     mz_error's -1.  Only the rules whose column, and every column the rule
     reads, are in *columns*."""
-    from src.channel_fdr import _PLACEHOLDERS
+    from src.fdr.fdr_channel import _PLACEHOLDERS
     rules = {**_PLACEHOLDERS, "sq_mz_error": pl.col("mz_error") == -1}
     return {c: mask for c, mask in rules.items()
             if c in columns and set(mask.meta.root_names()) <= set(columns)}
@@ -152,7 +152,7 @@ def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label
     mz_error), for every channel_columns measurement its SUMMARIES over the set
     and (RANK_ARRAYS) its value in each channel by rank (RANK_BY), the
     AGREEMENT features and the decoy_channel_features.  With *scan_coeffs* (the
-    search's per-scan coefficients) and *scan_cycles* (channel_fdr.ms2_cycles'
+    search's per-scan coefficients) and *scan_cycles* (fdr_channel.ms2_cycles'
     table), the elution_features; with *list_cols* (the apex scans' matched
     fragments, by __fdc_idx) and *label_name* (the mass tag or SILAC label on
     the sequences), the fragment_features.
@@ -474,8 +474,8 @@ def fragment_features(ranked, list_cols, label_name, n_ranks):
     Each channel's matched fragments at its apex scan (list_cols: frag_names,
     obs_int, frag_int, frag_errors), only the channel-specific ones: those
     that span a tag site, so their m/z moves from channel to channel
-    (channel_fdr.channel_specific_mask, sites read off the searched sequence,
-    channel_fdr.tag_sites).  The rest have the same m/z in every channel, so
+    (fdr_channel.channel_specific_mask, sites read off the searched sequence,
+    fdr_channel.tag_sites).  The rest have the same m/z in every channel, so
     every channel matches the same peak and agrees with the others trivially.
     A fragment of one channel stands for the same fragment of another when its
     identity (ion type, index, charge, loss, isotope: the frag code) is the
@@ -507,7 +507,7 @@ def fragment_features(ranked, list_cols, label_name, n_ranks):
         decoy_channel_frag_corr_to_best, _resid_corr_to_best,
         _overlap_to_best and _error_from_best
     """
-    from src.channel_fdr import channel_specific_mask, first_of_each, tag_sites
+    from src.fdr.fdr_channel import channel_specific_mask, first_of_each, tag_sites
     frags = (ranked.select("__set", "_rank", "seq", "__fdc_idx")
              .join(list_cols.select("__fdc_idx", "frag_names", "obs_int", "frag_int", "frag_errors"),
                    on="__fdc_idx", how="left", maintain_order="left")
@@ -593,11 +593,10 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None,
     """PredVal and Qvalue for every row of *features* (set_features' table),
     fitted on its *columns*.  Returns (score, q-values, feature
     importance), aligned with the rows; or None, with a warning, when there is
-    no decoy set or no target one, fewer sets than fdr_analysis.CV_FOLDS, or no
+    no decoy set or no target one, fewer sets than model.CV_FOLDS, or no
     feature with information.  Fewer than MIN_DECOYS decoy sets are fitted,
     with a warning that the q-values are coarse."""
-    from src.channel_fdr import feature_importance, model_matrix
-    from src.fdr_analysis import CV_FOLDS, estimate_pep, score_model, target_decoy_qvalues
+    from src.fdr.model import CV_FOLDS, estimate_pep, feature_importance, model_matrix, score_model, target_decoy_qvalues
     is_decoy = features["is_decoy"].to_numpy().astype(bool)
     n_decoys, n_targets = int(is_decoy.sum()), int((~is_decoy).sum())
     if n_decoys == 0 or n_targets == 0:
@@ -647,7 +646,7 @@ def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, sc
                      scan_cycles=None, list_cols=None, label_name=None):
     """The plex-set scoring for one run, into <results_folder>/scoring/:
     FEATURE_FILE (the feature table, with PredVal and Qvalue) and the scoring
-    report (scoring_report.write_scoring_report).
+    report (report.write_scoring_report).
 
     *rows* is the run's precursor-channels (pandas); *scan_coeffs* and *scan_cycles*, when
     given, add the elution features, and *list_cols* and *label_name* the
@@ -660,7 +659,7 @@ def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, sc
     logger.info("Plex-Set Scoring")
     group = rows.groupby(SET_KEYS, sort=False).ngroup().to_numpy()
     features = set_features(rows, scan_coeffs, scan_cycles, list_cols, label_name)
-    from src.scoring_report import FOLDER, write_scoring_report
+    from src.fdr.report import FOLDER, write_scoring_report
     folder = os.path.join(results_folder, FOLDER)
     os.makedirs(folder, exist_ok=True)
 

@@ -2,11 +2,12 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-from src.channel_fdr import _AMINO_ACIDS
-from src.channel_fdr_plots import (ECDF_FOLDER, IDS_PLOT, IMPORTANCE_PLOT, RETAINED_PLOT,
+from src.fdr.fdr_channel import _AMINO_ACIDS
+from src.fdr.report import IMPORTANCE_PLOT, plot_feature_importance
+from src.fdr.report_channel import (ECDF_FOLDER, IDS_PLOT, RETAINED_PLOT,
                                    SCORE_PLOT, ECDF_MAX_POINTS, ecdf_steps, feature_columns,
                                    ks_distance, panels, plot_channel_fdr, plot_channel_scores, plot_feature_ecdfs,
-                                   plot_feature_importance, retained_counts, score_cutoffs)
+                                   retained_counts, score_cutoffs)
 
 
 class TestFeatureEcdfs:

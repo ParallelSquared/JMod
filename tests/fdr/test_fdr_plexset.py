@@ -5,10 +5,10 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from src import plex_scoring
-from src.plex_scoring import (FEATURE_FILE, FIRST_MODEL_OUTPUTS, MIN_DECOYS, fit_plex_scoring, model_columns,
+from src.fdr import fdr_plexset
+from src.fdr.fdr_plexset import (FEATURE_FILE, FIRST_MODEL_OUTPUTS, MIN_DECOYS, fit_plex_scoring, model_columns,
                               run_plex_scoring, set_features)
-from src.scoring_report import (ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, SCORE_PLOT,
+from src.fdr.report import (ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, SCORE_PLOT,
                                 plot_feature_distributions)
 from src.utils.frag_encoding import encode_frag_names
 
@@ -25,7 +25,7 @@ def _rows(**columns):
 @pytest.fixture
 def rank_arrays(monkeypatch):
     """Each measurement channel by channel too (off by default)."""
-    monkeypatch.setattr(plex_scoring, "RANK_ARRAYS", True)
+    monkeypatch.setattr(fdr_plexset, "RANK_ARRAYS", True)
 
 
 class TestSetFeatures:
@@ -327,15 +327,15 @@ class TestFitPlexScoring:
 
     def test_fitted_with_its_own_xgboost_parameters(self, monkeypatch):
         # depth 6, over the precursor scoring's defaults
-        from src import fdr_analysis
+        from src.fdr import model
         made = []
-        real = fdr_analysis.score_model
+        real = model.score_model
 
         def recording(model_type, **kwargs):
             made.append(kwargs)
             return real(model_type, **kwargs)
 
-        monkeypatch.setattr(fdr_analysis, "score_model", recording)
+        monkeypatch.setattr(model, "score_model", recording)
         features = set_features(_separable_sets())
         fit_plex_scoring(features, model_columns(features), 1.0, model_type="xg", n_iterations=2)
         assert len(made) == 2
@@ -365,7 +365,7 @@ class TestRunPlexScoring:
             return np.arange(n, dtype=float), np.full(n, 0.5), pd.DataFrame(
                 {"share_of_gain": [1.0], "share_of_gain_sd": [0.0]}, index=pd.Index(["x"], name="feature"))
 
-        monkeypatch.setattr(plex_scoring, "fit_plex_scoring", fitted)
+        monkeypatch.setattr(fdr_plexset, "fit_plex_scoring", fitted)
         score, q = run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
         # A's decoy channel row gets A's values; C, seen only in the decoy channel, has none
         assert score.tolist()[:3] == [0.0, 0.0, 1.0]

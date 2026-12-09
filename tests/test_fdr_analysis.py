@@ -21,8 +21,11 @@ import pytest
 
 from src.utils.errors import JModError
 from src.utils.io.read_output import MainSearchFiles, MainSearchRows
-from src.fdr_analysis import (score_precursors, score_model, add_median_based_features, process_data,
-                               compute_protein_FDR, id_counts, id_table_lines, report_id_counts, target_decoy_qvalues,
+from src.fdr.model import score_model, target_decoy_qvalues
+from src.fdr.fdr_precursor import score_precursors
+from src.fdr.fdr_protein import compute_protein_FDR
+from src.fdr_analysis import (add_median_based_features, process_data,
+                               id_counts, id_table_lines, report_id_counts,
                                n_real_channels, fill_ms1_quant_gaps,
                                area, walk_to_local_max, gauss_r2_joint, ms1_quality, ms1_quality_pass)
 
@@ -54,7 +57,7 @@ def test_score_model_xgboost_defaults_and_overrides(monkeypatch):
     def spy(params, dtrain, num_boost_round=10, **kwargs):
         fits.append((params["max_depth"], params["eta"], num_boost_round))
         return real_train(params, dtrain, num_boost_round=2, **kwargs)
-    monkeypatch.setattr("src.fdr_analysis.xgb.train", spy)
+    monkeypatch.setattr("src.fdr.model.xgb.train", spy)
     keep = np.ones(len(y), bool)
     # the precursor scoring's: depth 10, 500 rounds, in both fits
     sm = score_model("xg", n_splits=3)
@@ -101,7 +104,7 @@ def test_score_precursors_minimal_fixed(tmp_path):
     assert isinstance(out, pd.DataFrame)
     assert len(out) == len(fdc)
     # the same report as the plex-set scoring's, of the last iteration's model, in scoring/
-    from src.scoring_report import ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, SCORE_PLOT
+    from src.fdr.report import ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, SCORE_PLOT
     written = {p.name for p in (tmp_path / FOLDER).iterdir()}
     assert {FEATURE_IMPORTANCE_FILE, "feature_importance.png", IDS_PLOT, SCORE_PLOT, ECDF_PLOT, HIST_PLOT} <= written
     assert not [name for name in written if "XGBoost" in name]           # no per-fold plots
@@ -153,7 +156,7 @@ def test_score_precursors_scores_the_decoy_channel_but_never_trains_on_or_counts
         trained.append(dtrain.num_row())
         assert "is_decoy_channel" not in dtrain.feature_names
         return real_train(params, dtrain, **kwargs)
-    monkeypatch.setattr("src.fdr_analysis.xgb.train", spy)
+    monkeypatch.setattr("src.fdr.model.xgb.train", spy)
 
     out = score_precursors(fdc, model_type="xg", target_decoy_ratio=1.0)
 
@@ -598,7 +601,7 @@ def test_process_data_flags_and_filters_the_decoy_channel(tmp_path, monkeypatch)
                                                                plexfitMS1_p=0.9, plexfittrace_spec_all=None,
                                                                plexfittrace_all=None, ms1_apex_scan=0))
     # The channel FDR needs spectra; not what this tests
-    monkeypatch.setattr("src.channel_fdr.run_channel_fdr", lambda *args, **kwargs: None)
+    monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", lambda *args, **kwargs: None)
     monkeypatch.setattr("src.fdr_analysis.compute_protein_FDR",
                         lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0,
                                                                             protein="P12345"))
@@ -623,7 +626,8 @@ def test_process_data_plexset_scoring_reads_the_main_search_rows(tmp_path, monke
     tagged run failed in channel_traces).  The real set_features runs here; only
     the model fit is replaced."""
     from types import SimpleNamespace
-    from src import config, plex_scoring
+    from src import config
+    from src.fdr import fdr_plexset
     from src.mass_tags import available_tags
 
     mass_tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
@@ -660,15 +664,15 @@ def test_process_data_plexset_scoring_reads_the_main_search_rows(tmp_path, monke
     def scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, scan_coeffs=None,
                 scan_cycles=None, list_cols=None, label_name=None):
         seen["scan_coeffs"] = scan_coeffs
-        seen["features"] = plex_scoring.set_features(rows, scan_coeffs, scan_cycles)
+        seen["features"] = fdr_plexset.set_features(rows, scan_coeffs, scan_cycles)
         return pd.Series(0.9, index=rows.index), pd.Series(0.001, index=rows.index)
 
-    monkeypatch.setattr(plex_scoring, "run_plex_scoring", scoring)
+    monkeypatch.setattr(fdr_plexset, "run_plex_scoring", scoring)
     monkeypatch.setattr("src.fdr_analysis.ms1_quant",
                         lambda *args, **kwargs: args[0].assign(plex_Area=100.0, plex_bg=5.0, plex_snr=20.0,
                                                                plexfitMS1_p=0.9, plexfittrace_spec_all=None,
                                                                plexfittrace_all=None, ms1_apex_scan=0))
-    monkeypatch.setattr("src.channel_fdr.run_channel_fdr", lambda *args, **kwargs: None)
+    monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", lambda *args, **kwargs: None)
     monkeypatch.setattr("src.fdr_analysis.compute_protein_FDR",
                         lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0, protein="P12345"))
     monkeypatch.setattr("src.fdr_analysis.unstring_floats",
