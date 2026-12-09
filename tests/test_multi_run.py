@@ -99,26 +99,23 @@ class TestPrecursorsPerRun:
         # AAA in two channels of run 1: two rows, areas not summed, and only
         # channel 4 passing its channel FDR (channel 0 through its plex set)
         df = pl.DataFrame({"run_idx": [1, 1, 2], "channel": [0, 4, 4], "untag_prec": ["AAA_2"] * 3,
-                           "plex_Area": [8.0, 4.0, 2.0], "PlexSet_Qvalue": [0.001] * 3,
-                           "Channel_Qvalue": [0.5, 0.001, 0.001], "PlexSet_Global_Qvalue": [0.001] * 3})
+                           "plex_Area": [8.0, 4.0, 2.0], "Qvalue": [0.001] * 3,
+                           "Channel_Qvalue": [0.5, 0.001, 0.001], "Global_Qvalue": [0.001] * 3})
         units = _Units(df, [1, 2])
         assert units.labels == ["1·0", "1·4", "2·0", "2·4"]
         rows = precursors_per_run(df, units, fdr_threshold=0.01).sort("unit")
         assert rows.select("unit", "log2_area", "qvalue_pass").rows() == [
             (0, 3.0, False), (1, 2.0, True), (3, 1.0, True)]
         assert [lvl.label for lvl in units.id_levels(_PRECURSOR_LEVEL)] == [
-            "Channel_Qvalue", "PlexSet_Global_Qvalue", "PlexSet_Qvalue"]
+            "Channel_Qvalue", "Global_Qvalue", "Qvalue"]
         assert [lvl.label for lvl in units.id_levels(_PROTEIN_LEVEL)] == [
             "Protein_Channel_Qvalue", "Protein_Global_Qvalue", "Protein_Qvalue"]
 
     def test_without_a_channel_fdr_there_is_no_channel_level(self):
-        # a row's own Qvalue (the precursor model's) is not plotted as a channel level
         df = pl.DataFrame({"run_idx": [1, 1], "channel": [0, 4], "untag_prec": ["AAA_2"] * 2,
-                           "plex_Area": [8.0, 4.0], "PlexSet_Qvalue": [0.001] * 2, "Qvalue": [0.5, 0.001],
-                           "PlexSet_Global_Qvalue": [0.001] * 2})
+                           "plex_Area": [8.0, 4.0], "Qvalue": [0.001] * 2, "Global_Qvalue": [0.001] * 2})
         units = _Units(df, [1])
-        assert [lvl.label for lvl in units.id_levels(_PRECURSOR_LEVEL)] == ["PlexSet_Global_Qvalue",
-                                                                            "PlexSet_Qvalue"]
+        assert [lvl.label for lvl in units.id_levels(_PRECURSOR_LEVEL)] == ["Global_Qvalue", "Qvalue"]
         assert precursors_per_run(df, units, fdr_threshold=0.01)["qvalue_pass"].all()
 
     def test_label_free_is_qvalue_and_global_qvalue(self):
@@ -155,14 +152,14 @@ class TestProteinsLostToGlobalQ:
         # AAA is a run-level ID in both channels of run 1, but fails the channel FDR in one:
         # it counts in both, as the run-level ID it is
         df = pl.DataFrame({"run_idx": [1, 1], "channel": [0, 4], "untag_prec": ["AAA_2"] * 2,
-                           "plex_Area": [8.0, 4.0], "PlexSet_Qvalue": [0.001] * 2,
-                           "Channel_Qvalue": [0.001, 0.5], "PlexSet_Global_Qvalue": [0.5] * 2})
+                           "plex_Area": [8.0, 4.0], "Qvalue": [0.001] * 2,
+                           "Channel_Qvalue": [0.001, 0.5], "Global_Qvalue": [0.5] * 2})
         units = _Units(df, [1])
         with patch("src.multi_run._save") as save:
             plot_lost_to_global_q(precursors_per_run(df, units, 0.01), _PRECURSOR_LEVEL, units, 0.01, "out")
         ax = save.call_args.args[0].axes[0]
         assert [bar.get_height() for bar in ax.containers[0]] == [0, 1]
-        assert "PlexSet_Qvalue < 0.01" in ax.get_xlabel()
+        assert "Qvalue < 0.01" in ax.get_xlabel()
 
 
 def _two_run_ids(**columns):
@@ -170,8 +167,8 @@ def _two_run_ids(**columns):
     rows = [(run, ch, f"P{p}_2") for run in (1, 2) for ch in (0, 4) for p in range(12)]
     run_idx, channel, untag_prec = zip(*rows)
     return pl.DataFrame({"run_idx": run_idx, "channel": channel, "untag_prec": untag_prec,
-                         "plex_Area": np.linspace(1e5, 1e6, len(rows)), "PlexSet_Qvalue": [0.001] * len(rows),
-                         "PlexSet_Global_Qvalue": [0.001] * len(rows),
+                         "plex_Area": np.linspace(1e5, 1e6, len(rows)), "Qvalue": [0.001] * len(rows),
+                         "Global_Qvalue": [0.001] * len(rows),
                          **{name: values(rows) for name, values in columns.items()}})
 
 
@@ -185,12 +182,12 @@ def _panel_titles_of(plot, df):
 class TestIntensityPlotsSayWhichIds:
     @pytest.mark.parametrize("plot", [plot_intensity_per_run, plot_run_correlation])
     def test_without_a_channel_fdr_one_panel_of_the_run_level_ids(self, plot):
-        assert _panel_titles_of(plot, _two_run_ids()) == ["precursors at PlexSet_Qvalue < 0.01"]
+        assert _panel_titles_of(plot, _two_run_ids()) == ["precursors at Qvalue < 0.01"]
 
     @pytest.mark.parametrize("plot", [plot_intensity_per_run, plot_run_correlation])
     def test_with_a_channel_fdr_a_second_panel_of_those_passing_it(self, plot):
         df = _two_run_ids(Channel_Qvalue=lambda rows: [0.001] * len(rows))
-        assert _panel_titles_of(plot, df) == ["precursors at PlexSet_Qvalue < 0.01",
+        assert _panel_titles_of(plot, df) == ["precursors at Qvalue < 0.01",
                                               "precursors at Channel_Qvalue < 0.01"]
 
     def test_the_channel_panel_keeps_only_the_precursors_passing_their_channel_fdr(self):
@@ -258,12 +255,13 @@ class TestGroupedResults:
         assert grouped.select("untag_prec", "run_idx").rows() == [("AAA_2", 1), ("AAA_2", 2), ("BBB_2", 1)]
         assert "Global_Qvalue" in grouped.columns
 
-    def test_multiplexed_runs_name_the_global_qvalue_after_the_plex_set(self, tmp_path):
-        run = _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001), ("BBB", True, 0.1, 0.5)],
-                         extra={"PlexSetScore": [0.9, 0.1], "PlexSet_Qvalue": [0.001, 0.5]})
+    def test_multiplexed_runs_have_the_same_qvalue_names(self, tmp_path):
+        run = _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001), ("AAA", False, 0.9, 0.001),
+                                         ("BBB", True, 0.1, 0.5)], channels=[0, 4, 0])
         grouped, precursors, _ = collect_results({1: run}, target_decoy_ratio=1.0, fdr_threshold=0.01)
-        assert "PlexSet_Global_Qvalue" in grouped.columns and "Global_Qvalue" not in grouped.columns
-        assert "PlexSet_Global_Qvalue" in precursors.columns
+        assert {"Qvalue", "Global_Qvalue", "Protein_Global_Qvalue"} <= set(grouped.columns)
+        assert not [c for c in grouped.columns if c.startswith("PlexSet")]
+        assert "Global_Qvalue" in precursors.columns
 
     def test_coeff_and_prec_im_are_kept_only_when_the_runs_have_them(self, tmp_path):
         with_them = _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001)])

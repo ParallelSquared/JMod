@@ -12,32 +12,29 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
-"""Plex-set scoring: the plex-set model of the run's IDs, one row per plex set,
-giving PlexSetScore and PlexSet_Qvalue -- the alternative to the precursor
-model (score_precursors), chosen by --scoring (fdr_analysis.resolve_scoring).
+"""Plex-set scoring: the scoring of a run with 2 or more channels, one row per
+plex set, giving each set's PredVal and Qvalue (fdr_analysis.process_data;
+label-free runs are scored per precursor, score_precursors).
 
 A plex set is one untagged precursor in one run: the same peptide searched once
 per channel, targets and decoys apart (each channel's target has its own decoy,
 and the decoys of a set share their untagged precursor, as the targets do).
-With the precursor model a set's PlexSet_Qvalue ranks it by its best channel's
-PredVal alone (fdr_analysis.precursor_set_scores).  This model sees every
-channel of the set at once: the measurements of each channel
-side by side, and whether the channels agree with each other -- real channels
-of one peptide co-elute and share their errors; the channels of a false set are
-independent draws and need not.
+The model sees every channel of the set at once: the measurements of each
+channel side by side, and whether the channels agree with each other -- real
+channels of one peptide co-elute and share their errors; the channels of a
+false set are independent draws and need not.
 
 It is built from the same per-channel measurements the precursor scoring
-trains on (fdr_analysis.NOT_FEATURES says which are not), and from nothing the
-precursor scoring outputs (FIRST_MODEL_OUTPUTS: PredVal and the q-values from
-it), so the two can be compared as alternatives.  Nothing from MS1 quant
-either: it quantifies targets alone, so anything it computes would tell the
-targets from the decoys.  The decoy channel's rows are left out, as they are
-of the precursor scoring's training and q-values: a set seen only in the decoy
-channel has no PlexSetScore or PlexSet_Qvalue.
+trains on (fdr_analysis.NOT_FEATURES says which are not), and from no score
+or q-value (FIRST_MODEL_OUTPUTS).  Nothing from MS1 quant either: it
+quantifies targets alone, so anything it computes would tell the targets from
+the decoys.  The decoy channel's rows are left out, as they are of the
+precursor scoring's training and q-values: a set seen only in the decoy
+channel has no PredVal or Qvalue.
 
 Fitted as the precursor scoring is: cross-validated, grouped by peptide, with
 two semi-supervised refits on this model's own q-values.  The q-values use the
-run's target/decoy ratio, as the precursor model's do.
+run's target/decoy ratio, as the precursor scoring's do.
 """
 
 import os
@@ -63,20 +60,19 @@ SCORE_PLOT = "plex_set_score.png"
 ECDF_PLOT = "ecdf_top_features.png"
 HIST_PLOT = "hist_top_features.png"
 N_PLOTTED_FEATURES = 30
-SCORE_COLUMNS = ["PlexSetScore", "PlexSet_Qvalue"]
+SCORE_COLUMNS = ["PredVal", "Qvalue"]
 
-# What a plex set is, as for the precursor model's (fdr_analysis.precursor_set_scores)
+# What a plex set is
 SET_KEYS = ["file_name", "untag_prec", "is_decoy"]
-# Carried into the feature table so it stands on its own; not features.  With
-# --scoring both, the precursor model's untag_prec_Qvalue, compared against
-_ID_COLUMNS = [*SET_KEYS, "stripped_seq", "untag_prec_Qvalue"]
+# Carried into the feature table so it stands on its own; not features
+_ID_COLUMNS = [*SET_KEYS, "stripped_seq"]
 # The CV groups: a peptide's charges in one fold, as for the precursor scoring
 GROUP_COLUMN = "stripped_seq"
 
-# The precursor scoring's outputs, and what is built on them, never features
-# here (most are made after this model runs; listed so they never can be)
-FIRST_MODEL_OUTPUTS = ["PredVal", "Qvalue", "untag_prec_Qvalue", "Protein_Qvalue", "ChannelScore",
-                       "Channel_Qvalue", "Protein_Channel_Qvalue", *SCORE_COLUMNS]
+# The scores and q-values, and what is built on them, never features here
+# (all are made after this model runs; listed so they never can be)
+FIRST_MODEL_OUTPUTS = ["PredVal", "Qvalue", "Protein_Qvalue", "ChannelScore",
+                       "Channel_Qvalue", "Protein_Channel_Qvalue"]
 # The channels of a set are laid side by side in this order, highest first:
 # <feature>_rank<i> is the i-th channel's.  By rank, not by channel: the model
 # is to learn how many channels agree and how well, not anything about a
@@ -605,8 +601,8 @@ def model_columns(features):
 
 def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None,
                      n_iterations=N_ITERATIONS, train_q=TRAIN_Q, pep_cut=PEP_CUT):
-    """PlexSetScore and PlexSet_Qvalue for every row of *features* (set_features'
-    table), fitted on its *columns*.  Returns (score, q-values, feature
+    """PredVal and Qvalue for every row of *features* (set_features' table),
+    fitted on its *columns*.  Returns (score, q-values, feature
     importance), aligned with the rows; or None, with a warning, when there is
     no decoy set or no target one, fewer sets than fdr_analysis.CV_FOLDS, or no
     feature with information.  Fewer than MIN_DECOYS decoy sets are fitted,
@@ -617,10 +613,10 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None,
     n_decoys, n_targets = int(is_decoy.sum()), int((~is_decoy).sum())
     if n_decoys == 0 or n_targets == 0:
         logger.warning(f"Plex-set scoring: no {'decoy' if n_decoys == 0 else 'target'} plex sets. "
-                       f"No PlexSet_Qvalue")
+                       f"No Qvalue")
         return None
     if n_decoys < MIN_DECOYS:
-        logger.warning(f"Plex-set scoring: only {n_decoys} decoy plex sets; PlexSet_Qvalue is coarse")
+        logger.warning(f"Plex-set scoring: only {n_decoys} decoy plex sets; Qvalue is coarse")
     groups = features[GROUP_COLUMN].to_numpy()
     X, dead = model_matrix(features, columns)
     model_type = model_type or config.score_model
@@ -632,7 +628,7 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None,
     if features.height < CV_FOLDS or X.shape[1] == 0:
         problem = (f"only {features.height} plex sets" if features.height < CV_FOLDS
                    else "no feature varies")
-        logger.warning(f"Plex-set scoring: {problem}. No PlexSet_Qvalue")
+        logger.warning(f"Plex-set scoring: {problem}. No Qvalue")
         return None
     y = (~is_decoy).astype(int)
 
@@ -661,12 +657,12 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None,
 def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, scan_coeffs=None,
                      scan_cycles=None, list_cols=None, label_name=None):
     """The plex-set scoring for one run, into <results_folder>/plex_scoring/:
-    FEATURE_FILE (the feature table, with PlexSetScore and PlexSet_Qvalue),
+    FEATURE_FILE (the feature table, with PredVal and Qvalue),
     FEATURE_IMPORTANCE_FILE and the plots.
 
     *rows* is the run's precursor-channels (pandas); *scan_coeffs* and *scan_cycles*, when
     given, add the elution features, and *list_cols* and *label_name* the
-    fragment features (set_features).  Returns (PlexSetScore, PlexSet_Qvalue), two
+    fragment features (set_features).  Returns (PredVal, Qvalue), two
     Series aligned with *rows*: every row gets its set's, the decoy channel's
     rows too; NaN for a set seen only in the decoy channel, and everywhere when
     nothing was fitted.
@@ -685,8 +681,8 @@ def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, sc
         score, q, importance = fitted
         sets = features["__set"].to_numpy()
         score_by_set[sets], q_by_set[sets] = score, q
-        features = features.with_columns(pl.Series("PlexSetScore", score, dtype=pl.Float64),
-                                         pl.Series("PlexSet_Qvalue", q, dtype=pl.Float64))
+        features = features.with_columns(pl.Series("PredVal", score, dtype=pl.Float64),
+                                         pl.Series("Qvalue", q, dtype=pl.Float64))
         importance.to_csv(os.path.join(folder, FEATURE_IMPORTANCE_FILE))
         from src.channel_fdr_plots import plot_feature_importance
         plot_feature_importance(importance, folder)
@@ -699,19 +695,13 @@ def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, sc
             pd.Series(q_by_set[group], index=rows.index))
 
 
-def set_counts(features, fdr_threshold):
-    """{q-value column: target plex sets at or below *fdr_threshold*}, for
-    PlexSet_Qvalue and, with --scoring both, the precursor model's
-    untag_prec_Qvalue, over the sets of *features*."""
-    targets = features.filter(~pl.col("is_decoy"))
-    return {c: int((targets[c] <= fdr_threshold).sum())
-            for c in ("untag_prec_Qvalue", "PlexSet_Qvalue") if c in targets.columns}
+def set_count(features, fdr_threshold):
+    """The target plex sets of *features* at Qvalue <= *fdr_threshold*."""
+    return int((features.filter(~pl.col("is_decoy"))["Qvalue"] <= fdr_threshold).sum())
 
 
 def report_counts(features, fdr_threshold):
-    counts = set_counts(features, fdr_threshold)
-    logger.info(f"Plex sets at {fdr_threshold:g} FDR: "
-                + ", ".join(f"{n} by {column}" for column, n in counts.items()))
+    logger.info(f"Plex sets at {fdr_threshold:g} FDR: {set_count(features, fdr_threshold)}")
 
 
 # The x axis of IDS_PLOT runs from 0 to this
@@ -719,23 +709,18 @@ Q_RANGE = 0.1
 
 
 def plot_ids_vs_qvalue(features, folder, fdr_threshold=0.01):
-    """Target plex sets at or below each q-value, by PlexSet_Qvalue (the set
-    model) and, with --scoring both, the precursor model's untag_prec_Qvalue
-    (best channel), with the threshold marked.  Into *folder*/IDS_PLOT."""
+    """Target plex sets at or below each Qvalue, with the threshold marked.
+    Into *folder*/IDS_PLOT."""
     targets = features.filter(~pl.col("is_decoy"))
     fig, ax = plt.subplots(figsize=(7, 4.5))
-    for column, label in (("untag_prec_Qvalue", "precursor model (untag_prec_Qvalue)"),
-                          ("PlexSet_Qvalue", "plex-set model (PlexSet_Qvalue)")):
-        if column not in targets.columns:
-            continue
-        q = targets[column].drop_nulls().drop_nans().to_numpy()
-        shown = np.sort(q[q <= Q_RANGE])
-        n_at = int((q <= fdr_threshold).sum())
-        ax.step(np.append(shown, Q_RANGE), np.append(np.arange(1, shown.size + 1), shown.size),
-                where="post", label=f"{label}: {n_at} at {fdr_threshold:g}")
+    q = targets["Qvalue"].drop_nulls().drop_nans().to_numpy()
+    shown = np.sort(q[q <= Q_RANGE])
+    n_at = int((q <= fdr_threshold).sum())
+    ax.step(np.append(shown, Q_RANGE), np.append(np.arange(1, shown.size + 1), shown.size),
+            where="post", label=f"{n_at} at {fdr_threshold:g}")
     ax.axvline(fdr_threshold, color="grey", linestyle=":", linewidth=1)
     ax.set_xlim(0, Q_RANGE)
-    ax.set_xlabel("q-value")
+    ax.set_xlabel("Qvalue")
     ax.set_ylabel("Target plex sets at or below it")
     ax.grid(alpha=0.3)
     ax.legend(fontsize=8, loc="lower right")
@@ -745,14 +730,14 @@ def plot_ids_vs_qvalue(features, folder, fdr_threshold=0.01):
 
 
 def plot_score(features, folder, bins=50):
-    """PlexSetScore of the target and decoy plex sets.  Into *folder*/SCORE_PLOT."""
-    score = features["PlexSetScore"].to_numpy()
+    """PredVal of the target and decoy plex sets.  Into *folder*/SCORE_PLOT."""
+    score = features["PredVal"].to_numpy()
     is_decoy = features["is_decoy"].to_numpy().astype(bool)
     fig, ax = plt.subplots(figsize=(7, 4.5))
     edges = np.histogram_bin_edges(score, bins)
     ax.hist(score[~is_decoy], edges, alpha=0.5, label=f"Target sets ({int((~is_decoy).sum())})")
     ax.hist(score[is_decoy], edges, alpha=0.5, label=f"Decoy sets ({int(is_decoy.sum())})")
-    ax.set_xlabel("PlexSetScore")
+    ax.set_xlabel("PredVal")
     ax.set_ylabel("Plex sets")
     ax.legend()
     fig.tight_layout()
@@ -795,7 +780,7 @@ def _feature_panel(ax, title):
 def plot_feature_distributions(features, importance, folder, fdr_threshold=0.01, n=N_PLOTTED_FEATURES):
     """How the *n* features with the most gain (*importance*, fit_plex_scoring's)
     are distributed in three groups of sets: the IDs (target sets at
-    PlexSet_Qvalue <= *fdr_threshold*), the other target sets (non-ID targets:
+    Qvalue <= *fdr_threshold*), the other target sets (non-ID targets:
     above it, or with none), and the decoys -- the model's stand-in for false
     targets, so what separates the IDs from them is what it uses.  Into *folder*:
 
@@ -808,13 +793,13 @@ def plot_feature_distributions(features, importance, folder, fdr_threshold=0.01,
     counts).  Its x range is the _DISTRIBUTION_CLIP percentiles over the
     groups, and the histograms clip into their end bins.  Features not in
     *features* (or with no value in any group) are left out; nothing is drawn
-    without a PlexSet_Qvalue.
+    without a Qvalue.
     """
     from src.channel_fdr import IMPORTANCE_COLUMN
-    if "PlexSet_Qvalue" not in features.columns:
+    if "Qvalue" not in features.columns:
         return
     targets = ~features["is_decoy"].cast(pl.Boolean)
-    ids = targets & (features["PlexSet_Qvalue"] <= fdr_threshold).fill_null(False)
+    ids = targets & (features["Qvalue"] <= fdr_threshold).fill_null(False)
     groups = {"IDs": ids, "non-ID targets": targets & ~ids, "decoys": ~targets}
     sizes = {g: int(mask.sum()) for g, mask in groups.items()}
     share = importance[IMPORTANCE_COLUMN].sort_values(ascending=False)
@@ -823,7 +808,7 @@ def plot_feature_distributions(features, importance, folder, fdr_threshold=0.01,
     if not top:
         return
     labels = {g: f"{g} ({sizes[g]:,})" for g in groups}
-    ids_label = f"IDs = target sets at PlexSet_Qvalue <= {fdr_threshold:g}"
+    ids_label = f"IDs = target sets at Qvalue <= {fdr_threshold:g}"
     clip = f"{_DISTRIBUTION_CLIP[0]:g}-{_DISTRIBUTION_CLIP[1]:g}th percentile"
     values = {f: {g: _feature_values(features, mask, f) for g, mask in groups.items()} for f in top}
 

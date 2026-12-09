@@ -57,11 +57,11 @@ IMPORTANCE_SPREAD_COLUMN = "share_of_gain_sd"
 SCORE_COLUMNS = ["ChannelScore", "Channel_Qvalue"]
 
 # Carried into the feature table so it stands on its own: the row's identity and
-# the set-level score the rows were kept by.  The row's own score is PredVal, a
-# feature; Qvalue is not carried, being a coarser step function of it.  These are
-# the table's only columns that are not features
+# the run-level q-value the rows were kept by (Qvalue, their plex set's).  These
+# are the table's only columns that are not features: PredVal, being the plex
+# set's, is neither, as it says nothing that tells one channel from another
 _ID_COLUMNS = ["file_name", "seq", "untag_seq", "untag_prec", "protein", "channel", "time_channel",
-               "is_decoy_channel", "PlexSet_Qvalue"]
+               "is_decoy_channel", "Qvalue"]
 
 # ms1_quant's outputs the MS1 features read: this channel's plex-fit coefficient
 # and the joint fit's quality at every scan of the set's fit window (arrays),
@@ -69,10 +69,6 @@ _ID_COLUMNS = ["file_name", "seq", "untag_seq", "untag_prec", "protein", "channe
 # apex.  Read, not written: the traces stay in all_precursors.parquet
 _MS1_COLUMNS = ["plexfittrace_all", "plexfittrace_ps_all", "plexfittrace_spec_all",
                 "ms1_apex_scan", "Ms1_spec_id"]
-# The run's own score for the row (the discriminant behind Qvalue), carried
-# when the precursor model scored the run; with the plex-set model there is
-# none (it scores sets, not rows)
-_OPTIONAL_CARRIED_FEATURES = ["PredVal"]
 # A Gaussian fit to fewer points than this says nothing
 MIN_MS1_POINTS = 5
 
@@ -488,7 +484,7 @@ def ms1_features(coeff_trace, ps_trace, spec_trace, ms1_apex_scan, ms1_spec_id,
 # each is taken on its own, so the reference can be a different channel for
 # every feature.
 _FROM_EXTREME = {
-    **dict.fromkeys(["PredVal", "n_scans", "smoothness", "apex_pc1", "hyperscore",
+    **dict.fromkeys(["n_scans", "smoothness", "apex_pc1", "hyperscore",
                      "n_corr_frags", "mean_frag_corr", "median_frag_corr", "max_frag_corr", "min_frag_corr",
                      "mean_top3_frag_corr", "frac_corr_above_0p5", "mean_frag_mean_corr",
                      *_RANKED_CORRELATIONS, "mean_prec_frag_corr", "max_prec_frag_corr",
@@ -505,25 +501,6 @@ _FROM_EXTREME = {
                      "frac_shared_intensity", "max_matched_residuals_nearby_min", "gof_stats_nearby_min",
                      "scribe_scores_nearby_min", "chan_frag_error", "chan_minus_shared_frag_error"], "min"),
 }
-# <feature>_from_best: the row's value minus the best channel's, the channel
-# of the set with the highest PredVal (the run's own score, which knows
-# nothing of which channel is the decoy -- the decoy channel can be best, and
-# must be able to be, or it would be measured against a different reference
-# than the false IDs of a real channel it stands in for).  Channels tied for
-# it (PredVal saturates near 1 in float32) are all best, and the reference is
-# their mean: breaking the tie by anything about the channel would put the
-# channel into the feature.  One reference for every feature, so these also
-# take the features with no better end (signed errors, where the peptide
-# eluted).  Not PredVal itself: its _from_best is its _from_max.  Never
-# abundance, as everywhere here: its difference from the best channel is the
-# ratio the experiment measures.  With is_best_of_set.  Only when the run was
-# scored by the precursor model (--scoring precursor): with the plex-set
-# model there is no PredVal, and so no best channel
-_FROM_BEST = [f for f in _FROM_EXTREME if f != "PredVal"] + [
-    "rt", "rt_error", "im_error", "ms1_ms2_apex_delta", "std_frag_corr", "manhattan_distances",
-    "manhattan_distances_nearby_max", "fitted_spectral_contrasts", "frac_int_matched", "frac_int_pred",
-    "frac_int_uniq_pred", "frac_int_matched_pred", "frac_int_matched_pred_sigcoeff", "n_shared_frags",
-    "frac_shared_frags_matched", "shared_frag_error", "plexfit_sigma", "plexfit_trace_cv_nonzero"]
 
 
 def set_keys(features):
@@ -533,33 +510,23 @@ def set_keys(features):
 
 
 def add_set_comparisons(features):
-    """*features* with every _FROM_EXTREME comparison and, when it has a
-    PredVal (the precursor model scored the run), every _FROM_BEST one and
-    is_best_of_set added.  Null throughout a set with one channel here, which
-    has nothing to compare against (it would be best of itself, every
-    difference 0).  A difference is null where either value is; the mean of
-    tied best channels is over those of them with a value."""
+    """*features* with every _FROM_EXTREME comparison added.  Null throughout
+    a set with one channel here, which has nothing to compare against (it
+    would be best of itself, every difference 0).  A difference is null where
+    either value is."""
     keys = set_keys(features)
-    has_predval = "PredVal" in features.columns
     added = {f"{f}_from_{better}": pl.col(f) - (pl.col(f).max() if better == "max" else pl.col(f).min()).over(keys)
-             for f, better in _FROM_EXTREME.items() if has_predval or f != "PredVal"}
-    if has_predval:
-        best = pl.col("_best")
-        added |= {**{f"{f}_from_best": pl.col(f) - pl.col(f).filter(best).mean().over(keys) for f in _FROM_BEST},
-                  "is_best_of_set": best}
-        features = features.with_columns(_best=pl.col("PredVal") == pl.col("PredVal").max().over(keys))
+             for f, better in _FROM_EXTREME.items()}
     alone = pl.len().over(keys) == 1
-    return (features
-            .with_columns(pl.when(alone).then(None).otherwise(e).alias(name) for name, e in added.items())
-            .drop("_best", strict=False))
+    return features.with_columns(pl.when(alone).then(None).otherwise(e).alias(name) for name, e in added.items())
 
 
 def build_channel_features(ids, list_cols, scan_coeffs, scan_cycles, library, mass_tag, fdr_threshold):
     """The channel-evidence table for the rows of *ids* worth scoring.
 
     Those are the target rows of every plex set that passed the run's FDR
-    (its set-level q-value, PlexSet_Qvalue: one value for a whole set, so a set
-    is kept or dropped together).  The decoy channel's rows are kept: they are
+    (its Qvalue, the plex set's: one value for a whole set, so a set is kept or
+    dropped together).  The decoy channel's rows are kept: they are
     the null the channel-level FDR is measured against.
 
     *list_cols* holds the apex scan's matched fragments (read straight from
@@ -572,10 +539,8 @@ def build_channel_features(ids, list_cols, scan_coeffs, scan_cycles, library, ma
                if c not in ids.columns]
     if missing:
         raise KeyError(f"Channel features need these columns of the run's IDs; missing {missing}")
-    from src.fdr_analysis import set_qvalue_column
-    keep = (~ids["is_decoy"].to_numpy()) & (ids[set_qvalue_column(ids)].to_numpy() < fdr_threshold)
+    keep = (~ids["is_decoy"].to_numpy()) & (ids["Qvalue"].to_numpy() < fdr_threshold)
     scored = ids.loc[keep, [c for c in _ID_COLUMNS if c in ids.columns] + _CARRIED_FEATURES
-                           + [c for c in _OPTIONAL_CARRIED_FEATURES if c in ids.columns]
                            + _RULE_COLUMNS + _MS1_COLUMNS + ["last_aa", "__fdc_idx"]]
     # Where each precursor is tagged, read off its sequence (tag_sites).  An
     # untagged one (no K under a K-only tag) was searched once: it has no channels
@@ -680,7 +645,7 @@ def build_channel_features(ids, list_cols, scan_coeffs, scan_cycles, library, ma
 # With them, their comparisons within the set (add_set_comparisons).
 _MS1_FIT_FEATURES = _MS1_FEATURES + ["ms1_cor", "iso_cor", "traceproduct", "gauss_r2_joint", "plexfitMS1_p"]
 _MS1_FIT_COLUMNS = _MS1_FIT_FEATURES + [f"{f}_from_{end}" for f in _MS1_FIT_FEATURES
-                                        for end in ("max", "min", "best")]
+                                        for end in ("max", "min")]
 
 
 def model_columns(features):

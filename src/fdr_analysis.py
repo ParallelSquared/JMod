@@ -236,15 +236,15 @@ def _gaussian_fit_r2(traces, lens, center):
 
 def ms1_quality(ids):
     """MS1_quality of every row of ``ids``, one run's filtered IDs (pandas, with
-    the channel FDR's ChannelScore when it was fitted, or else PredVal from the
-    precursor model or PlexSetScore from the plex-set model, plexfitMS1_p,
-    plex_snr and plex_Area); see the comment above NO_MS1_QUANT_FACTOR."""
+    the channel FDR's ChannelScore when it was fitted, or else PredVal,
+    plexfitMS1_p, plex_snr and plex_Area); see the comment above
+    NO_MS1_QUANT_FACTOR."""
     def pct(values):  # percentile within the run; NaN stays NaN
         return values.rank(method="average") / values.count()
     if ids.get("ChannelScore", pd.Series()).notna().any():
         id_score = ids["ChannelScore"]
     else:
-        id_score = ids["PredVal"] if "PredVal" in ids.columns else ids["PlexSetScore"]
+        id_score = ids["PredVal"]
     parts = [pct(id_score).fillna(0.0), pct(ids["plexfitMS1_p"].clip(lower=0)).fillna(0.0),
              pct(ids["plex_snr"]).fillna(0.0)]
     score = np.power(np.prod(parts, axis=0), 1.0 / len(parts))
@@ -291,14 +291,14 @@ def ms1_quality_pass(ids):
 
 
 # Left NaN by ms1_quant's fill (fill_ms1_quant_gaps)
-_UNFILLED_QVALUES = ("Qvalue", "untag_prec_Qvalue", "PlexSetScore", "PlexSet_Qvalue")
+_UNFILLED_QVALUES = ("PredVal", "Qvalue")
 
 
 def fill_ms1_quant_gaps(dat):
     """*dat* with every NaN 0, as ms1_quant has always left it, except in the
-    q-values: a NaN there is "not scored" (the decoy channel's Qvalue, and the
-    best channel's of a set where only the decoy channel was found), and a 0
-    would pass every threshold; and in the MS1 quant's per-scan arrays
+    score and q-value: a NaN there is "not scored" (the decoy channel's, label
+    free, and a plex set's found only in the decoy channel), and a 0 would
+    pass every threshold; and in the MS1 quant's per-scan arrays
     (MS1_LIST_COLUMNS), where a row without a quant has None."""
     skip = set(_UNFILLED_QVALUES) | set(MS1_LIST_COLUMNS)
     dat = dat.fillna({c: 0 for c in dat.columns if c not in skip})
@@ -330,7 +330,7 @@ def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,timeplex=
     
     #only quantify confident precs
     if config.args.unfiltered_quant: #this will not execute if you specificy --unfiltered_quant (inherently stored as false)
-        fdc = fdc[fdc[set_qvalue_column(fdc)] < 0.01].reset_index(drop=True)
+        fdc = fdc[fdc["Qvalue"] < 0.01].reset_index(drop=True)
 
     if mass_tag:
         # The fit builds each set's channels from the tag, which carries the decoy
@@ -703,8 +703,8 @@ def target_decoy_qvalues(scores, is_decoy, target_decoy_ratio=1.0, rows=None):
     (1 + decoys at or above) / (targets at or above) x *target_decoy_ratio*,
     monotonized, so each is the lowest at or below it.  Ties keep the order of
     the rows (a stable sort).  Every q-value JMod reports is this: Qvalue,
-    PlexSet_Qvalue, Protein_Qvalue, Channel_Qvalue and the experiment's
-    global q-values (multi_run.global_qvalues).
+    Protein_Qvalue, Channel_Qvalue and the experiment's global q-values
+    (multi_run.global_qvalues).
 
     With *rows* (a mask), of those rows alone, NaN for every other.
     """
@@ -959,17 +959,15 @@ def id_counts(df):
     real channels only: the decoy channel's IDs are none.
 
     Each level is what a precursor or protein in that channel must pass:
-      - "plex set Q" (or "Q", with no plex sets: a label-free run): the
-        set-level q-value, PlexSet_Qvalue or Qvalue (set_qvalue_column) (a
-        protein: Protein_Qvalue, and a precursor there at that q-value)
+      - "Q": the run-level q-value, Qvalue (a protein: Protein_Qvalue, and a
+        precursor there at that q-value)
       - "chan Q", when the run has a channel FDR: Channel_Qvalue (a
         protein: Protein_Qvalue and Protein_Channel_Qvalue)
     """
     real = ~df["is_decoy_channel"].astype(bool) if "is_decoy_channel" in df.columns else True
     targets = (df["is_decoy"] == False) & real
     passes = lambda column: df[column] < ID_COUNT_FDR          # NaN passes nothing
-    qvalue = set_qvalue_column(df)
-    levels = [("plex set Q" if qvalue == "PlexSet_Qvalue" else "Q", passes(qvalue), passes(qvalue))]
+    levels = [("Q", passes("Qvalue"), passes("Qvalue"))]
     if {"Channel_Qvalue", "Protein_Channel_Qvalue"} <= set(df.columns) and df["Channel_Qvalue"].notna().any():
         levels.append(("chan Q", passes("Channel_Qvalue"), passes("Protein_Channel_Qvalue")))
     counts = {}
@@ -1044,12 +1042,6 @@ def id_table_lines(table, timeplex=False, silac=False, gap=3):
         lines += [line(header), *map(line, body), line(total), ""]
     return lines[:-1]
 
-SCORING_MODELS = ("precursor", "plexset", "both")
-_SCORING_NAMES = {"precursor": "the precursor model",
-                  "plexset": "the plex-set model",
-                  "both": "both models (the plex-set model's PlexSet_Qvalue used downstream)"}
-
-
 def n_real_channels(fdc):
     """How many channels the run's rows are in, the decoy channel left out: its
     (channel, SILAC channel) pairs.  1 for a label-free run."""
@@ -1057,68 +1049,14 @@ def n_real_channels(fdc):
     return len(fdc.loc[real, ["channel", "silac_channel"]].drop_duplicates())
 
 
-def resolve_scoring(setting, n_channels):
-    """The model the run is scored by, from --scoring (*setting*) and its
-    *n_channels*: "plexset" (the plex-set model, plex_scoring), "precursor"
-    (score_precursors), or "both" (the two; the plex-set model's values used
-    downstream).  auto is plexset with 2 or more channels, precursor otherwise;
-    plexset or both with fewer than 2 falls back to precursor, with a warning,
-    as a plex set of one channel has nothing to compare.  Logs which."""
-    setting = str(setting or "auto").lower()
-    if setting not in ("auto", *SCORING_MODELS):
-        raise JModError(f"--scoring {setting}: choose auto, precursor, plexset or both")
-    model = ("plexset" if n_channels >= 2 else "precursor") if setting == "auto" else setting
-    if model in ("plexset", "both") and n_channels < 2:
-        logger.warning(f"--scoring {model} needs at least 2 channels; this run has {n_channels}. "
-                       f"Using the precursor model")
-        model = "precursor"
-    logger.info(f"Scoring with {_SCORING_NAMES[model]} "
-                f"(--scoring {setting}, {n_channels} channel{'s' if n_channels != 1 else ''})")
-    return model
-
-
-def set_qvalue_column(df):
-    """The run's set-level q-value: PlexSet_Qvalue when the run has plex sets
-    (2 or more channels), whichever model scored it; Qvalue when not (a
-    label-free run, one row per precursor).  *df*: a pandas or polars frame,
-    or a polars schema."""
-    return "PlexSet_Qvalue" if "PlexSet_Qvalue" in getattr(df, "columns", df) else "Qvalue"
-
-
-def set_score_column(df):
-    """The score behind set_qvalue_column: PlexSetScore, or PredVal."""
-    return "PlexSetScore" if "PlexSetScore" in getattr(df, "columns", df) else "PredVal"
-
-
-def precursor_set_scores(fdx, target_decoy_ratio):
-    """(PlexSetScore, PlexSet_Qvalue) of every row, by the precursor model: its
-    plex set's best PredVal over its channels, and the run's q-value of that.
-
-    The sets, targets and decoys apart (run, untag_prec, is_decoy), are ranked
-    and counted as score_precursors counts the rows for Qvalue, with the same
-    *target_decoy_ratio*.  The decoy channel's PredVal is not counted, as it is
-    not for Qvalue: its rows get their set's values from the real channels, NaN
-    for a set seen only in it.  Two Series aligned with *fdx*.
-    """
-    group = fdx.groupby(["file_name", "untag_prec", "is_decoy"], sort=False).ngroup().to_numpy()
-    predval = fdx["PredVal"]
-    if "is_decoy_channel" in fdx.columns:
-        predval = predval.where(~fdx["is_decoy_channel"].astype(bool))
-    best = predval.groupby(group).max().to_numpy()                        # NaN: only the decoy channel
-    is_decoy = fdx["is_decoy"].groupby(group).first().to_numpy().astype(bool)
-    q = target_decoy_qvalues(best, is_decoy, target_decoy_ratio, ~np.isnan(best))
-    return pd.Series(best[group], index=fdx.index), pd.Series(q[group], index=fdx.index)
-
-
 def compute_protein_FDR(df, target_decoy_ratio):
-    """Protein_Qvalue onto *df*: each protein in the run, by its best plex set
-    (PlexSetScore) at PlexSet_Qvalue < 0.01, or with no plex sets (a label-free
-    run) its best precursor (PredVal) at Qvalue < 0.01, against the library's
-    decoy proteins (set_qvalue_column, set_score_column)."""
+    """Protein_Qvalue onto *df*: each protein in the run, by its best PredVal at
+    Qvalue < 0.01 -- its best plex set's, or label-free its best precursor's --
+    against the library's decoy proteins."""
     logger.info("")
     logger.info("Computing Protein FDR")
 
-    qvalue, score = set_qvalue_column(df), set_score_column(df)
+    qvalue, score = "Qvalue", "PredVal"
     df["run_chan"] = df["file_name"].astype(str) + df["channel"].astype(str)+ df["silac_channel"].astype(str)
     df_seqchargeqvals = df[df[qvalue] < 0.01].copy().reset_index(drop=True) #filter
     df_seqchargeqvals["best_score"] = df_seqchargeqvals.groupby(["protein", "is_decoy"])[score].transform("max")
@@ -1142,8 +1080,7 @@ def compute_protein_FDR(df, target_decoy_ratio):
 
 def report_id_counts(df, results_folder=None):
     """The run's ID table (id_counts): into the log, its run-level IDs alone
-    (the set-level q-value: PlexSet_Qvalue, or Qvalue label-free, and
-    Protein_Qvalue); into <results_folder>/Summary.txt, those and, when the run
+    (Qvalue and Protein_Qvalue); into <results_folder>/Summary.txt, those and, when the run
     has a channel FDR, its precursors and proteins at the channel q-value too."""
     table = id_counts(df)
     run_level = table[[column for column in table.columns if column[1] != "chan Q"]]
@@ -1220,7 +1157,7 @@ def _write_full_parquet(df, path):
 
 
 def _plex_set_scores(fdx, spectra, dc, fdc_list_cols, mass_tag, SILAC, target_decoy_ratio, results_folder):
-    """(PlexSetScore, PlexSet_Qvalue) of every row of *fdx* by the plex-set
+    """(PredVal, Qvalue) of every row of *fdx*, its plex set's, by the plex-set
     model (plex_scoring.run_plex_scoring), with its elution and fragment
     features: the run's per-scan coefficients (*dc*, get_large_prec's
     MainSearchRows, read here for fdx's precursors) on its DIA cycles, and the
@@ -1346,39 +1283,30 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
     corr_features.index = fdc.index
     fdc = pd.concat([fdc, corr_features], axis=1)
 
-    # Scored by --scoring's model (resolve_scoring).  With 2 or more channels
-    # every row gets its plex set's PlexSetScore and PlexSet_Qvalue, from the
-    # plex-set model (plexset, both) or, with the precursor model alone, from
-    # its rows' best PredVal; everything downstream reads those
-    # (set_qvalue_column).  With both, the precursor model's Qvalue and its
-    # set-level untag_prec_Qvalue are reported beside them.  Label-free (one
-    # channel), the precursor model's PredVal and Qvalue are the set level
+    # The run's score and q-value, PredVal and Qvalue, which everything
+    # downstream reads.  With 2 or more channels each plex set is scored as a
+    # whole (plex_scoring), and each of its rows gets the set's; label-free (one
+    # channel) each precursor is scored on its own (score_precursors)
     n_channels = n_real_channels(fdc)
-    model = resolve_scoring(config.args.scoring, n_channels)
-    if model == "plexset":
+    if n_channels >= 2:
+        logger.info(f"Scoring plex sets ({n_channels} channels)")
         fdx = fdc.reset_index(drop=True)
+        fdx["PredVal"], fdx["Qvalue"] = _plex_set_scores(
+            fdx, spectra, dc, fdc_list_cols, mass_tag, SILAC, target_decoy_ratio, results_folder)
     else:
+        logger.info("Scoring precursors (1 channel)")
         fdx = score_precursors(fdc.reset_index(drop=True), target_decoy_ratio, config.score_model,
                                config.fdr_threshold, folder=results_folder)
         fdx['PredVal'] = fdx['PredVal'].fillna(0)
-        # The decoy channel has no Qvalue (score_precursors): it stays NaN, and
-        # its rows get their set's values from the real channels
         real_rows = ~fdx["is_decoy_channel"]
         fdx.loc[real_rows, 'Qvalue'] = fdx.loc[real_rows, 'Qvalue'].fillna(1)
-    if model == "precursor" and n_channels >= 2:
-        fdx["PlexSetScore"], fdx["PlexSet_Qvalue"] = precursor_set_scores(fdx, target_decoy_ratio)
-    elif model in ("plexset", "both"):
-        if model == "both":
-            fdx["untag_prec_Qvalue"] = precursor_set_scores(fdx, target_decoy_ratio)[1]
-        fdx["PlexSetScore"], fdx["PlexSet_Qvalue"] = _plex_set_scores(
-            fdx, spectra, dc, fdc_list_cols, mass_tag, SILAC, target_decoy_ratio, results_folder)
 
     # The main-search scans MS1 quant reads, for the rows it quantifies only (the
     # same selection ms1_quant makes), not every PSM of the run.  gauss_r2_joint
     # below reads a subset of these.
     _quant_rows = fdx[~fdx["is_decoy"]]
     if config.args.unfiltered_quant:
-        _quant_rows = _quant_rows[_quant_rows[set_qvalue_column(_quant_rows)] < 0.01]
+        _quant_rows = _quant_rows[_quant_rows["Qvalue"] < 0.01]
     dc = dc.frame_for(_quant_rows)
     del _quant_rows
 
@@ -1434,7 +1362,7 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
     _write_full_parquet(fdx_quant, results_folder+"/outputs/all_precursors.parquet")
     filtered = fdx_quant[np.logical_and.reduce([~fdx_quant["is_decoy"],
                                                 ~fdx_quant["is_decoy_channel"],
-                                                fdx_quant[set_qvalue_column(fdx_quant)] < config.fdr_threshold])].copy()
+                                                fdx_quant["Qvalue"] < config.fdr_threshold])].copy()
     filtered["MS1_quality"] = ms1_quality(filtered)
     filtered["MS1_quality_pass"] = ms1_quality_pass(filtered)
     # For the parquets written below (all_precursors.parquet is written): NaN outside the filtered IDs
@@ -1456,11 +1384,10 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
     # The filtered precursors with every column.  Parquet: the CSV this replaced
     # took ~50 s and ~1 GB on a 9-plex run.
     _write_full_parquet(filtered, results_folder+"/filtered_precursors.parquet")
-    # fdx_quant[np.logical_and(~fdx_quant["is_decoy"],fdx_quant["BestChannel_Qvalue"]<config.fdr_threshold)].to_csv(results_folder+"/filtered_IDs.csv",index=False)
 
     ### select minimum columns for parquet
     parquet_columns = ["stripped_seq","z","untag_prec","file_name","channel","is_decoy","is_decoy_channel","Qvalue", "Protein_Qvalue","PredVal","ChannelScore",
-                       "protein", 'untag_prec_Qvalue', 'PlexSetScore', 'PlexSet_Qvalue', 'Channel_Qvalue', 'Protein_Channel_Qvalue', 'plex_Area', 'plex_bg', 'plex_snr', 'MS1_quality', 'MS1_quality_pass', 'seq', 'silac_channel', 'untag_seq',"rt","mz","prec_im","coeff",
+                       "protein", 'Channel_Qvalue', 'Protein_Channel_Qvalue', 'plex_Area', 'plex_bg', 'plex_snr', 'MS1_quality', 'MS1_quality_pass', 'seq', 'silac_channel', 'untag_seq',"rt","mz","prec_im","coeff",
                        "time_channel"]
     parquet_columns = [i for i in parquet_columns if i in fdx_quant.columns]
     fdx_quant[parquet_columns].to_parquet(results_folder+"/outputs/all_IDs_filtered.parquet")

@@ -3,10 +3,10 @@ import pandas as pd
 import polars as pl
 
 from src.channel_fdr import _AMINO_ACIDS
-from src.channel_fdr_plots import (BEST_CHANNEL_PLOT, ECDF_FOLDER, IDS_PLOT, IMPORTANCE_PLOT, RETAINED_PLOT,
-                                   SCORE_PLOT, ECDF_MAX_POINTS, best_channel_counts, ecdf_steps, feature_columns,
+from src.channel_fdr_plots import (ECDF_FOLDER, IDS_PLOT, IMPORTANCE_PLOT, RETAINED_PLOT,
+                                   SCORE_PLOT, ECDF_MAX_POINTS, ecdf_steps, feature_columns,
                                    ks_distance, panels, plot_channel_fdr, plot_channel_scores, plot_feature_ecdfs,
-                                   plot_feature_importance, retained_counts, score_cutoffs, tied_sets)
+                                   plot_feature_importance, retained_counts, score_cutoffs)
 
 
 class TestFeatureEcdfs:
@@ -57,9 +57,9 @@ class TestFeatureEcdfs:
         assert not (tmp_path / ECDF_FOLDER).exists()
 
     def test_neither_the_identity_columns_nor_the_scores_are_features(self):
-        columns = ["seq", "z", "protein", "channel", "is_decoy_channel", "PlexSet_Qvalue", "PredVal",
+        columns = ["seq", "z", "protein", "channel", "is_decoy_channel", "Qvalue",
                    "cosine_chan", "ChannelScore", "Channel_Qvalue"]
-        assert feature_columns(pl.DataFrame({c: [1.0] for c in columns})) == ["z", "PredVal", "cosine_chan"]
+        assert feature_columns(pl.DataFrame({c: [1.0] for c in columns})) == ["z", "cosine_chan"]
 
     def test_ecdf_steps_thinned_to_at_most_the_cap(self):
         x, y = ecdf_steps(np.array([3.0, 1.0, 2.0]))
@@ -88,18 +88,13 @@ class TestFeatureEcdfs:
 
 class TestChannelFdrPlots:
     def _scored(self):
-        # two sets; in B channels 0 and 20 tie for the highest PredVal
+        # two sets of three channels, 20 the decoy
         return pl.DataFrame({
             "untag_prec": ["A", "A", "A", "B", "B", "B"], "seq": list("abcdef"),
             "channel": [0.0, 4.0, 20.0, 0.0, 4.0, 20.0],
             "is_decoy_channel": [False, False, True, False, False, True],
-            "PredVal": [0.9, 0.99, 0.5, 1.0, 0.7, 1.0],
+            "cosine_chan": [0.9, 0.99, 0.5, 1.0, 0.7, 1.0],
             "Channel_Qvalue": [0.02, 0.001, None, 0.005, 0.3, None]})
-
-    def test_best_channel_by_predval_shares_a_tie(self):
-        assert best_channel_counts(self._scored()) == {0.0: 0.5, 4.0: 1.0, 20.0: 0.5}
-        assert tied_sets(self._scored()) == 1                     # B
-        assert tied_sets(self._scored().filter(pl.col("untag_prec") == "A")) == 0
 
     def test_retained_counts_leave_out_the_decoy_channel(self):
         assert retained_counts(self._scored(), 0.01) == {0.0: (1, 2), 4.0: (1, 2)}
@@ -107,13 +102,13 @@ class TestChannelFdrPlots:
 
     def test_every_channel_fdr_plot(self, tmp_path):
         plot_channel_fdr(self._scored(), str(tmp_path), importance=self._importance())
-        for name in (BEST_CHANNEL_PLOT, IDS_PLOT, RETAINED_PLOT, IMPORTANCE_PLOT):
+        for name in (IDS_PLOT, RETAINED_PLOT, IMPORTANCE_PLOT):
             assert (tmp_path / name).exists()
-        assert (tmp_path / ECDF_FOLDER / "PredVal.png").exists()
+        assert (tmp_path / ECDF_FOLDER / "cosine_chan.png").exists()
 
     def test_no_ids_plot_without_channel_qvalues(self, tmp_path):
         plot_channel_fdr(self._scored().drop("Channel_Qvalue"), str(tmp_path))
-        assert (tmp_path / BEST_CHANNEL_PLOT).exists() and not (tmp_path / IDS_PLOT).exists()
+        assert (tmp_path / ECDF_FOLDER).exists() and not (tmp_path / IDS_PLOT).exists()
         assert not (tmp_path / RETAINED_PLOT).exists() and not (tmp_path / IMPORTANCE_PLOT).exists()
 
     def test_an_unknown_split_makes_no_plots(self, tmp_path):

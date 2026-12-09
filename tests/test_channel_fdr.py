@@ -7,13 +7,12 @@ import polars as pl
 import pytest
 
 from src.channel_fdr import (FEATURE_FILE, FEATURE_FOLDER, FEATURE_IMPORTANCE_FILE, MIN_DECOYS,
-                             add_set_comparisons, build_channel_features, _FROM_BEST, _FROM_EXTREME, channel_qvalues, channel_specific_mask, fit_channel_fdr,
+                             add_set_comparisons, build_channel_features, _FROM_EXTREME, channel_qvalues, channel_specific_mask, fit_channel_fdr,
                              model_columns, model_matrix, per_channel_pep, per_channel_qvalues,
                              protein_channel_qvalues,
                              first_of_each, frag_error_features, longest_consecutive_scans, ms1_features, ms2_cycles, null_placeholders,
                              read_feature_importance, run_channel_fdr, tag_sites, write_feature_importance, _CARRIED_FEATURES,
                              _row_features)
-from src.channel_fdr_plots import BEST_CHANNEL_PLOT
 from src.fdr_analysis import estimate_pep, target_decoy_qvalues
 from src.mass_tags import available_tags
 from src.models.spec_lib.library_store import SpectrumLibraryStore
@@ -204,7 +203,7 @@ def _last_aa(seq):
 
 
 def _ids(rows):
-    """*rows*: (seq, channel, is_decoy, is_decoy_channel, PlexSet_Qvalue).
+    """*rows*: (seq, channel, is_decoy, is_decoy_channel, Qvalue).
     Every carried feature is 1 (a real value for each of them) unless a test
     sets it; the plex set has two channels and the precursor three scans."""
     return pd.DataFrame({
@@ -213,8 +212,8 @@ def _ids(rows):
         "last_aa": [_last_aa(r[0]) for r in rows], "file_name": "f", "seq": [r[0] for r in rows], "z": 2,
         "untag_seq": "PEPTIDER", "untag_prec": "PEPTIDER_2",
         "channel": [r[1] for r in rows], "is_decoy": [r[2] for r in rows],
-        "is_decoy_channel": [r[3] for r in rows], "Qvalue": 0.001,
-        "PlexSet_Qvalue": [r[4] for r in rows], "PredVal": 0.9, "rt": 61.5,
+        "is_decoy_channel": [r[3] for r in rows],
+        "Qvalue": [r[4] for r in rows], "PredVal": 0.9, "rt": 61.5,
         # ms1_quant's outputs: one MS1 fit window of five scans, a peak in the middle
         "plexfittrace_all": [_T("0;1;4;1;0") for _ in rows],
         "plexfittrace_ps_all": [_T("0.9;0.9;0.9;0.9;0.9") for _ in rows],
@@ -546,61 +545,25 @@ class TestSetComparisons:
         """One run's rows, every compared feature 0 unless given: set A three
         channels (20 the decoy), set B one."""
         rows = {"file_name": ["f"] * 4, "untag_prec": ["A", "A", "A", "B"],
-                "channel": [0.0, 4.0, 20.0, 0.0], "PredVal": [0.5, 0.9, 0.7, 0.8],
-                **{c: [0.0] * 4 for c in set(_FROM_EXTREME) | set(_FROM_BEST) if c != "PredVal"}}
+                "channel": [0.0, 4.0, 20.0, 0.0], **{c: [0.0] * 4 for c in _FROM_EXTREME}}
         rows.update(columns)
         return add_set_comparisons(pl.DataFrame(rows))
 
-    def test_from_best_is_against_the_highest_predval(self):
-        out = self._set(cosine_chan=[0.6, 0.8, 0.3, 0.5], rt=[10.0, 11.0, 12.0, 9.0])
-        assert out["is_best_of_set"].to_list() == [False, True, False, None]
-        assert out["cosine_chan_from_best"].to_list()[:3] == pytest.approx([-0.2, 0.0, -0.5])
-        assert out["rt_from_best"].to_list()[:3] == pytest.approx([-1.0, 0.0, 1.0])
-
-    def test_the_decoy_channel_can_be_best(self):
-        out = self._set(PredVal=[0.5, 0.7, 0.9, 0.8], cosine_chan=[0.6, 0.8, 0.3, 0.5])
-        assert out["is_best_of_set"].to_list()[:3] == [False, False, True]
-        assert out["cosine_chan_from_best"].to_list()[:3] == pytest.approx([0.3, 0.5, 0.0])
-
-    def test_tied_best_channels_are_all_best_against_their_mean(self):
-        out = self._set(PredVal=[0.9, 0.9, 0.5, 0.8], cosine_chan=[0.6, 0.8, 0.3, 0.5],
-                        mz_error=[2e-6, None, 1e-6, 3e-6])
-        assert out["is_best_of_set"].to_list()[:3] == [True, True, False]
-        assert out["cosine_chan_from_best"].to_list()[:3] == pytest.approx([-0.1, 0.1, -0.4])
-        # the mean of the tied channels with a value
-        assert out["mz_error_from_best"].to_list()[:3] == [pytest.approx(0.0), None, pytest.approx(-1e-6)]
-
-    def test_no_channel_wins_a_tie_by_its_number(self):
-        """The same set with its channels renumbered: the comparisons follow
-        the values, not the channels."""
-        values = dict(PredVal=[0.9, 0.9, 0.5, 0.8], cosine_chan=[0.6, 0.8, 0.3, 0.5])
-        a = self._set(**values)
-        b = self._set(channel=[16.0, 4.0, 20.0, 0.0], **values)
-        for c in ("is_best_of_set", "cosine_chan_from_best"):
-            assert a[c].to_list() == b[c].to_list()
-
-    def test_without_predval_no_best_channel_comparisons(self):
-        # the plex-set model scored the run: no PredVal, so no best channel
-        rows = {"file_name": ["f"] * 3, "untag_prec": ["A"] * 3, "channel": [0.0, 4.0, 20.0],
-                **{c: [0.0] * 3 for c in _FROM_EXTREME if c != "PredVal"}}
-        rows["cosine_chan"] = [0.6, 0.8, 0.3]
-        out = add_set_comparisons(pl.DataFrame(rows))
+    def test_no_best_channel_comparisons_even_with_a_predval(self):
+        # PredVal is the plex set's, the same in every channel: nothing to pick a best channel by
+        out = self._set(PredVal=[0.9] * 4, cosine_chan=[0.6, 0.8, 0.3, 0.5])
         assert not [c for c in out.columns if c.endswith("_from_best")]
         assert "is_best_of_set" not in out.columns and "PredVal_from_max" not in out.columns
-        assert out["cosine_chan_from_max"].to_list() == pytest.approx([-0.2, 0.0, -0.5])
 
     def test_from_max_and_min_are_each_features_own_best(self):
         out = self._set(cosine_chan=[0.6, 0.8, 0.3, 0.5], mz_error=[2e-6, 1e-6, None, 3e-6])
         assert out["cosine_chan_from_max"].to_list()[:3] == pytest.approx([-0.2, 0.0, -0.5])
         assert out["mz_error_from_min"].to_list()[:3] == [pytest.approx(1e-6), 0.0, None]    # null stays null
-        assert out["PredVal_from_max"].to_list()[:3] == pytest.approx([-0.4, 0.0, -0.2])
-        assert "PredVal_from_best" not in out.columns
 
     def test_a_set_of_one_channel_has_nothing_to_compare(self):
         out = self._set(cosine_chan=[0.6, 0.8, 0.3, 0.5])
         last = out.row(3, named=True)
-        assert last["cosine_chan_from_best"] is None and last["cosine_chan_from_max"] is None
-        assert last["is_best_of_set"] is None
+        assert last["cosine_chan_from_max"] is None
 
     def test_rows_keep_their_order(self):
         out = self._set(untag_prec=["A", "B", "A", "A"], cosine_chan=[0.1, 0.2, 0.3, 0.4])
@@ -609,25 +572,26 @@ class TestSetComparisons:
 
     def test_each_time_channel_is_its_own_set(self):
         out = self._set(untag_prec=["A"] * 4, time_channel=[0, 0, 1, 1], cosine_chan=[0.6, 0.8, 0.3, 0.5])
-        assert out["is_best_of_set"].to_list() == [False, True, False, True]
         assert out["cosine_chan_from_max"].to_list() == pytest.approx([-0.2, 0.0, -0.2, 0.0])
 
     def test_built_into_the_feature_table(self):
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001),
-                    ("(PSMtag_5plex-20)PEPTIDER", 20, False, True, 0.001)]).assign(PredVal=[0.9, 0.4])
+                    ("(PSMtag_5plex-20)PEPTIDER", 20, False, True, 0.001)])
         features = _features(ids, _list_cols([(["b2_1"], [1.0])] * 2), _store(),
                              available_tags["PSMtag_5plex"].with_decoy_channel(), 0.01)
-        assert features["is_best_of_set"].to_list() == [True, False]
-        assert {"cosine_chan_from_best", "cosine_chan_from_max", "mz_error_from_min"} <= set(model_columns(features))
+        assert {"cosine_chan_from_max", "mz_error_from_min"} <= set(model_columns(features))
+        assert "is_best_of_set" not in features.columns
 
 
 class TestRunScoreAndSequence:
-    def test_predval_and_rt_are_carried_and_qvalue_is_not(self):
+    def test_rt_is_carried_and_the_plex_sets_predval_is_not(self):
+        # PredVal and Qvalue are the plex set's: Qvalue is carried to say why the
+        # row was kept, and neither is a feature
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
         features = _features(ids, _list_cols([(["b2_1"], [1.0])]), _store(),
                              available_tags["PSMtag_5plex"].with_decoy_channel(), 0.01)
-        assert features["PredVal"].to_list() == [0.9] and features["rt"].to_list() == [61.5]
-        assert "Qvalue" not in features.columns and "PlexSet_Qvalue" in features.columns
+        assert features["rt"].to_list() == [61.5] and "PredVal" not in features.columns
+        assert features["Qvalue"].to_list() == [0.001] and "Qvalue" not in model_columns(features)
         # JMod's cosine is the scan's fit, so it is carried under that name
         assert features["scan_fit_cosine"].to_list() == [1.0] and "cosine" not in features.columns
         assert features["z"].to_list() == [2]
@@ -701,18 +665,18 @@ class TestWriteChannelFeatures:
         assert not (tmp_path / FEATURE_FOLDER / FEATURE_IMPORTANCE_FILE).exists()
 
     def test_the_model_is_fitted_on_the_features_only(self):
-        columns = ["seq", "z", "channel", "is_decoy_channel", "PlexSet_Qvalue", "untag_seq", "protein",
-                   "PredVal", "cosine_chan", "ChannelScore", "Channel_Qvalue"]
-        assert model_columns(pl.DataFrame({c: [1.0] for c in columns})) == ["z", "PredVal", "cosine_chan"]
+        columns = ["seq", "z", "channel", "is_decoy_channel", "Qvalue", "untag_seq", "protein",
+                   "cosine_chan", "ChannelScore", "Channel_Qvalue"]
+        assert model_columns(pl.DataFrame({c: [1.0] for c in columns})) == ["z", "cosine_chan"]
 
     def test_the_model_leaves_out_the_ms1_plex_fit_features(self):
         """MS1 quant does not fit the decoy channel, so features made from its fit
         (and their set comparisons) would mark the decoy channel by being missing."""
-        columns = ["PredVal", "cosine_chan", "plexfitMS1_p", "gauss_r2_joint", "ms1_cor", "plexfit_gauss_r2",
-                   "ms1_ms2_apex_delta", "plexfitMS1_p_from_max", "gauss_r2_joint_from_best",
-                   "cosine_chan_from_best"]
+        columns = ["cosine_chan", "plexfitMS1_p", "gauss_r2_joint", "ms1_cor", "plexfit_gauss_r2",
+                   "ms1_ms2_apex_delta", "plexfitMS1_p_from_max", "gauss_r2_joint_from_min",
+                   "cosine_chan_from_max"]
         assert model_columns(pl.DataFrame({c: [1.0] for c in columns})) == [
-            "PredVal", "cosine_chan", "cosine_chan_from_best"]
+            "cosine_chan", "cosine_chan_from_max"]
 
     def test_the_plots_and_ecdfs_always(self, tmp_path):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
@@ -720,7 +684,7 @@ class TestWriteChannelFeatures:
         _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
         # here no fit, so no importance or IDs vs q-value
         assert sorted(p.name for p in (tmp_path / FEATURE_FOLDER).iterdir()) == sorted(
-            [BEST_CHANNEL_PLOT, "ECDF", FEATURE_FILE])
+            ["ECDF", FEATURE_FILE])
 
     def test_written_beside_the_table(self, tmp_path, monkeypatch):
         import src.channel_fdr_plots

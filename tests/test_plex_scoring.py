@@ -94,9 +94,9 @@ class TestSetFeatures:
         assert features["mz_error_mean"].to_list() == pytest.approx([2.5e-6])
         assert features["sq_mz_error_mean"].to_list() == pytest.approx([6.5e-12])
 
-    def test_nothing_from_the_precursor_scoring_is_a_feature(self):
+    def test_no_score_or_qvalue_is_a_feature(self):
         rows = _rows(untag_prec=["A_2", "A_2"], PredVal=[0.9, 0.5], Qvalue=[0.001, 0.2],
-                     untag_prec_Qvalue=[0.001, 0.001], Protein_Qvalue=[0.001, 0.001])
+                     Protein_Qvalue=[0.001, 0.001])
         columns = model_columns(set_features(rows))
         assert not [c for c in columns if any(c.startswith(o) for o in FIRST_MODEL_OUTPUTS)]
         # nor the set's identity
@@ -345,12 +345,12 @@ class TestFitPlexScoring:
         features = set_features(_separable_sets(n_targets=50, n_decoys=MIN_DECOYS - 1))
         score, q, importance = fit_plex_scoring(features, model_columns(features), 1.0, n_iterations=1)
         assert np.isfinite(score).all() and np.isfinite(q).all()
-        assert any("PlexSet_Qvalue is coarse" in r.getMessage() for r in app_log)
+        assert any("Qvalue is coarse" in r.getMessage() for r in app_log)
 
     def test_no_decoy_sets_fits_nothing(self, app_log):
         features = set_features(_separable_sets(n_targets=50, n_decoys=0))
         assert fit_plex_scoring(features, model_columns(features), 1.0) is None
-        assert any("No PlexSet_Qvalue" in r.getMessage() for r in app_log)
+        assert any("No Qvalue" in r.getMessage() for r in app_log)
 
 
 class TestRunPlexScoring:
@@ -371,7 +371,7 @@ class TestRunPlexScoring:
         assert np.isnan(score.iloc[3]) and np.isnan(q.iloc[3])
         assert q.tolist()[:3] == [0.5, 0.5, 0.5]
         written = pl.read_parquet(os.path.join(tmp_path, FOLDER, FEATURE_FILE))
-        assert written["PlexSet_Qvalue"].to_list() == [0.5, 0.5]
+        assert written["Qvalue"].to_list() == [0.5, 0.5] and written["PredVal"].to_list() == [0.0, 1.0]
 
     def test_nothing_fitted_leaves_nan_and_still_writes_the_table(self, tmp_path):
         rows = _rows(untag_prec=["A_2", "B_2"], is_decoy=[False, True], PredVal=[0.9, 0.5])
@@ -388,7 +388,7 @@ class TestPlotFeatureDistributions:
         rng = np.random.default_rng(0)
         is_decoy = np.arange(n) % 2 == 1
         return pl.DataFrame({"is_decoy": is_decoy,
-                             "PlexSet_Qvalue": np.where(is_decoy, np.nan, np.linspace(0, 0.05, n)),
+                             "Qvalue": np.where(is_decoy, np.nan, np.linspace(0, 0.05, n)),
                              "good": np.where(is_decoy, rng.normal(0, 1, n), rng.normal(3, 1, n)),
                              # a placeholder made null: missing in most sets
                              "sparse": [1.0 if i % 5 == 0 else None for i in range(n)]})
@@ -407,7 +407,7 @@ class TestPlotFeatureDistributions:
         plot_feature_distributions(features, self._importance("not_there", "empty"), str(tmp_path))
         assert not os.listdir(tmp_path)
 
-    def test_nothing_without_a_plex_set_qvalue(self, tmp_path):
-        plot_feature_distributions(self._features().drop("PlexSet_Qvalue"), self._importance("good"),
+    def test_nothing_without_a_qvalue(self, tmp_path):
+        plot_feature_distributions(self._features().drop("Qvalue"), self._importance("good"),
                                    str(tmp_path))
         assert not os.listdir(tmp_path)

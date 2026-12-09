@@ -16,7 +16,6 @@
     "tag": "PSMtag",
     "decoy_channel": "auto",
     "channel_fdr_plots": "all",
-    "scoring": "auto",
     "num_iso": 2,
     "lib_frac": 0.5,
     "plexDIA": true,

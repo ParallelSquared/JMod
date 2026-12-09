@@ -23,7 +23,7 @@ from src.utils.errors import JModError
 from src.utils.io.read_output import MainSearchFiles, MainSearchRows
 from src.fdr_analysis import (score_precursors, score_model, add_median_based_features, process_data,
                                compute_protein_FDR, id_counts, id_table_lines, report_id_counts, target_decoy_qvalues,
-                               precursor_set_scores, resolve_scoring, n_real_channels, fill_ms1_quant_gaps,
+                               n_real_channels, fill_ms1_quant_gaps,
                                area, walk_to_local_max, gauss_r2_joint, ms1_quality, ms1_quality_pass)
 
 def test_score_model_minimal_fixed():
@@ -289,9 +289,9 @@ def test_process_data_creates_output_files(tmp_path, monkeypatch):
 
     for fname in expected_files:
         assert (tmp_path.parent / fname).exists()
-    # Label-free: the precursor model's Qvalue is the set level; no plex sets
+    # Label-free: each precursor's own PredVal and Qvalue
     written = pd.read_parquet(tmp_path.parent / "outputs/all_IDs_filtered.parquet")
-    assert "Qvalue" in written.columns and "PlexSet_Qvalue" not in written.columns
+    assert written["Qvalue"].tolist() == [0.01, 0.02] and written["PredVal"].tolist() == [0.5, 0.7]
     # gauss_r2_joint in all_precursors.parquet; MS1_quality only with the filtered IDs
     assert "gauss_r2_joint" in pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet").columns
     assert "MS1_quality" not in pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet").columns
@@ -299,59 +299,7 @@ def test_process_data_creates_output_files(tmp_path, monkeypatch):
     assert "MS1_quality" in pd.read_parquet(tmp_path.parent / "filtered_IDs.parquet").columns
 
 
-def test_precursor_set_scores_rank_each_plex_set_by_its_best_channel():
-    # Two channels each: P1 0.9, P2 0.8, decoy D1 0.7, P3 0.6 as their best.
-    # Counted down that order: 1/1, 1/2, 2/2, 2/3, monotonized
-    fdx = pd.DataFrame({
-        "file_name": ["f"] * 8,
-        "untag_prec": ["P1_2", "P1_2", "P2_2", "P2_2", "D1_2", "D1_2", "P3_2", "P3_2"],
-        "is_decoy": [False] * 4 + [True] * 2 + [False] * 2,
-        "PredVal": [0.9, 0.1, 0.2, 0.8, 0.7, 0.05, 0.3, 0.6],
-    })
-    score, q = precursor_set_scores(fdx, target_decoy_ratio=1.0)
-    assert score.tolist() == pytest.approx([0.9, 0.9, 0.8, 0.8, 0.7, 0.7, 0.6, 0.6])
-    assert q.tolist() == pytest.approx([0.5, 0.5, 0.5, 0.5, 2 / 3, 2 / 3, 2 / 3, 2 / 3])
-
-
-def test_precursor_set_scores_leave_out_the_decoy_channel():
-    # P1's best is its decoy channel (0.95), so it ranks by its real 0.4; P2 is
-    # seen only in the decoy channel.  Ranked: P3 0.9, D1 0.6, P1 0.4 -> 1/1, 2/1, 2/2
-    fdx = pd.DataFrame({
-        "file_name": ["f"] * 6,
-        "untag_prec": ["P1_2", "P1_2", "P2_2", "P3_2", "D1_2", "D1_2"],
-        "is_decoy": [False, False, False, False, True, True],
-        "is_decoy_channel": [False, True, True, False, False, True],
-        "PredVal": [0.4, 0.95, 0.99, 0.9, 0.6, 0.97],
-    })
-    score, q = precursor_set_scores(fdx, target_decoy_ratio=1.0)
-    assert score.iloc[[0, 1]].tolist() == pytest.approx([0.4, 0.4])
-    assert q.iloc[[0, 1, 3, 4, 5]].tolist() == pytest.approx([1.0, 1.0, 1.0, 1.0, 1.0])
-    assert np.isnan(q.iloc[2]) and np.isnan(score.iloc[2])
-
-
-class TestResolveScoring:
-    """--scoring: the plex-set model with 2 or more channels, the precursor model otherwise."""
-
-    def test_auto_follows_the_channels(self):
-        assert resolve_scoring("auto", 5) == "plexset"
-        assert resolve_scoring("auto", 1) == "precursor"
-
-    def test_both_is_both(self):
-        assert resolve_scoring("both", 5) == "both"
-
-    @pytest.mark.parametrize("setting", ["plexset", "both"])
-    def test_a_plex_set_model_with_one_channel_falls_back_with_a_warning(self, setting, app_log):
-        assert resolve_scoring(setting, 1) == "precursor"
-        assert any(f"--scoring {setting} needs at least 2 channels" in r.getMessage() for r in app_log)
-
-    def test_the_model_used_is_logged(self, app_log):
-        resolve_scoring("precursor", 5)
-        assert any("Scoring with the precursor model" in r.getMessage() for r in app_log)
-
-    def test_an_unknown_setting_is_an_error(self):
-        with pytest.raises(JModError, match="--scoring neither"):
-            resolve_scoring("neither", 5)
-
+class TestRealChannels:
     def test_the_decoy_channel_is_not_a_channel(self):
         fdc = pd.DataFrame({"channel": [0, 4, 8, 0], "silac_channel": np.nan,
                             "is_decoy_channel": [False, False, True, False]})
@@ -362,12 +310,12 @@ class TestResolveScoring:
 def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
     df = pd.DataFrame({
         "file_name": ["A"] * 4, "channel": [0, 0, 8, 8], "silac_channel": [0] * 4,
-        "PlexSet_Qvalue": [0.001, 0.002, 0.001, 0.002], "PlexSetScore": [0.9, 0.8, 0.9, 0.8],
+        "Qvalue": [0.001, 0.002, 0.001, 0.002], "PredVal": [0.9, 0.8, 0.9, 0.8],
         "is_decoy": [False] * 4, "is_decoy_channel": [False, False, True, True],
         "protein": ["P1", "P2", "P1", "P2"], "untag_prec": ["p1", "p2", "p1", "p2"],
     })
     report_id_counts(compute_protein_FDR(df, target_decoy_ratio=1.0), str(tmp_path))
-    # the precursors at PlexSet_Qvalue; too few proteins for a protein FDR
+    # the precursors at Qvalue; too few proteins for a protein FDR
     assert [line.split() for line in (tmp_path / "Summary.txt").read_text().splitlines()] == [
         ["IDs", "at", "1%", "FDR,", "A"],
         ["channel", "Precursors", "Proteins"],
@@ -378,14 +326,14 @@ def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
 def test_the_log_has_the_run_level_ids_and_summary_the_channel_ones_too(tmp_path, app_log):
     df = pd.DataFrame({"file_name": "A", "channel": [0, 4], "silac_channel": np.nan, "is_decoy": False,
                        "untag_prec": ["p0", "p1"], "protein": ["P0", "P1"],
-                       "PlexSet_Qvalue": [0.001, 0.001], "Channel_Qvalue": [0.001, 0.5],
+                       "Qvalue": [0.001, 0.001], "Channel_Qvalue": [0.001, 0.5],
                        "Protein_Qvalue": [0.001, 0.001], "Protein_Channel_Qvalue": [0.001, 0.5]})
     report_id_counts(df, str(tmp_path))
     logged = [r.getMessage().split() for r in app_log if r.getMessage().strip()]
     assert ["channel", "Precursors", "Proteins"] in logged and ["total", "2", "2"] in logged
     assert not any("chan" in line for line in logged)
     summary = [line.split() for line in (tmp_path / "Summary.txt").read_text().splitlines()]
-    assert summary[2] == ["channel", "plex", "set", "Q", "chan", "Q", "plex", "set", "Q", "chan", "Q"]
+    assert summary[2] == ["channel", "Q", "chan", "Q", "Q", "chan", "Q"]
     assert summary[-1] == ["total", "2", "1", "2", "1"]
 
         
@@ -411,29 +359,29 @@ def test_compute_protein_FDR_minimal(monkeypatch, tmp_path):
 
 
 def test_compute_protein_FDR_ranks_by_the_plex_set_when_there_is_one():
-    # no Qvalue or PredVal (the plex-set model): each protein by its best set at PlexSet_Qvalue
+    # each protein by its best plex set: every channel of a set has its PredVal and Qvalue
     df = pd.DataFrame({"file_name": "A", "channel": [0, 4, 0], "silac_channel": np.nan,
-                       "PlexSet_Qvalue": [0.001, 0.001, 0.5], "PlexSetScore": [0.9, 0.9, 0.2],
+                       "Qvalue": [0.001, 0.001, 0.5], "PredVal": [0.9, 0.9, 0.2],
                        "is_decoy": [False, False, True], "protein": ["P1", "P1", "P1"],
                        "untag_prec": ["p1", "p1", "d1"]})
     out = compute_protein_FDR(df, target_decoy_ratio=1.0)
-    # the decoy set fails its PlexSet_Qvalue, so only the target protein is ranked: 1 / 1
+    # the decoy set fails its Qvalue, so only the target protein is ranked: 1 / 1
     assert out["Protein_Qvalue"].tolist() == pytest.approx([1.0, 1.0, 1.0])
 
 
-def _counted(file_name, channels, silac_channels=None, plex=True):
-    """IDs that pass everything; label-free (*plex* False) with Qvalue, else PlexSet_Qvalue."""
+def _counted(file_name, channels, silac_channels=None):
+    """IDs that pass everything."""
     n = len(channels)
     df = pd.DataFrame({"file_name": file_name, "channel": channels,
                        "silac_channel": silac_channels if silac_channels is not None else [np.nan] * n,
-                       "is_decoy": False, ("PlexSet_Qvalue" if plex else "Qvalue"): 0.001,
+                       "is_decoy": False, "Qvalue": 0.001,
                        "Protein_Qvalue": 0.001, "untag_prec": [f"p{i}" for i in range(n)],
                        "protein": [f"P{i}" for i in range(n)]})
     return df
 
 
 def test_id_table_label_free_is_one_level():
-    lines = id_table_lines(id_counts(_counted("C:/data/run.mzML", [0, 0, 0], plex=False)))
+    lines = id_table_lines(id_counts(_counted("C:/data/run.mzML", [0, 0, 0])))
     assert lines == ["IDs at 1% FDR, run.mzML",
                      "channel   Precursors   Proteins",
                      "      0            3          3",
@@ -448,24 +396,24 @@ def test_id_table_sorts_the_channels_as_numbers_and_splits_timeplex():
     assert rows == [["0", "4", "2", "2"], ["0", "12", "1", "1"], ["1", "4", "1", "1"], ["total", "4", "4"]]
 
 
-def test_id_counts_plex_set_and_channel_fdr_levels():
-    # Every set passes its PlexSet_Qvalue; p2 not its channel.  P0 is in the run
+def test_id_counts_run_and_channel_fdr_levels():
+    # Every set passes its Qvalue; p2 not its channel.  P0 is in the run
     # and the channel, P1 in the run but not the channel, P2 in the channel but
     # not the run
     df = pd.DataFrame({"file_name": "f", "channel": 0, "silac_channel": np.nan, "is_decoy": False,
                        "untag_prec": ["p0", "p1", "p2"], "protein": ["P0", "P1", "P2"],
-                       "PlexSet_Qvalue": [0.001, 0.001, 0.001], "Channel_Qvalue": [0.001, 0.001, 0.5],
+                       "Qvalue": [0.001, 0.001, 0.001], "Channel_Qvalue": [0.001, 0.001, 0.5],
                        "Protein_Qvalue": [0.001, 0.001, 0.5], "Protein_Channel_Qvalue": [0.001, 0.5, 0.001]})
     table = id_counts(df)
-    assert [label for _, label in table.columns] == ["plex set Q", "chan Q"] * 2
+    assert [label for _, label in table.columns] == ["Q", "chan Q"] * 2
     assert table.iloc[0].tolist() == [3, 2, 2, 1]
     # without a fitted channel FDR, no such column
     assert "chan Q" not in {label for _, label in id_counts(df.assign(Channel_Qvalue=np.nan)).columns}
 
 
 def test_id_table_one_per_file_and_silac():
-    df = pd.concat([_counted("a", [0, 0, 0], [0.0, 1.0, np.nan], plex=False),
-                    _counted("b", [4], [0.0], plex=False)])
+    df = pd.concat([_counted("a", [0, 0, 0], [0.0, 1.0, np.nan]),
+                    _counted("b", [4], [0.0])])
     lines = id_table_lines(id_counts(df), silac=True)
     assert [line for line in lines if line.startswith("IDs")] == [
         "IDs at 1% FDR, a", "IDs at 1% FDR, b"]
@@ -517,21 +465,19 @@ def test_no_ms2_coefficients_means_no_fit():
 
 
 def test_ms1_quant_fill_leaves_the_decoy_channels_qvalues_unscored():
-    """A set found only in the decoy channel has no set-level values: as 0 it
+    """A set found only in the decoy channel has no score or q-value: as 0 it
     would pass the run's FDR and be scored by the channel FDR and the protein FDR."""
     dat = pd.DataFrame({"is_decoy_channel": [False, True, True],
-                        "Qvalue": [0.001, np.nan, np.nan],
-                        "PlexSet_Qvalue": [0.001, 0.001, np.nan],          # the last: decoy channel alone
-                        "PlexSetScore": [0.9, 0.9, np.nan],
+                        "Qvalue": [0.001, 0.001, np.nan],          # the last: decoy channel alone
+                        "PredVal": [0.9, 0.9, np.nan],
                         "plex_Area": [5.0, np.nan, np.nan], "ms1_cor": [0.9, np.nan, 0.2],
                         "plexfittrace_all": [np.array([1.0, 2.0]), np.nan, None]})
     out = fill_ms1_quant_gaps(dat)
-    assert out["Qvalue"].isna().tolist() == [False, True, True]
-    assert out["PlexSet_Qvalue"].isna().tolist() == [False, False, True]
-    assert out["PlexSetScore"].isna().tolist() == [False, False, True]
+    assert out["Qvalue"].isna().tolist() == [False, False, True]
+    assert out["PredVal"].isna().tolist() == [False, False, True]
     assert out["plex_Area"].tolist() == [5.0, 0.0, 0.0]                   # the rest as before
     assert out["ms1_cor"].tolist() == [0.9, 0.0, 0.2]
-    assert not (out["PlexSet_Qvalue"] < 0.01).iloc[2]
+    assert not (out["Qvalue"] < 0.01).iloc[2]
     # the per-scan arrays: None where there is no quant, not 0
     assert out["plexfittrace_all"].iloc[0].tolist() == [1.0, 2.0]
     assert out["plexfittrace_all"].iloc[1] is None and out["plexfittrace_all"].iloc[2] is None
@@ -663,8 +609,8 @@ def test_process_data_flags_and_filters_the_decoy_channel(tmp_path, monkeypatch)
 
 
 def test_process_data_plexset_scoring_reads_the_main_search_rows(tmp_path, monkeypatch):
-    """With 2 or more real channels --scoring auto is the plex-set model, whose
-    elution features read the per-scan coefficients.  get_large_prec hands
+    """With 2 or more real channels the plex sets are scored, and the elution
+    features read the per-scan coefficients.  get_large_prec hands
     those over as a MainSearchRows reader, not a frame: process_data must read
     them for the scored precursors (it once passed the reader on, and every
     tagged run failed in channel_traces).  The real set_features runs here; only
@@ -675,7 +621,6 @@ def test_process_data_plexset_scoring_reads_the_main_search_rows(tmp_path, monke
 
     mass_tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
     seqs = [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)]
-    monkeypatch.setattr(config.args, "scoring", "auto", raising=False)
 
     dummy_file = tmp_path / "input.mzML"
     dummy_file.write_text("dummy")
@@ -729,7 +674,11 @@ def test_process_data_plexset_scoring_reads_the_main_search_rows(tmp_path, monke
     assert isinstance(seen["scan_coeffs"], pl.DataFrame)
     assert seen["scan_coeffs"].height == 12
     assert seen["features"]["elution_cycles"].to_list() == [4]
-    assert pd.read_parquet(tmp_path.parent / "filtered_IDs.parquet")["channel"].tolist() == [0, 4]
+    filtered = pd.read_parquet(tmp_path.parent / "filtered_IDs.parquet")
+    assert filtered["channel"].tolist() == [0, 4]
+    # the plex set's PredVal and Qvalue, in every channel; nothing else at the set level
+    assert filtered["PredVal"].tolist() == [0.9, 0.9] and filtered["Qvalue"].tolist() == [0.001, 0.001]
+    assert not {"PlexSetScore", "PlexSet_Qvalue", "untag_prec_Qvalue"} & set(filtered.columns)
 
 
 def test_ms1_quant_leaves_the_decoy_channel_out_of_the_fit(monkeypatch):
@@ -740,7 +689,7 @@ def test_ms1_quant_leaves_the_decoy_channel_out_of_the_fit(monkeypatch):
     mass_tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
     dat = pd.DataFrame({"seq": [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)], "z": 2.0,
                         "channel": [0, 4, 8], "is_decoy": False, "is_decoy_channel": [False, False, True],
-                        "PlexSet_Qvalue": 0.001})
+                        "Qvalue": 0.001})
     seen = {}
 
     def fake_fit(spectra, fdc, dc, **kwargs):

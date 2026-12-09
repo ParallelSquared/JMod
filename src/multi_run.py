@@ -27,16 +27,15 @@ import polars as pl
 
 from statsmodels.nonparametric.smoothers_lowess import lowess
 
-from src.fdr_analysis import set_qvalue_column, set_score_column, target_decoy_qvalues
+from src.fdr_analysis import target_decoy_qvalues
 from src.logger import logger
 from src.utils.parse_peptides import untag_sequences
 from src.utils.errors import JModError
 from src.utils.misc_functions import datestamped
 
 # The first pass's IDs that go into the match-between-runs library are those
-# with their run-level q-value below the FDR threshold: PlexSet_Qvalue, or
-# Qvalue label-free (fdr_analysis.set_qvalue_column).  PlexSet_Global_Qvalue
-# (Global_Qvalue label-free: global_qvalue_column) is the stricter choice, keeping the union of the runs' IDs at the FDR threshold.
+# with their run-level q-value, Qvalue, below the FDR threshold.  Global_Qvalue
+# is the stricter choice, keeping the union of the runs' IDs at the FDR threshold.
 
 # A run is aligned to the reference only if they share at least this many precursors
 _MIN_SHARED_FOR_ALIGNMENT = 20
@@ -65,16 +64,16 @@ class _Level(NamedTuple):
     about.  Its q-values are named in the labels by their columns."""
     key: str             # the column the global q-value is computed per
     noun: str            # e.g. "precursor", in the labels
-    global_q: str | None  # its global q-value; None: the precursors' (_Units.global_q)
+    global_q: str        # its global q-value
     channel_q: str       # its channel FDR's q-value
-    run_q: str | None    # its run-level q-value; None: the precursors' (_Units.run_q)
+    run_q: str           # its run-level q-value
     ids_file: str        # plot_ids_per_run's file
     lost_file: str       # plot_lost_to_global_q's file
     best_run_file: str   # plot_best_score_run's file
     completeness_file: str  # plot_data_completeness's file
 
 
-_PRECURSOR_LEVEL = _Level("untag_prec", "precursor", None, "Channel_Qvalue", None,
+_PRECURSOR_LEVEL = _Level("untag_prec", "precursor", "Global_Qvalue", "Channel_Qvalue", "Qvalue",
                           "01_precursors_per_run.png", "07_precursors_lost_to_global_q.png",
                           "11_precursor_best_score_run.png", "03_precursor_data_completeness.png")
 _PROTEIN_LEVEL = _Level("protein", "protein", "Protein_Global_Qvalue", "Protein_Channel_Qvalue", "Protein_Qvalue",
@@ -96,7 +95,7 @@ class _IdLevel(NamedTuple):
 
 
 # From the strictest, as (column, shade).  The run-level IDs pass their
-# run-level q-value (PlexSet_Qvalue, or Qvalue label-free; Protein_Qvalue); the
+# run-level q-value (Qvalue; Protein_Qvalue); the
 # global q-value is per ID over the experiment, so it can sit anywhere below
 # them.  qvalue_pass is on the channel FDR's q-value, and plotted only when the
 # runs have one
@@ -172,13 +171,6 @@ def write_run_index(df, completed_run_folders, results_dir):
             f.write(f"{run_idx}\t{data_files.get(run_idx, '')}\t{completed_run_folders[run_idx]}\n")
 
 
-def global_qvalue_column(df):
-    """The untagged precursors' global q-value column, named after their
-    run-level one (fdr_analysis.set_qvalue_column): PlexSet_Global_Qvalue,
-    or Global_Qvalue label-free.  *df* is a table or its schema."""
-    return "PlexSet_Global_Qvalue" if set_qvalue_column(df) == "PlexSet_Qvalue" else "Global_Qvalue"
-
-
 def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
     """Every run's IDs, with a global q-value for each untagged precursor and
     for each protein (global_qvalues).
@@ -194,26 +186,23 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
     ], how="vertical_relaxed")  # a column's type can differ between runs (e.g. channel int vs float)
 
     # Kept when the runs' results carry them: timeplex runs have each ID's time
-    # channel; PredVal and Qvalue are the precursor model's (and with --scoring
-    # both its set-level untag_prec_Qvalue), PlexSetScore and PlexSet_Qvalue
-    # there with 2 or more channels; coeff and prec_im are there when the
-    # results were written with them
+    # channel, the channel FDR's columns are there with a decoy channel, and
+    # coeff and prec_im when the results were written with them
     available = df.collect_schema().names()
     # The decoy channel is a null draw, not an identification: it is left out of
     # the combined IDs entirely, so it reaches neither the global q-values, the
     # per-run counts and plots, nor the MBR library (which reads these IDs)
     if "is_decoy_channel" in available:
         df = df.filter(~pl.col("is_decoy_channel").fill_null(False))
-    (time_channel, coeff, prec_im, pred_val, qvalue, untag_prec_q, channel_q, protein_channel_q, ms1_quality,
-     channel_score, plex_set_score, plex_set_q) = (
+    time_channel, coeff, prec_im, channel_q, protein_channel_q, ms1_quality, channel_score = (
         [c] if c in available else []
-        for c in ("time_channel", "coeff", "prec_im", "PredVal", "Qvalue", "untag_prec_Qvalue", "Channel_Qvalue",
-                  "Protein_Channel_Qvalue", "MS1_quality", "ChannelScore", "PlexSetScore", "PlexSet_Qvalue"))
+        for c in ("time_channel", "coeff", "prec_im", "Channel_Qvalue", "Protein_Channel_Qvalue", "MS1_quality",
+                  "ChannelScore"))
     df = (
         df
         .select(["run_idx", "file_name", "protein", "seq", "z", "channel", "silac_channel",
                  *time_channel,
-                 *pred_val, *channel_score, *qvalue, *untag_prec_q, *plex_set_score, *plex_set_q, *channel_q,
+                 "PredVal", *channel_score, "Qvalue", *channel_q,
                  "Protein_Qvalue",
                  *protein_channel_q,
                  "plex_Area", *coeff, *ms1_quality, "stripped_seq", "untag_seq", "untag_prec",
@@ -223,8 +212,7 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
         )
     )
 
-    global_q = global_qvalue_column(df.collect_schema())
-    untag_prec_global_qs = global_qvalues(df, "untag_prec", target_decoy_ratio, global_q)
+    untag_prec_global_qs = global_qvalues(df, "untag_prec", target_decoy_ratio, "Global_Qvalue")
     # Each protein by its best precursor; rows without a protein are left out, as
     # the run-level protein q-value leaves them out (fdr_analysis.compute_protein_FDR)
     protein_global_qs = global_qvalues(df.filter(pl.col("protein").is_not_null()), "protein",
@@ -234,10 +222,10 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
     # (a decoy shares its target's protein name)
     df = (
         df
-        .filter(pl.col(set_qvalue_column(df.collect_schema())) < fdr_threshold)
+        .filter(pl.col("Qvalue") < fdr_threshold)
         .filter(pl.col("is_decoy") == False)
         .join(
-            untag_prec_global_qs.lazy().select(["untag_prec", global_q]),
+            untag_prec_global_qs.lazy().select(["untag_prec", "Global_Qvalue"]),
             on="untag_prec",
             how="left",
         )
@@ -257,8 +245,7 @@ def global_qvalues(df, key, target_decoy_ratio, qvalue_name):
     """A global q-value for each *key* (untag_prec, or protein), over every run.
 
     Each key's target and decoy are ranked by their best score across runs,
-    channels and SILAC channels (and a protein's precursors): PlexSetScore, or
-    PredVal label-free (fdr_analysis.set_score_column), and targets and
+    channels and SILAC channels (and a protein's precursors), PredVal, and targets and
     decoys are counted as the per-run q-value does.  Returns one row per key and
     is_decoy with its best score, the run it came from (BestRun) and that run's
     channel (Best_channel and so on, one per channel column), the number of runs
@@ -268,7 +255,7 @@ def global_qvalues(df, key, target_decoy_ratio, qvalue_name):
     on the runs' row order.
     """
     channel_columns = [c for c in _CHANNEL_COLUMNS if c in df.collect_schema().names()]
-    score = set_score_column(df.collect_schema())
+    score = "PredVal"
     # Ties go to the earliest run, then the lowest channel
     best_first = [score, "run_idx", *channel_columns]
     descending = [True] + [False] * (1 + len(channel_columns))
@@ -312,14 +299,14 @@ def precursors_per_run(df, units, fdr_threshold):
     ``area`` is the plex_Area (0 when there is none), ``log2_area`` its log2
     (null when there is none), ``retained`` whether the precursor passes the
     global q-value, and ``qvalue_pass`` whether it passes its channel's own
-    q-value (Channel_Qvalue), not only its plex set's: True throughout without
+    q-value (Channel_Qvalue), not only its plex set's Qvalue: True throughout without
     a channel FDR.
     """
     return units.index(
         df.group_by("run_idx", *units.columns, "untag_prec")
         .agg(
             pl.col("plex_Area").fill_nan(None).sum().alias("area"),
-            (pl.col(global_qvalue_column(df)).first() < fdr_threshold).alias("retained"),
+            (pl.col("Global_Qvalue").first() < fdr_threshold).alias("retained"),
             _passes_channel_q(df, fdr_threshold).any().alias("qvalue_pass"),
         )
         .with_columns(
@@ -349,11 +336,11 @@ def proteins_per_run(df, units, fdr_threshold):
 def precursors_per_protein(df, fdr_threshold):
     """Each protein at the run-level protein q-value in some run, with how many
     untagged precursors identify it (``n_precursors``): those that are run-level
-    IDs (PlexSet_Qvalue, or Qvalue label-free) in some run."""
+    IDs (Qvalue) in some run."""
     return (
         df.filter(pl.col("Protein_Qvalue") < fdr_threshold)
         .group_by("protein")
-        .agg(pl.col("untag_prec").filter(pl.col(set_qvalue_column(df)) < fdr_threshold)
+        .agg(pl.col("untag_prec").filter(pl.col("Qvalue") < fdr_threshold)
              .n_unique().alias("n_precursors"))
     )
 
@@ -383,9 +370,7 @@ class _Units:
         self.plural = f"(run, {self.channel_name}) pairs" if self.columns else "runs"
         self.axis_name = ", ".join(["Run", *(_CHANNEL_COLUMNS[c].capitalize() for c in self.columns)])
         self.labels = [self._label(row) for row in self.frame.select("run_idx", *self.columns).rows()]
-        # The precursors' run-level and global q-values, and whether the runs have a channel FDR's
-        self.run_q = set_qvalue_column(df)
-        self.global_q = global_qvalue_column(df)
+        # Whether the runs have a channel FDR's q-value
         self.has_channel_q = _channel_q(df) is not None
 
         # The colour of each channel of a run, by its innermost channel
@@ -408,22 +393,11 @@ class _Units:
         by_unit = dict(rows.group_by("unit").len().iter_rows())
         return np.array([by_unit.get(u, 0) for u in range(self.n_units)])
 
-    def run_level_q(self, level):
-        """*level*'s run-level q-value: PlexSet_Qvalue (Qvalue label-free) for
-        precursors, Protein_Qvalue for proteins."""
-        return level.run_q or self.run_q
-
-    def global_level_q(self, level):
-        """*level*'s global q-value: PlexSet_Global_Qvalue (Global_Qvalue
-        label-free) for precursors, Protein_Global_Qvalue for proteins."""
-        return level.global_q or self.global_q
-
     def id_levels(self, level):
         """The q-value levels to plot for *level*, each labelled with its
         column: the channel FDR's when the runs have one, the global q-value,
         and the run-level q-value."""
-        labels = {"qvalue_pass": level.channel_q, "retained": self.global_level_q(level),
-                  None: self.run_level_q(level)}
+        labels = {"qvalue_pass": level.channel_q, "retained": level.global_q, None: level.run_q}
         return [_IdLevel(column, labels[column], shade) for column, shade in _ID_LEVELS
                 if column != "qvalue_pass" or self.has_channel_q]
 
@@ -448,14 +422,14 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
     """One aligned RT for every untagged precursor the first pass identified.
 
     The IDs are those with *qvalue_column* below *fdr_threshold*: by default
-    their run-level q-value (fdr_analysis.set_qvalue_column).  Each run's
+    their run-level q-value, Qvalue.  Each run's
     RTs are aligned to a reference run, the one with the most IDs: a LOWESS fit
     of the RT difference over the precursors the two share, after dropping
     differences more than 4 SD from their mean, is added to every RT of the
     run.  A precursor's library RT is then its reference-run RT, or else the
     median of its aligned RTs.  Within a run, a precursor identified in several
-    channels takes the RT of its best-scoring one (by PredVal; with the plex-set
-    model every channel of a set has the set's score, and it takes the earliest).
+    channels takes the RT of its best-scoring one (by PredVal; with channels
+    every channel of a plex set has the set's PredVal, and it takes the earliest).
 
     On timeplex each time channel of each run is aligned as a unit of its own,
     so the channels' offsets are removed along with the drift between runs.
@@ -463,7 +437,7 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
 
     Writes the plots to *mbr_dir*.  Returns one row per untag_prec with its rt.
     """
-    qvalue_column = qvalue_column or set_qvalue_column(combined_ids)
+    qvalue_column = qvalue_column or "Qvalue"
     ids = combined_ids.filter(pl.col(qvalue_column) < fdr_threshold, ~pl.col("is_decoy"))
     if ids.is_empty():
         raise JModError("The first pass identified no precursors, so there is no "
@@ -471,8 +445,7 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
     unit_columns = ["run_idx"] + (["time_channel"] if "time_channel" in ids.columns else [])
     unit_rts = (
         ids.group_by(*unit_columns, "untag_prec")
-        .agg(pl.col("rt").sort_by(["PredVal" if "PredVal" in ids.columns else set_score_column(ids), "rt"],
-                                  descending=[True, False]).first().cast(pl.Float64))
+        .agg(pl.col("rt").sort_by(["PredVal", "rt"], descending=[True, False]).first().cast(pl.Float64))
     )
     units = {unit: frame.drop(unit_columns)
              for unit, frame in unit_rts.partition_by(unit_columns, as_dict=True).items()}
@@ -625,7 +598,7 @@ def _id_panels(precursors, units, fdr_threshold):
     """The precursors the intensity and correlation plots show, a panel each,
     as (which IDs, precursors_per_run's rows): the run-level IDs, and beside
     them, when the runs have a channel FDR, those that pass it."""
-    panels = [(f"precursors at {units.run_q} < {fdr_threshold:g}", precursors)]
+    panels = [(f"precursors at {_PRECURSOR_LEVEL.run_q} < {fdr_threshold:g}", precursors)]
     if units.has_channel_q:
         panels.append((f"precursors at {_PRECURSOR_LEVEL.channel_q} < {fdr_threshold:g}",
                        precursors.filter(pl.col("qvalue_pass"))))
@@ -676,7 +649,7 @@ def plot_intensity_per_run(precursors, units, fdr_threshold, results_dir):
 def plot_lost_to_global_q(per_run, level, units, fdr_threshold, results_dir, n_precursors=None):
     """Columns: the precursors (or proteins, per *level*) the global q-value
     removes, by the number of (run, channel) units they are run-level IDs in
-    (PlexSet_Qvalue, or Qvalue label-free).  With *n_precursors*
+    (Qvalue; Protein_Qvalue).  With *n_precursors*
     (precursors_per_protein's table), each column is stacked by the proteins'
     precursors: 1, 2, 3, 4+.  *per_run* is precursors_per_run's
     (proteins_per_run's) table, of run-level IDs only.
@@ -713,10 +686,10 @@ def plot_lost_to_global_q(per_run, level, units, fdr_threshold, results_dir, n_p
     if not counts.any():
         ax.set_ylim(0, 1)
         ax.text(0.5, 0.5, "None", transform=ax.transAxes, ha="center", va="center", color=_MUTED_COLOR)
-    ax.set_xlabel(f"Number of {units.plural.title()} with {units.run_level_q(level)} < {fdr_threshold:g}",
+    ax.set_xlabel(f"Number of {units.plural.title()} with {level.run_q} < {fdr_threshold:g}",
                   color=_MUTED_COLOR)
     ax.set_ylabel(f"{level.noun.capitalize()}s", color=_MUTED_COLOR)
-    ax.set_title(f"{level.noun.capitalize()}s failing {units.global_level_q(level)} < {fdr_threshold:g}: "
+    ax.set_title(f"{level.noun.capitalize()}s failing {level.global_q} < {fdr_threshold:g}: "
                  f"{lost.height:,} of {per_key.height:,}",
                  loc="center", color=_TEXT_COLOR)
     _save(fig, results_dir, level.lost_file)
@@ -857,12 +830,12 @@ def plot_library_size_by_run(targets, fdr_threshold, qvalue_column, mbr_dir):
     one with the most IDs (MBR's reference run), then each time the one adding
     the most not yet in it, on *qvalue_column* (the library's q-value).  One
     line for the run-level IDs of *targets* (the first pass's combined
-    targets, at their run-level q-value: fdr_analysis.set_qvalue_column), one
+    targets, at their run-level q-value, Qvalue), one
     for those that also pass the global q-value, each labelled with its final
     size.
     """
     run_idxs = sorted(targets["run_idx"].unique().to_list())
-    run_q, global_q = set_qvalue_column(targets), global_qvalue_column(targets)
+    run_q, global_q = "Qvalue", "Global_Qvalue"
     ids_by_run = {}
     for column in (global_q, run_q):
         by_run = dict(targets.filter(pl.col(column) < fdr_threshold)

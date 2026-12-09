@@ -1,7 +1,6 @@
 """The channel-FDR plots of a run, into <run>/channel_fdr/.
 
-The best channel by PredVal in each plex set, IDs vs Channel_Qvalue, each
-channel's IDs retained at the FDR threshold, the fitted model's feature
+IDs vs Channel_Qvalue, each channel's IDs retained at the FDR threshold, the fitted model's feature
 importance, and an ECDF of every channel feature (into ECDF/), one line per
 channel, the decoy channel set apart: a look at which features tell a channel
 that is there from one that is not.  --channel_fdr_plots "all" (the default)
@@ -257,64 +256,10 @@ def _save(fig, path):
         plt.close(fig)
 
 
-BEST_CHANNEL_PLOT = "best_channel_by_predval.png"
 IDS_PLOT = "ids_vs_channel_qvalue.png"
 RETAINED_PLOT = "ids_retained_at_channel_qvalue.png"
 # The x axis of IDS_PLOT runs from 0 to this
 Q_RANGE = 0.1
-
-
-def _set_keys(features):
-    """The columns that name a plex set: its untagged precursor (in a time
-    channel, on timeplex)."""
-    return ["untag_prec"] + (["time_channel"] if "time_channel" in features.columns else [])
-
-
-def best_channel_counts(features):
-    """{channel: the number of plex sets in which it has the highest PredVal}.
-    A set where several channels tie for it (PredVal saturates near 1) counts
-    1/k for each of the k, so the counts add up to the number of sets."""
-    best = (features
-            .with_columns(pl.col("PredVal").max().over(_set_keys(features)).alias("__best"))
-            .filter(pl.col("PredVal") == pl.col("__best"))
-            .with_columns((1.0 / pl.len().over(_set_keys(features))).alias("__credit")))
-    totals = best.group_by("channel").agg(pl.col("__credit").sum())
-    return {channel: credit for channel, credit in sorted(totals.iter_rows())}
-
-
-def tied_sets(features):
-    """The number of plex sets in which more than one channel has the highest PredVal."""
-    keys = _set_keys(features)
-    at_best = pl.col("PredVal") == pl.col("PredVal").max().over(keys)
-    return int(features.filter(at_best).group_by(keys).len().filter(pl.col("len") > 1).height)
-
-
-def plot_best_channel(features, folder, split="all"):
-    """Bars: in how many plex sets each channel has the highest PredVal, of the
-    sets the channel FDR scored.  If one channel wins far more often than the
-    others, PredVal carries which channel a row is, as well as whether it is
-    there.  Into *folder*/BEST_CHANNEL_PLOT."""
-    parts = panels(features, split)
-    fig, axes = plt.subplots(1, len(parts), figsize=(7 * len(parts), 4.5), squeeze=False)
-    for ax, (title, rows) in zip(axes[0], parts):
-        groups = _by_channel(rows, "PredVal")
-        counts = best_channel_counts(rows)
-        n_sets = sum(counts.values())
-        for i, ((channel, decoy, _, _), style) in enumerate(zip(groups, _styles(groups))):
-            count = counts.get(channel, 0.0)
-            ax.bar(i, count, color="white" if decoy else style["color"], edgecolor="black" if decoy else None,
-                   hatch="//" if decoy else None, linewidth=1.2 if decoy else 0)
-            ax.text(i, count, f"{count / n_sets:.0%}" if n_sets else "", ha="center", va="bottom", fontsize=8)
-        ax.set_xticks(range(len(groups)),
-                      [f"{channel:g}{' (decoy)' if decoy else ''}" for channel, decoy, _, _ in groups])
-        ax.set_xlabel("Channel")
-        ax.set_ylabel("Plex sets where it has the highest PredVal")
-        n_tied = tied_sets(rows)
-        ties = f", {n_tied} tied (split between the tied channels)" if n_tied else ""
-        ax.set_title(f"{title + ': ' if title else ''}{n_sets:.0f} sets{ties}", fontsize=10)
-    fig.suptitle("Best channel by PredVal")
-    fig.tight_layout()
-    _save(fig, os.path.join(folder, BEST_CHANNEL_PLOT))
 
 
 def plot_ids_vs_channel_qvalue(features, folder, split="all", fdr_threshold=0.01):
@@ -510,9 +455,7 @@ def plot_channel_scores(features, folder, split="all", fdr_threshold=0.01):
 
 def plot_channel_fdr(features, folder, importance=None, split="all", fdr_threshold=0.01, workers=1):
     """The channel-FDR plots of a run into *folder*: each feature's ECDF,
-    drawn in *workers* processes, the best channel by PredVal (when the
-    precursor model scored the run: the plex-set model gives no PredVal), IDs
-    vs Channel_Qvalue, the IDs it retains at *fdr_threshold*, and the feature
+    drawn in *workers* processes, IDs vs Channel_Qvalue, the IDs it retains at *fdr_threshold*, and the feature
     importance if there is one.  *split*: "all"; an amino acid ("K") for the
     peptides ending in it and the rest as two panels (not the feature
     importance, which is one model's); or "off", no plots."""
@@ -520,8 +463,6 @@ def plot_channel_fdr(features, folder, importance=None, split="all", fdr_thresho
     if split is None:
         return
     plot_feature_ecdfs(features, folder, split=split, workers=workers)
-    if "PredVal" in features.columns:
-        plot_best_channel(features, folder, split=split)
     plot_ids_vs_channel_qvalue(features, folder, split=split, fdr_threshold=fdr_threshold)
     plot_ids_retained(features, folder, split=split, fdr_threshold=fdr_threshold)
     if importance is not None:
