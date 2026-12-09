@@ -433,10 +433,9 @@ class score_model():
     (default: *xgb_rounds*).  The channel FDR sets all three
     (channel_fdr.XGB_PARAMS); the precursor scoring keeps these."""
 
-    def __init__(self,model_type,n_splits=5,folder=None,xgb_params=None,xgb_rounds=500,xgb_refit_rounds=None):
+    def __init__(self,model_type,n_splits=5,xgb_params=None,xgb_rounds=500,xgb_refit_rounds=None):
         self.model_type=model_type
         self.n_splits = n_splits
-        self.folder = folder
         self.xgb_params = dict(xgb_params or {})
         self.xgb_rounds = xgb_rounds
         self.xgb_refit_rounds = xgb_rounds if xgb_refit_rounds is None else xgb_refit_rounds
@@ -455,20 +454,6 @@ class score_model():
                     m.model.fit(X,y,sample_weight=sample_weight)
                     m.__predict_fn__ = m.model.predict_proba
 
-                    if self.folder:
-                        feature_importance = m.model.feature_importances_
-                        sorted_indices = np.argsort(feature_importance, kind='stable')
-                        sorted_features = np.array(X.columns)[sorted_indices]  
-                        sorted_importance = feature_importance[sorted_indices]  
-                    
-                        fig, ax = plt.subplots(figsize=(8, len(X.columns)*0.3))                    
-                        ax.barh(sorted_features, sorted_importance)
-                        ax.set_title("Feature Importance")
-                    
-                        # Save plot
-                        plt.savefig(self.folder + f"/scoring/RF{idx}_feature_importance.png", dpi=600, bbox_inches="tight")
-                        # For RF models, log feature importance
-                        plt.close(fig)
                     return m
                 
             # self.model = fit_model(X,y)
@@ -524,25 +509,6 @@ class score_model():
                         return m.model.predict(X_convert)
                     m.__predict_fn__ = xg_predict
                     
-                    if self.folder:
-                        os.makedirs(os.path.join(self.folder, "scoring"), exist_ok=True)
-                        # TODO: look into the feature importances with
-                        # importance_type="total_gain" alongside this one (keep "gain").
-                        # "gain" is the average per split, so a feature split on rarely
-                        # but near the root -- z, with three values -- ranks above
-                        # features the model leans on far more in total.
-                        fi = m.model.get_score(importance_type="gain")
-                        feature_importance = np.array([fi.get(c, 0) for c in X.columns])
-                        sorted_indices = np.argsort(feature_importance, kind='stable')
-                        sorted_features = np.array(X.columns)[sorted_indices]
-                        sorted_importance = feature_importance[sorted_indices]
-
-                        fig, ax = plt.subplots(figsize=(8, len(X.columns)*0.3))
-                        ax.barh(sorted_features, sorted_importance)
-                        ax.set_title("Feature Importance")
-                        plt.savefig(self.folder+f"/scoring/XGBoost{idx}_feature_importance.png",dpi=600,bbox_inches="tight")
-                        plt.close(fig)
-
                     return m
                 
             # self.model = fit_model(X,y)
@@ -749,7 +715,8 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
     fdr_t : float
         False discovery rate threshold.
     folder : str, optional
-        Folder path for saving plots.
+        The run's results folder: the scoring report goes into its scoring/
+        (scoring_report.write_scoring_report), as the plex-set scoring's does.
 
     Returns
     -------
@@ -822,7 +789,7 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
         logger.info(f"  scoring iteration {itr + 1}/{n_iterations}")
 
         if itr == 0:
-            sc_model = score_model(model_type, folder=folder)
+            sc_model = score_model(model_type)
             pred = sc_model.run_model(X, y, groups=fdc.stripped_seq, train_mask=real)
         else:
             pep_values = np.full(len(pred), np.nan)
@@ -838,112 +805,34 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
             n_relabeled = neg_mine_mask[keep_mask].sum()
             logger.info(f"    Kept {n_kept}/{len(keep_mask)} samples, relabeled {n_relabeled} as decoys")
 
-            sc_model = score_model(model_type, folder=folder)
+            sc_model = score_model(model_type)
             pred = sc_model.run_model_filtered(X, y, keep_mask, y_filtered, groups=fdc.stripped_seq)
 
         # Compute q-values for this iteration
         fdc_qvalues = target_decoy_qvalues(pred, is_decoy, target_decoy_ratio, real)
-
-    model_name = model_type
 
     if len(pred.shape)==2:
         output = pred[:,1]
     else:
         output = pred
 
-    ## Use the scores to estimate the #IDs as 1% FDR
     qvalues = target_decoy_qvalues(output, is_decoy, target_decoy_ratio, real)
-    # the score at 1% FDR, for the plots
-    real_order = np.flatnonzero(real)[np.argsort(-output[real], kind='stable')]
-    T = output[real_order[min(len(real_order)-1, np.searchsorted(qvalues[real_order], 0.01))]]
-    above_t = real & (output > T)
     fdc["PredVal"] = output
     fdc["Qvalue"] = qvalues
 
     if folder:
-
-        plt.subplots()
-        y_log=False
-        vals,bins,_ = plt.hist(output,50,log=y_log,label="All")
-        # the decoy channel is neither (score_precursors' docstring)
-        plt.hist(output[y.astype(bool) & real],bins,alpha=.5,log=y_log,label="Targets")
-        plt.hist(output[~y.astype(bool) & real],bins,alpha=.5,log=y_log,label="Decoys")
-        plt.legend()
-        plt.title(model_name+ f" - Type {config.args.unmatched}")
-        plt.vlines(T,0,max(vals))
-        plt.savefig(folder+"/scoring/ModelScore.png",dpi=600,bbox_inches="tight")
-        plt.close()
-
-
-
-        feat = 'rt_error'
-        func = np.array#np.log10#
-        plt.subplots()
-        vals,bins,_ = plt.hist(func([i for i in fdc[feat]]),40,label="All")
-        # plt.hist([],[])
-        vals,bins,_ = plt.hist(func([i for i in fdc[feat][above_t]]),bins,alpha=.5,label="1%FDR")
-        vals,bins,_ = plt.hist(func([i for i in fdc[feat][~above_t & ~is_decoy & real]]),bins,alpha=.5,label="Low scoring")
-        vals,bins,_ = plt.hist(func([i for i in fdc[feat][is_decoy & real]]),bins,alpha=.5,label="Decoy")
-        plt.xlabel(feat)
-        plt.ylabel("Frequency")
-        # plt.title(model_name+ f" - Type {config.args.unmatched}")
-        plt.title(model_name)
-        plt.legend()
-        plt.savefig(folder+"/scoring/RT_error.png",dpi=600,bbox_inches="tight")
-        plt.close()
-
-
-        feat = 'mz_error'
-        func = np.array#np.log10#
-
-        valid = fdc[feat] != -1
-        plot_vals = fdc.loc[fdc[feat] != -1, feat]
-
-        n_unmatched = (fdc[feat] == -1).sum()
-        n_matched = (fdc[feat] != -1).sum()
-        n_total = n_unmatched + n_matched
-
-        plt.subplots()
-        # vals,bins,_ = plt.hist(func([i for i in fdc[feat]]),40,label="All")
-        # # plt.hist([],[])
-        # vals,bins,_ = plt.hist(func([i for i in fdc[feat][above_t]]),bins,alpha=.5,label="1%FDR")
-        # vals,bins,_ = plt.hist(func([i for i in fdc[feat][np.logical_and(~above_t,~fdc.is_decoy)]]),bins,alpha=.5,label="Low scoring")
-        # vals,bins,_ = plt.hist(func([i for i in fdc[feat][fdc.is_decoy]]),bins,alpha=.5,label="Decoy")
-
-        vals,bins,_ = plt.hist(func([i for i in plot_vals]),40,label="All")
-        # plt.hist([],[])
-        vals,bins,_ = plt.hist(func([i for i in plot_vals[above_t[valid]]]),bins,alpha=.5,label="1%FDR")
-        valid_rows = valid.to_numpy()
-        vals,bins,_ = plt.hist(func([i for i in plot_vals[(~above_t & ~is_decoy & real)[valid_rows]]]),bins,alpha=.5,label="Low scoring")
-        vals,bins,_ = plt.hist(func([i for i in plot_vals[(is_decoy & real)[valid_rows]]]),bins,alpha=.5,label="Decoy")
-
-        # putting a xlim so that you can see entire distribution of the mz errors better
-        # xmin, xmax = plt.xlim()
-        # max_abs = max(abs(xmin), abs(xmax))
-        # plt.xlim(-max_abs, max_abs)
-
-        def human_fmt(n):
-            if n >= 1e6:
-                return f'{n/1e6:.3f}M'
-            if n >= 1e3:
-                return f'{n/1e3:.1f}K'
-            return str(n)
-
-        plt.title(
-            f'{human_fmt(n_matched)} / {human_fmt(n_total)} Precursors have an MS1 Error'
-        )
-
-        plt.ylabel("Frequency")
-        plt.xlabel('Absolute MS1 Error')
-        # plt.xlabel(feat)
-        # plt.title(model_name+ f" - Type {config.args.unmatched}")
-        # plt.title(model_name)
-        plt.legend()
-        plt.margins(x=0)
-        plt.savefig(folder+"/scoring/ms1_error.png",dpi=600,bbox_inches="tight")
-
-        plt.close()
-        plt.close("all")
+        # The report of the last iteration's model, as the plex-set scoring's:
+        # over the rows it scores and counts (not the decoy channel)
+        from src.channel_fdr import feature_importance
+        from src.scoring_report import FOLDER, write_scoring_report
+        importance = None
+        if model_type in ("xg", "rf"):
+            sc_model.columns = list(X.columns)
+            importance = feature_importance(sc_model)
+        table = pl.from_pandas(X[real].rename(columns=str).reset_index(drop=True)).with_columns(
+            pl.Series("is_decoy", is_decoy[real]), pl.Series("PredVal", output[real]),
+            pl.Series("Qvalue", qvalues[real]))
+        write_scoring_report(table, importance, os.path.join(folder, FOLDER), fdr_t, unit="precursor")
 
     return fdc
 

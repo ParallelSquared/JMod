@@ -6,9 +6,10 @@ import polars as pl
 import pytest
 
 from src import plex_scoring
-from src.plex_scoring import (ECDF_PLOT, FEATURE_FILE, FIRST_MODEL_OUTPUTS, FOLDER, HIST_PLOT, MIN_DECOYS,
-                              fit_plex_scoring, model_columns, plot_feature_distributions,
+from src.plex_scoring import (FEATURE_FILE, FIRST_MODEL_OUTPUTS, MIN_DECOYS, fit_plex_scoring, model_columns,
                               run_plex_scoring, set_features)
+from src.scoring_report import (ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, SCORE_PLOT,
+                                plot_feature_distributions)
 from src.utils.frag_encoding import encode_frag_names
 
 
@@ -371,6 +372,9 @@ class TestRunPlexScoring:
         assert np.isnan(score.iloc[3]) and np.isnan(q.iloc[3])
         assert q.tolist()[:3] == [0.5, 0.5, 0.5]
         written = pl.read_parquet(os.path.join(tmp_path, FOLDER, FEATURE_FILE))
+        # the shared scoring report, beside the table in the run's one scoring folder
+        for name in (FEATURE_IMPORTANCE_FILE, IDS_PLOT, SCORE_PLOT):
+            assert os.path.exists(os.path.join(tmp_path, FOLDER, name))
         assert written["Qvalue"].to_list() == [0.5, 0.5] and written["PredVal"].to_list() == [0.0, 1.0]
 
     def test_nothing_fitted_leaves_nan_and_still_writes_the_table(self, tmp_path):

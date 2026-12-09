@@ -526,18 +526,16 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
     │   ├── [channel_fdr_plots].png
     │   └── ECDF/
     │       └── [feature].png
-    ├── plex_scoring/         (two or more channels)
-    │   ├── plex_set_features.parquet
-    │   ├── feature_importance.csv
-    │   └── [plex_scoring_plots].png
     ├── outputs/
     │   ├── all_IDs_filtered.parquet
     │   ├── all_precursors.parquet
     │   ├── config.json
     │   ├── decoylibsearch_coeffs.parquet
     │   └── params.txt
-    ├── scoring/              (label-free)
-    └────── [scoring_plots].png
+    └── scoring/
+        ├── plex_set_features.parquet   (two or more channels)
+        ├── feature_importance.csv
+        └── [scoring_plots].png
 
 ```
 
