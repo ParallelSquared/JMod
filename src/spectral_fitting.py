@@ -110,7 +110,7 @@ def _build_y_pred_jit(all_rows, all_cols, all_vals, offsets, coeffs, coeff_offse
 def _compute_candidate_features_jit(
     all_rows, all_vals, all_cols, offsets,
     val_obs, residuals, y_pred, coeffs, coeff_offset,
-    scribe_scores, gof_stats, max_unmatched_res, max_matched_res,
+    scribe_scores, gof_stats, max_matched_res,
     manhattan_dist, spectral_contrast,
     num_peaks_matched_out, frac_lib_intensity_out, frac_dia_intensity_out,
     tic
@@ -144,8 +144,6 @@ def _compute_candidate_features_jit(
                                  Lower = better match.
         gof_stats:               log2(sum_abs_residuals / sum_fitted_intensity) — goodness of fit.
                                  Lower = better fit.
-        max_unmatched_res:       log2(max_residual_at_unobserved_peaks / sum_fitted + eps) —
-                                 worst residual at peaks where val_obs ≈ 0 (false signal).
         max_matched_res:         log2(max_residual_at_observed_peaks / sum_fitted + eps) —
                                  worst residual at peaks where val_obs > 0.
         manhattan_dist:          -log2(sum_abs(y_pred - val_obs) / sum_val_obs) — modified
@@ -181,7 +179,6 @@ def _compute_candidate_features_jit(
         # GoF accumulators (from gof_stat)
         sum_residuals = 0.0   # sum of |residual| at matched positions
         sum_fitted = 0.0      # sum of |coeff * lib_intensity| at matched positions
-        max_unmatched = 0.0   # max |residual| where obs ≈ 0 (unmatched library peak)
         max_matched = 0.0     # max |residual| where obs > 0 (matched peak)
         # Manhattan + spectral contrast accumulators (from get_manhattan_distance)
         x_sum = 0.0           # sum of observed intensities at matched positions
@@ -212,9 +209,9 @@ def _compute_candidate_features_jit(
 
             # ── Goodness-of-fit (from gof_stat) ──
             # Accumulates total absolute residuals and total fitted intensity.
-            # Also tracks the single worst residual separately for observed peaks
-            # (max_matched) vs unobserved peaks (max_unmatched, where obs ≈ 0
-            # means the library predicted a peak the DIA spectrum doesn't have).
+            # Also tracks the single worst residual (max_matched).  Every fragment
+            # here is matched to an observed peak: the library's unmatched
+            # fragments are the fit's penalty rows, which these arrays leave out.
             abs_res = abs(res)
             sum_residuals += abs_res
             sum_fitted += abs(coeffs[col + coeff_offset] * val)
@@ -222,10 +219,6 @@ def _compute_candidate_features_jit(
                 # Observed peak — track worst match
                 if abs_res > max_matched:
                     max_matched = abs_res
-            elif obs < 1e-6:
-                # Unobserved peak — library predicted signal that isn't there
-                if abs_res > max_unmatched:
-                    max_unmatched = abs_res
 
             # ── Manhattan distance + spectral contrast (from get_manhattan_distance) ──
             # Manhattan: sum of absolute differences between predicted and observed.
@@ -253,7 +246,6 @@ def _compute_candidate_features_jit(
             sum_residuals = 1e-6
         gof_stats[j] = math.log2(sum_residuals / sum_fitted)
         max_matched_res[j] = math.log2(max_matched / (sum_fitted + 1e-10) + 1e-10)
-        max_unmatched_res[j] = math.log2(max_unmatched / (sum_fitted + 1e-10) + 1e-10)
 
         # ── Finalize Manhattan + spectral contrast ──
         if x_sum > 0 and manhattan > 0:
@@ -888,17 +880,16 @@ def _assemble_features_jit(
     num_lib_peaks_matched, frac_lib_intensity, frac_dia_intensity,
     rel_error, rt_error,
     frac_int_matched, frac_int_pred,
-    r2all, r2_lib_spec, r2_unique,
     frac_unique_pred, frac_dia_intensity_pred,
     hyperscores, b_counts, y_counts, longest_y_ions,
-    scribe_scores, max_unmatched_residuals, max_matched_residuals,
+    scribe_scores, max_matched_residuals,
     gof_stats, manhattan_distances, fitted_spectral_contrasts,
     frac_int_matched_pred, lc_frac, lc_cosine,
     prec_mz, tic, im_error):
-    """Assemble the 28-column feature matrix in one nogil pass.
+    """Assemble the 24-column feature matrix in one nogil pass.
 
     Replaces np.ones_like * scalar broadcasts (5 allocations) + np.stack of
-    28 arrays (~1500 GIL-holding samples). Fills a pre-allocated (n, 28)
+    24 arrays (~1500 GIL-holding samples). Fills a pre-allocated (n, 24)
     array directly — no intermediate arrays, no GIL.
 
     Per-candidate arrays (length n) are copied directly into their column.
@@ -906,7 +897,7 @@ def _assemble_features_jit(
     lc_frac, lc_cosine, tic) are broadcast by filling the column with the value.
     """
     n = len(num_lib_peaks_matched)
-    out = np.empty((n, 28), dtype=np.float64)
+    out = np.empty((n, 24), dtype=np.float64)
     for i in range(n):
         out[i, 0] = num_lib_peaks_matched[i]
         out[i, 1] = frac_lib_intensity[i]
@@ -915,27 +906,23 @@ def _assemble_features_jit(
         out[i, 4] = rt_error[i]
         out[i, 5] = frac_int_matched       # scalar broadcast
         out[i, 6] = frac_int_pred           # scalar broadcast
-        out[i, 7] = r2all[i]
-        out[i, 8] = r2_lib_spec[i]
-        out[i, 9] = r2_unique[i]
-        out[i, 10] = frac_unique_pred[i]
-        out[i, 11] = frac_dia_intensity_pred[i]
-        out[i, 12] = hyperscores[i]
-        out[i, 13] = b_counts[i]
-        out[i, 14] = y_counts[i]
-        out[i, 15] = longest_y_ions[i]
-        out[i, 16] = scribe_scores[i]
-        out[i, 17] = max_unmatched_residuals[i]
-        out[i, 18] = max_matched_residuals[i]
-        out[i, 19] = gof_stats[i]
-        out[i, 20] = manhattan_distances[i]
-        out[i, 21] = fitted_spectral_contrasts[i]
-        out[i, 22] = frac_int_matched_pred  # scalar broadcast
-        out[i, 23] = lc_frac                # scalar broadcast
-        out[i, 24] = lc_cosine              # scalar broadcast
-        out[i, 25] = prec_mz[i]
-        out[i, 26] = tic                    # scalar broadcast
-        out[i, 27] = im_error[i]
+        out[i, 7] = frac_unique_pred[i]
+        out[i, 8] = frac_dia_intensity_pred[i]
+        out[i, 9] = hyperscores[i]
+        out[i, 10] = b_counts[i]
+        out[i, 11] = y_counts[i]
+        out[i, 12] = longest_y_ions[i]
+        out[i, 13] = scribe_scores[i]
+        out[i, 14] = max_matched_residuals[i]
+        out[i, 15] = gof_stats[i]
+        out[i, 16] = manhattan_distances[i]
+        out[i, 17] = fitted_spectral_contrasts[i]
+        out[i, 18] = frac_int_matched_pred  # scalar broadcast
+        out[i, 19] = lc_frac                # scalar broadcast
+        out[i, 20] = lc_cosine              # scalar broadcast
+        out[i, 21] = prec_mz[i]
+        out[i, 22] = tic                    # scalar broadcast
+        out[i, 23] = im_error[i]
     return out
 
 
@@ -2427,7 +2414,6 @@ def _get_features_jit(rt_mz, prec_im,
     n = n_ref
     scribe_scores = np.zeros(n)
     gof_stats = np.zeros(n)
-    max_unmatched_residuals = np.zeros(n)
     max_matched_residuals = np.zeros(n)
     manhattan_distances = np.zeros(n)
     fitted_spectral_contrasts = np.zeros(n)
@@ -2438,7 +2424,7 @@ def _get_features_jit(rt_mz, prec_im,
         _compute_candidate_features_jit(
             ref_rows, ref_vals, ref_cols, ref_offsets,
             val_obs, residuals, y_pred, coeffs, ref_spec_offset,
-            scribe_scores, gof_stats, max_unmatched_residuals, max_matched_residuals,
+            scribe_scores, gof_stats, max_matched_residuals,
             manhattan_distances, fitted_spectral_contrasts,
             num_lib_peaks_matched, frac_lib_intensity, frac_dia_intensity,
             tic)
@@ -2461,9 +2447,6 @@ def _get_features_jit(rt_mz, prec_im,
         coeffs, val_obs, all_rows, all_vals, all_offsets, col_to_pos)
     predicted_spec = predicted_spec_full[:-1]   # drop penalty row (unmatched-fragment intensity)
 
-    r2all = np.zeros(m)
-    r2_lib_spec = np.zeros(m)
-    r2_unique = np.zeros(m)
     frac_unique_pred = np.zeros(n)
     if len(ref_rows) > 0:
         _compute_unique_frac_jit(ref_rows, ref_vals, ref_offsets,
@@ -2489,9 +2472,9 @@ def _get_features_jit(rt_mz, prec_im,
     return _assemble_features_jit(
         num_lib_peaks_matched, frac_lib_intensity, frac_dia_intensity,
         rel_error, rt_error, frac_int_matched, frac_int_pred,
-        r2all, r2_lib_spec, r2_unique, frac_unique_pred, frac_dia_intensity_pred,
+        frac_unique_pred, frac_dia_intensity_pred,
         hyperscores, b_counts, y_counts, longest_y_ions,
-        scribe_scores, max_unmatched_residuals, max_matched_residuals,
+        scribe_scores, max_matched_residuals,
         gof_stats, manhattan_distances, fitted_spectral_contrasts,
         frac_int_matched_pred, lc_frac, lc_cosine,
         rt_mz[:, 1].copy(), tic, im_error)
@@ -2518,7 +2501,7 @@ def get_features(
     decoy_spec_offset,
     unique_lookup_dia=None):
 
-    """The 28 per-candidate features, as _assemble_features_jit lays them out.
+    """The 24 per-candidate features, as _assemble_features_jit lays them out.
 
     All of it runs in _get_features_jit, so a candidate group crosses the GIL
     once.  unique_lookup_dia is computed here only if the caller has none.

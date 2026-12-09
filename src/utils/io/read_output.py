@@ -131,7 +131,9 @@ _SCHEMA_SPEC = [
     ("window_mz",                   pl.Float32,             0.0),
     ("rt",                          pl.Float32,             0.0),
     ("prec_im",                     pl.Float32,             0.0),
-    # 30 feature columns
+    # 26 feature columns.  The initial search (spectral_fitting.fit_to_lib,
+    # whose columns are names above) also has spec_r2, prec_r2, prec_r2_uniq and
+    # max_unmatched_residuals; the main search never computed them
     ("num_lib",                     pl.Float32,             0.0),
     ("frac_lib_int",                pl.Float32,             0.0),
     ("frac_dia_int",                pl.Float32,             0.0),
@@ -139,9 +141,6 @@ _SCHEMA_SPEC = [
     ("rt_error",                    pl.Float32,             0.0),
     ("frac_int_matched",            pl.Float32,             0.0),
     ("frac_int_pred",               pl.Float32,             0.0),
-    ("spec_r2",                     pl.Float32,             0.0),
-    ("prec_r2",                     pl.Float32,             0.0),
-    ("prec_r2_uniq",                pl.Float32,             0.0),
     ("frac_int_uniq",               pl.Float32,             0.0),
     ("frac_int_uniq_pred",          pl.Float32,             0.0),
     ("hyperscore",                  pl.Float32,             0.0),
@@ -149,7 +148,6 @@ _SCHEMA_SPEC = [
     ("y_counts",                    pl.Float32,             0.0),
     ("longest_y_ions",              pl.Float32,             0.0),
     ("scribe_scores",               pl.Float32,             0.0),
-    ("max_unmatched_residuals",     pl.Float32,             0.0),
     ("max_matched_residuals",       pl.Float32,             0.0),
     ("gof_stats",                   pl.Float32,             0.0),
     ("manhattan_distances",         pl.Float32,             0.0),
