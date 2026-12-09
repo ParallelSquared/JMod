@@ -36,7 +36,7 @@ from src.utils.misc_functions import unstring_floats
 from src import config
 from src.logger import logger
 from src.utils.misc_functions import p_result
-from src.mass_tags import massTag
+from src.mass_tags import massTag, plex_channels
 from src import mass
 from numba import njit
 
@@ -458,13 +458,6 @@ def id_table_lines(table, timeplex=False, silac=False, gap=3):
         lines += [line(header), *map(line, body), line(total), ""]
     return lines[:-1]
 
-def n_real_channels(fdc):
-    """How many channels the run's rows are in, the decoy channel left out: its
-    (channel, SILAC channel) pairs.  1 for a label-free run."""
-    real = ~fdc["is_decoy_channel"].astype(bool) if "is_decoy_channel" in fdc.columns else True
-    return len(fdc.loc[real, ["channel", "silac_channel"]].drop_duplicates())
-
-
 def report_id_counts(df, results_folder=None):
     """The run's ID table (id_counts): into the log, its run-level IDs alone
     (Qvalue and Protein_Qvalue); into <results_folder>/Summary.txt, those and, when the run
@@ -671,10 +664,10 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
     fdc = pd.concat([fdc, corr_features], axis=1)
 
     # The run's score and q-value, PredVal and Qvalue, which everything
-    # downstream reads.  With 2 or more channels each plex set is scored as a
-    # whole (fdr_plexset), and each of its rows gets the set's; label-free (one
-    # channel) each precursor is scored on its own (score_precursors)
-    n_channels = n_real_channels(fdc)
+    # downstream reads.  Multiplexed (2 or more channels: plex_channels) each
+    # plex set is scored as a whole (fdr_plexset), and each of its rows gets the
+    # set's; with one channel each precursor is scored on its own (score_precursors)
+    n_channels = plex_channels(mass_tag, SILAC)
     if n_channels >= 2:
         logger.info(f"Scoring plex sets ({n_channels} channels)")
         fdx = fdc.reset_index(drop=True)

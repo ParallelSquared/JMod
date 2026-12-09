@@ -26,7 +26,7 @@ from src.fdr.fdr_precursor import score_precursors
 from src.fdr.fdr_protein import compute_protein_FDR
 from src.fdr_analysis import (add_median_based_features, process_data,
                                id_counts, id_table_lines, report_id_counts,
-                               n_real_channels, fill_ms1_quant_gaps,
+                               fill_ms1_quant_gaps,
                                area, walk_to_local_max, gauss_r2_joint, ms1_quality, ms1_quality_pass)
 
 def test_score_model_minimal_fixed():
@@ -309,14 +309,6 @@ def test_process_data_creates_output_files(tmp_path, monkeypatch):
     assert "MS1_quality" in pd.read_parquet(tmp_path.parent / "filtered_IDs.parquet").columns
 
 
-class TestRealChannels:
-    def test_the_decoy_channel_is_not_a_channel(self):
-        fdc = pd.DataFrame({"channel": [0, 4, 8, 0], "silac_channel": np.nan,
-                            "is_decoy_channel": [False, False, True, False]})
-        assert n_real_channels(fdc) == 2
-        assert n_real_channels(fdc.assign(channel=0, is_decoy_channel=False)) == 1      # label-free
-
-
 def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
     df = pd.DataFrame({
         "file_name": ["A"] * 4, "channel": [0, 0, 8, 8], "silac_channel": [0] * 4,
@@ -348,8 +340,6 @@ def test_the_log_has_the_run_level_ids_and_summary_the_channel_ones_too(tmp_path
 
         
 def test_compute_protein_FDR_minimal(monkeypatch, tmp_path):
-    fake_args = types.SimpleNamespace(plexDIA=False)
-
     df = pd.DataFrame({
         "file_name": ["A", "A"],
         "channel": [1, 1],
@@ -594,8 +584,12 @@ def test_process_data_flags_and_filters_the_decoy_channel(tmp_path, monkeypatch)
     dc = MainSearchRows(MainSearchFiles([str(batch)]), dc_cols, ["seq", "z"])
     monkeypatch.setattr("src.fdr_analysis.get_large_prec",
                         lambda *args, **kwargs: (None, fdc, dc, fdc_list_cols))
-    monkeypatch.setattr("src.fdr_analysis.score_precursors",
-                        lambda fdc, *args, **kwargs: fdc.assign(PredVal=0.9, Qvalue=0.001))
+    # A 2-channel tag: the plex sets are scored, every row (the decoy channel's
+    # too) getting its set's PredVal and Qvalue.  The scoring needs spectra; not
+    # what this tests
+    monkeypatch.setattr("src.fdr_analysis._plex_set_scores",
+                        lambda rows, *args, **kwargs: (pd.Series(0.9, index=rows.index),
+                                                       pd.Series(0.001, index=rows.index)))
     monkeypatch.setattr("src.fdr_analysis.ms1_quant",
                         lambda *args, **kwargs: args[0].assign(plex_Area=100.0, plex_bg=5.0, plex_snr=20.0,
                                                                plexfitMS1_p=0.9, plexfittrace_spec_all=None,

@@ -18,7 +18,6 @@
     "channel_fdr_plots": "all",
     "num_iso": 2,
     "lib_frac": 0.5,
-    "plexDIA": false,
     "use_emp_rt": false,
     "predict_decoys": false,
     "unfiltered_quant": true,

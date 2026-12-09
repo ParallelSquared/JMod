@@ -335,6 +335,20 @@ def set_config_tag(available_tags, config_args_tag, channels=None):
     return available_tags[config_args_tag].select_channels(channels.split(",") if isinstance(channels, str) else [str(c) for c in channels])
 
 
+def plex_channels(mass_tag, SILAC):
+    """How many channels each precursor is searched in, the decoy channel left
+    out: the mass tag's channels times the SILAC label's, 1 label-free.  Two or
+    more makes the experiment multiplexed, and its IDs are scored by plex set
+    (fdr_plexset); one, by precursor.  Time channels are not counted: they are
+    separate injections, each its own plex set (fdr_plexset.SET_KEYS)."""
+    n = 1
+    if mass_tag is not None:
+        n *= mass_tag.n_channels - (mass_tag.decoy_channel is not None)
+    if SILAC is not None:
+        n *= SILAC.n_channels
+    return n
+
+
 def resolve_decoy_channel(mass_tag, setting):
     """*mass_tag* with its decoy channel resolved from *setting*, the
     --decoy_channel option.

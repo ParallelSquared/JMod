@@ -15,7 +15,7 @@
 """Channel-level evidence: whether a particular tag channel is there, not just
 the peptide, and the channel-level FDR built on it (Channel_Qvalue).
 
-A plexDIA set is one peptide searched once per channel.  The precursor-level
+A plex set is one peptide searched once per channel.  The precursor-level
 score says the peptide is in the run; it says much less about which channels it
 is in, because every channel of a set shares most of its fragments.  What
 separates the channels is the fragments that *do not*: a fragment spanning a tag
@@ -39,6 +39,7 @@ import pandas as pd
 import polars as pl
 
 from src import config
+from src.fdr.fdr_plexset import set_keys
 from src.logger import logger
 from src.utils.frag_encoding import get_index, get_ion_type, is_isotope
 from src.utils.parse_peptides import parse_peptide
@@ -500,18 +501,12 @@ _FROM_EXTREME = {
 }
 
 
-def set_keys(features):
-    """What a plex set is: one peptide and charge in one run (and time channel,
-    on timeplex: the time channels are separate injections)."""
-    return [c for c in ("file_name", "untag_prec", "time_channel") if c in features.columns]
-
-
 def add_set_comparisons(features):
-    """*features* with every _FROM_EXTREME comparison added.  Null throughout
-    a set with one channel here, which has nothing to compare against (it
-    would be best of itself, every difference 0).  A difference is null where
-    either value is."""
-    keys = set_keys(features)
+    """*features* with every _FROM_EXTREME comparison added, within each plex
+    set (fdr_plexset.set_keys).  Null throughout a set with one channel here,
+    which has nothing to compare against (it would be best of itself, every
+    difference 0).  A difference is null where either value is."""
+    keys = set_keys(features.columns)
     added = {f"{f}_from_{better}": pl.col(f) - (pl.col(f).max() if better == "max" else pl.col(f).min()).over(keys)
              for f, better in _FROM_EXTREME.items()}
     alone = pl.len().over(keys) == 1

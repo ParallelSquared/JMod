@@ -435,17 +435,6 @@ default_dict = {
         'special_upload': False,
         'values': '+<1'
     },
-    'plexDIA': { ##plexDIA has some hard coded elements in GUI because it is determined indirectly
-        'flags': ('--plexDIA',),
-        'default': False,
-        'takes_value': False,
-        'in_GUI': False,
-        'type': '',
-        'widget': '',
-        'tk_handle': None,
-        'special_upload': lambda handle, handles: (int(handles['num_timeplex'].get()) > 1 or handles['tag'].get() != "None"),
-        'values': 'any'
-    },
     'SILAC': {
         'flags': ('--SILAC',),
         'default': None,

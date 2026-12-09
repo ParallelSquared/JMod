@@ -43,7 +43,6 @@
     "plex_area_scan_radius": 1,
     "iso_workers": 3,
     "channels": null,
-    "plexDIA": false,
     "SILAC": null,
     "make_library": null,
     "inspect_library": null,

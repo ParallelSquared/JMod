@@ -20,7 +20,6 @@ def experiment(monkeypatch, tmp_path, combined):
     monkeypatch.setattr(config.args, "speclib", "lib.tsv")
     monkeypatch.setattr(config.args, "output_folder", str(tmp_path / "experiment"))   # made by main()
     monkeypatch.setattr(config.args, "config_json", None)
-    monkeypatch.setattr(config.args, "plexDIA", config.args.plexDIA)  # main may set it
     monkeypatch.setattr(run_jmod, "set_log_filepath", lambda path: None)
     monkeypatch.setattr(run_jmod, "_log_jmod_version", lambda experiment_dir: None)
     monkeypatch.setattr(run_jmod, "resolve_tags", lambda: (None, None))
@@ -363,7 +362,7 @@ def finished(monkeypatch, tmp_path, combined):
     """A finished experiment's folder with runs a and b, for --make_library and
     --combine_results; the library step recorded instead of run.  Tests add
     the experiment's files."""
-    for name in ("config_json", "speclib", "mzml", "make_library", "combine_results", "plexDIA"):
+    for name in ("config_json", "speclib", "mzml", "make_library", "combine_results"):
         monkeypatch.setattr(config.args, name, getattr(config.args, name))  # restored after
     monkeypatch.setattr(config, "cli_args", {})
     monkeypatch.setattr(run_jmod, "set_log_filepath", lambda path: None)

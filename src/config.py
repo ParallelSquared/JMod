@@ -372,12 +372,6 @@ def setup(GUI_config_json=None):
     diann_mods.clear()
     diann_mods.update(_BUILTIN_DIANN_MODS)
 
-    # A mass tag or a SILAC label in use means plexDIA: there are channels to
-    # propagate IDs across.  No label may be None, empty, or "None" (the tag's default)
-    no_label = [None, "", "None"]
-    if args.tag not in no_label or args.SILAC not in no_label:
-        args.plexDIA = True
-
     # TODO: validate all args values against default_dict['values'] lists here
     if not args.speclib:
         raise JModError("No spectral library given: set speclib in the config JSON "

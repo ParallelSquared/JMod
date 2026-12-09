@@ -51,12 +51,19 @@ from src.logger import logger
 FEATURE_FILE = "plex_set_features.parquet"
 SCORE_COLUMNS = ["PredVal", "Qvalue"]
 
-# What a plex set is
-SET_KEYS = ["file_name", "untag_prec", "is_decoy"]
+# What a plex set is: one peptide and charge in one run, target or decoy, and
+# on timeplex one time channel (the time channels are separate injections).
+# time_channel is in the rows only on timeplex: set_keys
+SET_KEYS = ["file_name", "untag_prec", "is_decoy", "time_channel"]
 # Carried into the feature table so it stands on its own; not features
 _ID_COLUMNS = [*SET_KEYS, "stripped_seq"]
 # The CV groups: a peptide's charges in one fold, as for the precursor scoring
 GROUP_COLUMN = "stripped_seq"
+
+
+def set_keys(columns):
+    """The SET_KEYS in *columns*, which group a table's rows into plex sets."""
+    return [c for c in SET_KEYS if c in columns]
 
 # The scores and q-values, and what is built on them, never features here
 # (all are made after this model runs; listed so they never can be)
@@ -147,7 +154,7 @@ def placeholder_rules(columns):
 
 def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label_name=None):
     """One row per plex set of *rows* (pandas, one row per precursor-channel),
-    sorted by "__set" (the set's number, rows.groupby(SET_KEYS).ngroup()): its
+    sorted by "__set" (the set's number, from its set_keys): its
     _ID_COLUMNS, n_channels, n_channels_ms1 (those with an MS1 peak: an
     mz_error), for every channel_columns measurement its SUMMARIES over the set
     and (RANK_ARRAYS) its value in each channel by rank (RANK_BY), the
@@ -159,7 +166,7 @@ def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label
 
     The decoy channel's rows are left out of every feature but the
     decoy_channel_ ones (a set seen only in it has no row)."""
-    group = rows.groupby(SET_KEYS, sort=False).ngroup().to_numpy()
+    group = rows.groupby(set_keys(rows.columns), sort=False).ngroup().to_numpy()
     real = (~rows["is_decoy_channel"].to_numpy(bool) if "is_decoy_channel" in rows.columns
             else np.ones(len(rows), bool))
     measured = channel_columns(rows)
@@ -657,7 +664,7 @@ def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, sc
     """
     logger.info("")
     logger.info("Plex-Set Scoring")
-    group = rows.groupby(SET_KEYS, sort=False).ngroup().to_numpy()
+    group = rows.groupby(set_keys(rows.columns), sort=False).ngroup().to_numpy()
     features = set_features(rows, scan_coeffs, scan_cycles, list_cols, label_name)
     from src.fdr.report import FOLDER, write_scoring_report
     folder = os.path.join(results_folder, FOLDER)
