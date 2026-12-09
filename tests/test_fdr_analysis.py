@@ -58,20 +58,62 @@ def test_score_model_xgboost_defaults_and_overrides(monkeypatch):
         fits.append((params["max_depth"], params["eta"], num_boost_round))
         return real_train(params, dtrain, num_boost_round=2, **kwargs)
     monkeypatch.setattr("src.fdr.model.xgb.train", spy)
-    keep = np.ones(len(y), bool)
-    # the precursor scoring's: depth 10, 500 rounds, in both fits
-    sm = score_model("xg", n_splits=3)
-    sm.run_model(X, y)
-    sm.run_model_filtered(X, y, keep, y)
+    # by default the precursor scoring's: depth 10, 500 rounds
+    score_model("xg", n_splits=3).run_model(X, y)
     assert set(fits) == {(10, 0.1, 500)}
-    # overridden, the refits with their own rounds
     fits.clear()
-    sm = score_model("xg", n_splits=3, xgb_params={"max_depth": 6}, xgb_rounds=100, xgb_refit_rounds=50)
-    sm.run_model(X, y)
+    score_model("xg", max_depth=6, rounds=100, n_splits=3).run_model(X, y)
     assert set(fits) == {(6, 0.1, 100)}
-    fits.clear()
-    sm.run_model_filtered(X, y, keep, y)
-    assert set(fits) == {(6, 0.1, 50)}
+
+
+def test_score_model_trains_on_the_mask_and_predicts_every_row(monkeypatch):
+    import xgboost
+    X = pd.DataFrame({"feat1": np.arange(30.0), "feat2": np.arange(30.0, 60.0)})
+    y = np.array([0, 1] * 15)
+    keep = np.arange(30) < 20
+    trained, real_train = [], xgboost.train
+
+    def spy(params, dtrain, **kwargs):
+        trained.append(dtrain.num_row())
+        return real_train(params, dtrain, num_boost_round=2)
+    monkeypatch.setattr("src.fdr.model.xgb.train", spy)
+    preds = score_model("xg", n_splits=5).run_model(X, y, train_mask=keep)
+    assert sum(trained) == 4 * keep.sum() and len(preds) == len(y)          # each kept row in four folds' training
+
+
+def _no_separation(n_targets=200, n_decoys=100, seed=0):
+    """Targets and decoys drawn alike: no target can reach q <= TRAIN_Q."""
+    rng = np.random.default_rng(seed)
+    is_decoy = np.arange(n_targets + n_decoys) >= n_targets
+    return pd.DataFrame({"a": rng.normal(size=is_decoy.size), "b": rng.normal(size=is_decoy.size)}), is_decoy
+
+
+def test_fit_semi_supervised_keeps_the_last_fit_when_no_target_is_confident(monkeypatch, app_log):
+    from src.fdr.model import N_ITERATIONS, fit_semi_supervised
+    import xgboost
+    fits, real_train = [], xgboost.train
+
+    def spy(params, dtrain, **kwargs):
+        fits.append(dtrain.num_row())
+        return real_train(params, dtrain, **kwargs)
+    monkeypatch.setattr("src.fdr.model.xgb.train", spy)
+    X, is_decoy = _no_separation()
+    score, q, importance = fit_semi_supervised(X, is_decoy, None, "xg", max_depth=2, rounds=5,
+                                               name="Test scoring", unit="target row")
+    assert len(fits) == 5                                                     # the first fit's folds only
+    assert np.isfinite(score).all() and (q[~is_decoy] > 0.01).all()
+    assert set(importance.index) == {"a", "b"}
+    assert any(r.getMessage() == "Test scoring: iteration 2 cannot be fitted: no target row reached q <= 0.01 in "
+               "iteration 1, so it has no targets to train on: the model does not tell targets from decoys on "
+               "this run. Keeping iteration 1's scores" for r in app_log)
+    assert N_ITERATIONS == 3
+
+
+def test_fit_semi_supervised_without_decoys_keeps_the_first_fit(app_log):
+    from src.fdr.model import fit_semi_supervised
+    X, is_decoy = _no_separation(n_targets=50, n_decoys=0)
+    fit_semi_supervised(X, is_decoy, None, "xg", max_depth=2, rounds=5, name="Test scoring")
+    assert any("iteration 2 cannot be fitted: there are no decoys to train on" in r.getMessage() for r in app_log)
 
 def test_score_precursors_minimal_fixed(tmp_path):
     # Need enough samples for 5-fold CV with iterative negative mining.  Targets
@@ -131,50 +173,13 @@ def test_score_precursors_without_decoys_still_scores_but_warns(app_log):
     out = score_precursors(_precursors(30, np.zeros(30, bool)), model_type="xg", target_decoy_ratio=1.0)
     assert out["Qvalue"].notna().all()
     assert any("no decoy precursors; Qvalue is not an FDR estimate" in r.getMessage() for r in app_log)
+    assert any("Precursor scoring: iteration 2 cannot be fitted: there are no decoys" in r.getMessage()
+               for r in app_log)
 
 
 def test_score_precursors_too_few_to_cross_validate_is_an_error():
     with pytest.raises(JModError, match="only 4 precursors"):
         score_precursors(_precursors(4, np.array([False, True] * 2)), model_type="xg", target_decoy_ratio=1.0)
-
-
-def test_score_precursors_scores_the_decoy_channel_but_never_trains_on_or_counts_it(monkeypatch):
-    import xgboost
-    np.random.seed(0)
-    n = 60
-    fdc = pd.DataFrame({
-        "is_decoy": [False, True] * (n // 2),
-        "is_decoy_channel": [False] * 40 + [True] * 20,
-        "stripped_seq": [f"SEQ{i % 30}" for i in range(n)],
-        "rt_error": np.random.uniform(0.0, 1.0, n),
-        "mz_error": np.random.uniform(0.0, 0.1, n),
-        "feature1": np.random.uniform(1.0, 5.0, n),
-    })
-    trained = []
-    real_train = xgboost.train
-    def spy(params, dtrain, **kwargs):
-        trained.append(dtrain.num_row())
-        assert "is_decoy_channel" not in dtrain.feature_names
-        return real_train(params, dtrain, **kwargs)
-    monkeypatch.setattr("src.fdr.model.xgb.train", spy)
-
-    out = score_precursors(fdc, model_type="xg", target_decoy_ratio=1.0)
-
-    real = ~fdc["is_decoy_channel"].to_numpy()
-    # the first iteration's five folds train on each real row four times, never on the decoy channel
-    assert sum(trained[:5]) == 4 * real.sum()
-    assert all(sum(trained[i:i + 5]) <= 4 * real.sum() for i in (5, 10))
-    assert out["PredVal"].notna().all()                                      # scored
-    assert out.loc[~real, "Qvalue"].isna().all()                            # not counted
-    # the real rows' Qvalue counts them alone
-    sub = out.loc[real]
-    order = np.argsort(-sub["PredVal"].to_numpy(), kind="stable")
-    decoy = sub["is_decoy"].to_numpy()[order]
-    with np.errstate(divide="ignore"):
-        q_ordered = np.minimum.accumulate(((1 + np.cumsum(decoy)) / np.cumsum(~decoy))[::-1])[::-1]
-    expected = np.empty(order.size)
-    expected[order] = q_ordered
-    assert np.allclose(sub["Qvalue"].to_numpy(), expected)
 
 
 def test_target_decoy_qvalues_is_jmods_estimator():

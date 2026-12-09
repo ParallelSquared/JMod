@@ -20,7 +20,7 @@ import os
 import numpy as np
 import polars as pl
 
-from src.fdr.model import CV_FOLDS, MIN_DECOYS, estimate_pep, feature_importance, score_model, target_decoy_qvalues
+from src.fdr.model import CV_FOLDS, MIN_DECOYS, fit_semi_supervised
 from src.logger import logger
 from src.utils.errors import JModError
 
@@ -43,6 +43,11 @@ NOT_FEATURES = ['spec_id', 'Ms1_spec_id', 'seq', 'window_mz', 'frag_names', 'fra
               "protein",
               "is_decoy_channel"]
 
+# The model's XGBoost: deeper than the plex-set scoring's and the channel
+# FDR's, 500 boosting rounds in every fit
+XGB_MAX_DEPTH = 10
+XGB_ROUNDS = 500
+
 
 def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder=None):
     """
@@ -64,11 +69,9 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
     fdc : pandas.DataFrame
         Updated dataframe with prediction values and Q-values.
 
-    The decoy channel's rows (is_decoy_channel: the tag channel left empty in
-    the sample, its targets and its library decoys) are scored -- the channel
-    FDR needs their PredVal -- but never trained on nor counted: a channel with
-    nothing in it is no target, and its library decoys have no targets to
-    stand for.  Their Qvalue is NaN.
+    For a run of one channel, which never has a decoy channel (that takes two
+    or more real ones: mass_tags.resolve_decoy_channel), so every row is
+    trained on and counted.
     """
 
     assert model_type in ["lda", "rf", "xg"], 'model_type must be one of ["lda", "rf", "xg"]'
@@ -76,15 +79,11 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
     logger.info("Scoring IDs")
 
 
-    ## Only decoys are negatives - all targets are positives
-    y = np.array(~fdc["is_decoy"], dtype=int)
     is_decoy = fdc["is_decoy"].to_numpy(bool)
-    real = (~fdc["is_decoy_channel"].to_numpy(bool) if "is_decoy_channel" in fdc.columns
-            else np.ones(len(fdc), bool))
     # As the channel FDR and the plex-set scoring check theirs, except that
     # everything downstream needs a Qvalue: too few rows to cross-validate is an
     # error, and without decoys (or targets) it is still scored, with a warning
-    n_decoys, n_targets = int((is_decoy & real).sum()), int((~is_decoy & real).sum())
+    n_decoys, n_targets = int(is_decoy.sum()), int((~is_decoy).sum())
     if n_decoys + n_targets < CV_FOLDS:
         raise JModError(f"Precursor scoring: only {n_decoys + n_targets} precursors. Too few to score")
     if n_decoys == 0 or n_targets == 0:
@@ -121,57 +120,18 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
 
     X[np.isnan(X)]=0 ## set nans to zero (mostly for r2 values)
 
-    # Iterative training: 3 iterations with target filtering and negative mining
-    n_iterations = 3
-    pred = None
-    fdc_qvalues = None
-
-    for itr in range(n_iterations):
-        logger.info(f"  scoring iteration {itr + 1}/{n_iterations}")
-
-        if itr == 0:
-            sc_model = score_model(model_type)
-            pred = sc_model.run_model(X, y, groups=fdc.stripped_seq, train_mask=real)
-        else:
-            pep_values = np.full(len(pred), np.nan)
-            pep_values[real] = estimate_pep(pred[real], is_decoy[real])
-
-            y_filtered = y.copy()
-            neg_mine_mask = (y_filtered == 1) & (pep_values >= 0.90)
-            y_filtered[neg_mine_mask] = 0
-
-            keep_mask = real & (is_decoy | (fdc_qvalues <= 0.01) | neg_mine_mask)
-
-            n_kept = keep_mask.sum()
-            n_relabeled = neg_mine_mask[keep_mask].sum()
-            logger.info(f"    Kept {n_kept}/{len(keep_mask)} samples, relabeled {n_relabeled} as decoys")
-
-            sc_model = score_model(model_type)
-            pred = sc_model.run_model_filtered(X, y, keep_mask, y_filtered, groups=fdc.stripped_seq)
-
-        # Compute q-values for this iteration
-        fdc_qvalues = target_decoy_qvalues(pred, is_decoy, target_decoy_ratio, real)
-
-    if len(pred.shape)==2:
-        output = pred[:,1]
-    else:
-        output = pred
-
-    qvalues = target_decoy_qvalues(output, is_decoy, target_decoy_ratio, real)
+    output, qvalues, importance = fit_semi_supervised(
+        X, is_decoy, fdc.stripped_seq, model_type, XGB_MAX_DEPTH, XGB_ROUNDS,
+        target_decoy_ratio=target_decoy_ratio,
+        name="Precursor scoring", unit="target precursor")
     fdc["PredVal"] = output
     fdc["Qvalue"] = qvalues
 
     if folder:
-        # The report of the last iteration's model, as the plex-set scoring's:
-        # over the rows it scores and counts (not the decoy channel)
+        # The report of the last iteration's model, as the plex-set scoring's
         from src.fdr.report import FOLDER, write_scoring_report
-        importance = None
-        if model_type in ("xg", "rf"):
-            sc_model.columns = list(X.columns)
-            importance = feature_importance(sc_model)
-        table = pl.from_pandas(X[real].rename(columns=str).reset_index(drop=True)).with_columns(
-            pl.Series("is_decoy", is_decoy[real]), pl.Series("PredVal", output[real]),
-            pl.Series("Qvalue", qvalues[real]))
+        table = pl.from_pandas(X.rename(columns=str).reset_index(drop=True)).with_columns(
+            pl.Series("is_decoy", is_decoy), pl.Series("PredVal", output), pl.Series("Qvalue", qvalues))
         write_scoring_report(table, importance, os.path.join(folder, FOLDER), fdr_t, unit="precursor")
 
     return fdc

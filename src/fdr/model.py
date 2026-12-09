@@ -78,246 +78,95 @@ class model_instance():
 # into them, so nothing can be scored
 CV_FOLDS = 5
 # Below this many decoys the q-values are coarse (the smallest is 1 / the rows
-# ahead of the first decoy): still scored, with a warning.  The channel FDR and
-# the plex-set scoring keep their own (fdr_channel.MIN_DECOYS,
-# fdr_plexset.MIN_DECOYS)
+# ahead of the first decoy): still scored, with a warning.  Every scoring
+# checks it: the precursors', the plex sets' and the channel FDR's
 MIN_DECOYS = 100
+
+# The semi-supervised fit (fit_semi_supervised), the same for every scoring.
+# After each fit, targets the model already calls decoy-like (PEP >= PEP_CUT)
+# are relabelled as decoys, and the model is refitted on the decoys, those, and
+# the confident targets (q <= TRAIN_Q)
+N_ITERATIONS = 3
+TRAIN_Q = 0.01          # a target this confident is a positive for the refit
+PEP_CUT = 0.90          # a target this decoy-like is relabelled a decoy for it
 
 
 class score_model():
-    """*xgb_params* override the XGBoost parameters below; *xgb_rounds* is
-    run_model's boosting rounds and *xgb_refit_rounds* run_model_filtered's
-    (default: *xgb_rounds*).  The channel FDR sets all three
-    (fdr_channel.XGB_PARAMS); the precursor scoring keeps these."""
+    """A cross-validated classifier of *model_type* ("xg", "rf", "lda" or
+    "nn").  *max_depth* and *rounds* are the XGBoost model's tree depth and
+    boosting rounds; the random forest's depth is config.tree_max_depth."""
 
-    def __init__(self,model_type,n_splits=5,xgb_params=None,xgb_rounds=500,xgb_refit_rounds=None):
-        self.model_type=model_type
+    def __init__(self, model_type, max_depth=10, rounds=500, n_splits=CV_FOLDS):
+        self.model_type = model_type
+        self.max_depth = max_depth
+        self.rounds = rounds
         self.n_splits = n_splits
-        self.xgb_params = dict(xgb_params or {})
-        self.xgb_rounds = xgb_rounds
-        self.xgb_refit_rounds = xgb_rounds if xgb_refit_rounds is None else xgb_refit_rounds
-                
-    def run_model(self,X,y,sample_weight=None,groups=None,train_mask=None):
-        """Out-of-fold predictions for every row of *X*.  With *train_mask*,
-        only its rows are trained on; the others are still predicted, by the
-        fold that holds them out."""
-        # logger.info(f"{config.tree_max_depth}")
-        if self.model_type=="rf":
-            
-            ### Random Forest
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    m.model = RandomForestClassifier(n_estimators = 200,max_depth=config.tree_max_depth,n_jobs=-1, random_state=config.RANDOM_SEED)
-                    m.model.fit(X,y,sample_weight=sample_weight)
-                    m.__predict_fn__ = m.model.predict_proba
 
-                    return m
-                
-            # self.model = fit_model(X,y)
-            
-        
-        elif self.model_type=="lda":
-            
-            ## Linear Disriminant Analysis
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    m.model = LinearDiscriminantAnalysis()
-                    m.model.fit(X,y)
-                    m.__predict_fn__ = m.model.predict_proba
-                    return m
-                
-            # self.model = fit_model(X,y)
-            
-            
+    def _fit(self, X, y, sample_weight=None):
+        """One model, fitted on (*X*, *y*)."""
+        m = model_instance(model_type=self.model_type)
+        if self.model_type == "rf":
+            m.model = RandomForestClassifier(n_estimators=200, max_depth=config.tree_max_depth, n_jobs=-1,
+                                             random_state=config.RANDOM_SEED)
+            m.model.fit(X, y, sample_weight=sample_weight)
+            m.__predict_fn__ = m.model.predict_proba
+        elif self.model_type == "lda":
+            m.model = LinearDiscriminantAnalysis()
+            m.model.fit(X, y)
+            m.__predict_fn__ = m.model.predict_proba
         elif self.model_type == "xg":
-            
-            ## XGBoost
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    dTrain = xgb.DMatrix(X,y,weight=sample_weight,feature_names=list(X.columns))
-                    # param = {
-                    #     'max_depth': config.tree_max_depth, 
-                    #     'eta': .1, 
-                    #     'objective': 'binary:logistic',}
-                    param = {
-                        # 'max_depth': config.tree_max_depth, 
-                        # 'eta': .1, 
-                        # 'objective': 'binary:logistic',
-                        
-                        'objective': 'binary:logistic',  
-                         'eval_metric': 'aucpr',    
-                         'eta': 0.1,
-                         'max_depth': 10,          
-                         'subsample': 0.8,
-                         'colsample_bytree': 0.8,   
-                         'tree_method': 'hist',         
-                         'nthread': -1,                   
-                         'seed': config.RANDOM_SEED,
-                         'min_child_weight': .5,
-                         **self.xgb_params
-                        }
+            param = {'objective': 'binary:logistic',
+                     'eval_metric': 'aucpr',
+                     'eta': 0.1,
+                     'max_depth': self.max_depth,
+                     'subsample': 0.8,
+                     'colsample_bytree': 0.8,
+                     'tree_method': 'hist',
+                     'nthread': -1,
+                     'seed': config.RANDOM_SEED,
+                     'min_child_weight': .5}
+            dtrain = xgb.DMatrix(X, y, weight=sample_weight, feature_names=list(X.columns))
+            m.model = xgb.train(param, dtrain=dtrain, num_boost_round=self.rounds)
+            m.__predict_fn__ = lambda X: m.model.predict(xgb.DMatrix(X, feature_names=list(X.columns)))
+        else:   # "nn"
+            m.model = MLPClassifier((20, 20, 4), activation="relu")
+            m.model.fit(X, y)
+            m.__predict_fn__ = m.model.predict_proba
+        return m
 
-                    # param['nthread'] = 4
-                    # param['eval_metric'] = 'pre'
-                    
-                    m.model = xgb.train(param, dtrain=dTrain,num_boost_round=self.xgb_rounds)
-                    def xg_predict(X):
-                        X_convert = xgb.DMatrix(X,feature_names=list(X.columns))
-                        return m.model.predict(X_convert)
-                    m.__predict_fn__ = xg_predict
-                    
-                    return m
-                
-            # self.model = fit_model(X,y)
-        
-            
-        elif self.model_type == "nn":
-            columns = X.columns
-            X = pd.DataFrame(preprocessing.StandardScaler().fit(X).transform(X),columns=columns)
-            ## Neural network
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    # m.model = MLPClassifier((32,16,8,4),activation="relu")
-                    m.model = MLPClassifier((20,20,4),activation="relu")
-                    m.model.fit(X,y)
-                    m.__predict_fn__ = m.model.predict_proba
-                    return m
-                
-        else:
+    def run_model(self, X, y, groups=None, train_mask=None, sample_weight=None):
+        """Out-of-fold predictions for every row of *X*, one model per fold
+        (kept in .models).  With *groups*, a group's rows are all in one fold.
+        With *train_mask*, only its rows are trained on; the others are still
+        predicted, by the fold that holds them out."""
+        if self.model_type not in ("rf", "lda", "xg", "nn"):
             raise JModError("Unsupported model type")
-        
+        if self.model_type == "nn":
+            X = pd.DataFrame(preprocessing.StandardScaler().fit(X).transform(X), columns=X.columns)
+
         trained = np.ones(len(y), bool) if train_mask is None else np.asarray(train_mask, bool)
         n_positive = int(np.asarray(y)[trained].sum())
         logger.info(f"Total samples: {int(trained.sum())}, Positive: {n_positive}, "
                     f"Negative: {int(trained.sum()) - n_positive}")
 
-        kf = KFold(n_splits=self.n_splits,shuffle=True, random_state = config.RANDOM_SEED)
-        k_orders = [i for i in kf.split(X,y)]
-        rev_order = np.argsort(np.concatenate([i[1] for i in k_orders], ), kind='stable') # collapse test sets and get order
-
-        if groups is not None:
-            unique_groups = np.unique(groups)
-            if len(unique_groups) < 5:
-                logger.warning(f"Warning: Only {len(unique_groups)} unique groups for 5-fold CV. Using KFold instead.")
-                gfk = KFold(n_splits=5, shuffle=True, random_state=config.RANDOM_SEED)
-            else:
-                gfk = GroupKFold(n_splits=5)
-        
-            #k_orders = [i for i in kf.split(X,y)] old way
-            k_orders = [i for i in gfk.split(X, y, groups=groups)]
-            rev_order = np.argsort(np.concatenate([i[1] for i in k_orders]), kind='stable') # collapse test sets and get order
-            
-            # permutation = np.random.permutation(len(X))
-            # X_shuffled = X.iloc[permutation]
-            # y_shuffled = y[permutation]
-            # groups_shuffled = np.array(self.groups)[permutation]
-            # k_orders = [i for i in gfk.split(X_shuffled,y_shuffled,groups=groups_shuffled)]
-            # rev_order = np.argsort(np.concatenate([i[1] for i in k_orders])) # collapse test sets and get order
-
-        self.models = []
-        self.predictions=[]
-        for model_idx, (train_idx, test_idx) in enumerate(tqdm.tqdm(k_orders)):
-            train_idx = train_idx[trained[train_idx]]
-            X_train = X.iloc[train_idx]
-            y_train = y[train_idx]
-            weights = sample_weight[train_idx] if sample_weight is not None else None
-            m = fit_model(X_train, y_train, sample_weight=weights, idx=model_idx)
-            self.models.append(m)
-            self.predictions.append(m.predict(X.iloc[test_idx]))
-
-        return np.concatenate(self.predictions)[rev_order]
-
-    def run_model_filtered(self, X, y, keep_mask, y_filtered, sample_weight=None, groups=None):
-        """Train with per-fold filtering: CV folds on full data, filter/relabel training portion only.
-
-        For each CV fold:
-          - Take the training indices from the full dataset
-          - Apply keep_mask to retain only selected training samples
-          - Use y_filtered (with negative-mined labels) for training
-          - Predict on the FULL test split (unfiltered, unbiased)
-        """
-        if self.model_type=="rf":
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    m.model = RandomForestClassifier(n_estimators = 200,max_depth=config.tree_max_depth,n_jobs=-1, random_state=config.RANDOM_SEED)
-                    m.model.fit(X,y,sample_weight=sample_weight)
-                    m.__predict_fn__ = m.model.predict_proba
-                    return m
-        elif self.model_type=="lda":
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    m.model = LinearDiscriminantAnalysis()
-                    m.model.fit(X,y)
-                    m.__predict_fn__ = m.model.predict_proba
-                    return m
-        elif self.model_type == "xg":
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    dTrain = xgb.DMatrix(X,y,weight=sample_weight,feature_names=list(X.columns))
-                    param = {
-                        'objective': 'binary:logistic',
-                         'eval_metric': 'aucpr',
-                         'eta': 0.1,
-                         'max_depth': 10,
-                         'subsample': 0.8,
-                         'colsample_bytree': 0.8,
-                         'tree_method': 'hist',
-                         'nthread': -1,
-                         'seed': config.RANDOM_SEED,
-                         'min_child_weight': .5,
-                         **self.xgb_params
-                        }
-                    m.model = xgb.train(param, dtrain=dTrain,num_boost_round=self.xgb_refit_rounds)
-                    def xg_predict(X):
-                        X_convert = xgb.DMatrix(X,feature_names=list(X.columns))
-                        return m.model.predict(X_convert)
-                    m.__predict_fn__ = xg_predict
-                    return m
-        elif self.model_type == "nn":
-            columns = X.columns
-            X = pd.DataFrame(preprocessing.StandardScaler().fit(X).transform(X),columns=columns)
-            def fit_model(X,y,sample_weight,idx=""):
-                    m = model_instance(model_type=self.model_type)
-                    m.model = MLPClassifier((20,20,4),activation="relu")
-                    m.model.fit(X,y)
-                    m.__predict_fn__ = m.model.predict_proba
-                    return m
+        if groups is None:
+            folds = KFold(n_splits=self.n_splits, shuffle=True, random_state=config.RANDOM_SEED)
+        elif len(np.unique(groups)) < 5:
+            logger.warning(f"Warning: Only {len(np.unique(groups))} unique groups for 5-fold CV. Using KFold instead.")
+            folds = KFold(n_splits=5, shuffle=True, random_state=config.RANDOM_SEED)
         else:
-            raise ValueError("Unsupported model type")
-
-        logger.debug(f"Total samples: {len(y)}, Kept for training: {keep_mask.sum()}")
-
-        # CV folds on the FULL dataset (same as run_model)
-        kf = KFold(n_splits=self.n_splits,shuffle=True, random_state = config.RANDOM_SEED)
-        k_orders = [i for i in kf.split(X,y)]
-
-        if groups is not None:
-            unique_groups = np.unique(groups)
-            if len(unique_groups) < 5:
-                gfk = KFold(n_splits=5, shuffle=True, random_state=config.RANDOM_SEED)
-            else:
-                gfk = GroupKFold(n_splits=5)
-            k_orders = [i for i in gfk.split(X, y, groups=groups)]
-
-        rev_order = np.argsort(np.concatenate([i[1] for i in k_orders]), kind='stable')
+            folds = GroupKFold(n_splits=5)
+        k_orders = list(folds.split(X, y, groups=groups))
+        rev_order = np.argsort(np.concatenate([test for _, test in k_orders]), kind='stable')
 
         self.models = []
         self.predictions = []
-        model_idx = 0
         for train_idx, test_idx in tqdm.tqdm(k_orders):
-            # Filter training portion: keep only samples in keep_mask, use relabeled y
-            fold_keep = keep_mask[train_idx]
-            filtered_train_idx = train_idx[fold_keep]
-            X_train_fold = X.iloc[filtered_train_idx]
-            y_train_fold = y_filtered[filtered_train_idx]
-            sw = sample_weight[filtered_train_idx] if sample_weight is not None else None
-
-            m = fit_model(X_train_fold, y_train_fold, sample_weight=sw, idx=model_idx)
+            train_idx = train_idx[trained[train_idx]]
+            weights = sample_weight[train_idx] if sample_weight is not None else None
+            m = self._fit(X.iloc[train_idx], y[train_idx], sample_weight=weights)
             self.models.append(m)
-            # Predict on FULL test split (unfiltered)
             self.predictions.append(m.predict(X.iloc[test_idx]))
-            model_idx += 1
-
         return np.concatenate(self.predictions)[rev_order]
 
 
@@ -339,6 +188,75 @@ def target_decoy_qvalues(scores, is_decoy, target_decoy_ratio=1.0, rows=None):
         q_ordered = (1 + np.cumsum(decoy)) / np.cumsum(~decoy) * target_decoy_ratio
     q[order] = np.minimum.accumulate(q_ordered[::-1])[::-1]
     return q
+
+
+def fit_semi_supervised(X, is_decoy, groups, model_type, max_depth, rounds, refit_rounds=None,
+                        target_decoy_ratio=1.0, train_mask=None, qvalues=None, pep=None,
+                        name="Scoring", unit="target"):
+    """The semi-supervised fit every scoring uses: N_ITERATIONS fits of
+    score_model on *X*, the targets (~*is_decoy*) the positives, each fit's
+    predictions out of fold, a group (*groups*) never split between training
+    and test.
+
+    The first fit trains on every row of *train_mask* (default: every row).
+    Each refit trains on the decoys, the confident targets (q <= TRAIN_Q) and
+    the targets the last fit calls decoy-like (PEP >= PEP_CUT), those relabelled
+    decoys, all within *train_mask*.  Every row is still scored.
+
+    *max_depth* is the XGBoost trees' depth, *rounds* the first fit's boosting
+    rounds and *refit_rounds* each refit's (default: *rounds*).  *qvalues* and
+    *pep* take a score and return the q-values and PEP the refits are picked
+    by; by default target_decoy_qvalues (with *target_decoy_ratio*) and
+    estimate_pep over the *train_mask* rows, NaN for the rest.
+
+    A refit needs both classes.  It has none of its positives when no target
+    reached TRAIN_Q in the last fit, and none of its negatives with no decoy
+    (only the precursor scoring is run without any).  Then the last fit's scores
+    are kept, with a warning naming *name* and *unit* (what a target is).
+
+    Returns (score, q-values, the last fit's feature importance: None for the
+    "lda" and "nn" models).
+    """
+    is_decoy = np.asarray(is_decoy, bool)
+    trainable = np.ones(len(is_decoy), bool) if train_mask is None else np.asarray(train_mask, bool)
+    if qvalues is None:
+        def qvalues(score):
+            return target_decoy_qvalues(score, is_decoy, target_decoy_ratio, trainable)
+    if pep is None:
+        def pep(score):
+            values = np.full(len(score), np.nan)
+            values[trainable] = estimate_pep(score[trainable], is_decoy[trainable])
+            return values
+    refit_rounds = rounds if refit_rounds is None else refit_rounds
+    y = (~is_decoy).astype(int)
+
+    logger.info(f"  scoring iteration 1/{N_ITERATIONS}")
+    model = score_model(model_type, max_depth=max_depth, rounds=rounds)
+    score = model.run_model(X, y, groups=groups, train_mask=train_mask)
+    q = qvalues(score)
+    for iteration in range(2, N_ITERATIONS + 1):
+        logger.info(f"  scoring iteration {iteration}/{N_ITERATIONS}")
+        mined = ~is_decoy & (pep(score) >= PEP_CUT)
+        keep = trainable & (is_decoy | (q <= TRAIN_Q) | mined)
+        y_refit = np.where(mined, 0, y)
+        n_positive = int(y_refit[keep].sum())
+        if n_positive == 0 or n_positive == keep.sum():
+            # The decoys are always kept, so with any there is a negative
+            if not (is_decoy & trainable).any():
+                problem = "there are no decoys to train on"
+            else:
+                problem = (f"no {unit} reached q <= {TRAIN_Q:g} in iteration {iteration - 1}, so it has no "
+                           f"targets to train on: the model does not tell targets from decoys on this run")
+            logger.warning(f"{name}: iteration {iteration} cannot be fitted: {problem}. "
+                           f"Keeping iteration {iteration - 1}'s scores")
+            break
+        logger.info(f"    Kept {int(keep.sum())}/{keep.size} {unit}s and decoys, relabeled {int(mined.sum())} as decoys")
+        model = score_model(model_type, max_depth=max_depth, rounds=refit_rounds)
+        score = model.run_model(X, y_refit, groups=groups, train_mask=keep)
+        q = qvalues(score)
+    model.columns = list(X.columns)
+    importance = feature_importance(model) if model_type in ("xg", "rf") else None
+    return score, q, importance
 
 
 def model_matrix(features, columns):

@@ -6,8 +6,9 @@ import polars as pl
 import pytest
 
 from src.fdr import fdr_plexset
-from src.fdr.fdr_plexset import (FEATURE_FILE, FIRST_MODEL_OUTPUTS, MIN_DECOYS, fit_plex_scoring, model_columns,
+from src.fdr.fdr_plexset import (FEATURE_FILE, FIRST_MODEL_OUTPUTS, fit_plex_scoring, model_columns,
                               run_plex_scoring, set_features)
+from src.fdr.model import MIN_DECOYS
 from src.fdr.report import (ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, SCORE_PLOT,
                                 plot_feature_distributions)
 from src.utils.frag_encoding import encode_frag_names
@@ -316,10 +317,10 @@ def _separable_sets(n_targets=300, n_decoys=200, seed=0):
 
 class TestFitPlexScoring:
 
-    def test_separates_targets_from_decoys(self):
+    def test_separates_targets_from_decoys(self, monkeypatch):
+        monkeypatch.setattr("src.fdr.model.N_ITERATIONS", 1)
         features = set_features(_separable_sets())
-        score, q, importance = fit_plex_scoring(features, model_columns(features), 1.0, model_type="xg",
-                                                n_iterations=1)
+        score, q, importance = fit_plex_scoring(features, model_columns(features), 1.0, model_type="xg")
         is_decoy = features["is_decoy"].to_numpy()
         assert score[~is_decoy].mean() > score[is_decoy].mean()
         assert (q[~is_decoy] <= 0.01).mean() > 0.5
@@ -337,14 +338,16 @@ class TestFitPlexScoring:
 
         monkeypatch.setattr(model, "score_model", recording)
         features = set_features(_separable_sets())
-        fit_plex_scoring(features, model_columns(features), 1.0, model_type="xg", n_iterations=2)
+        monkeypatch.setattr(model, "N_ITERATIONS", 2)
+        fit_plex_scoring(features, model_columns(features), 1.0, model_type="xg")
         assert len(made) == 2
-        assert all(kwargs.get("xgb_params", {}).get("max_depth") == 6 for kwargs in made)
+        assert all(kwargs == {"max_depth": 6, "rounds": 500} for kwargs in made)
 
-    def test_too_few_decoy_sets_still_fits_with_a_warning(self, app_log):
+    def test_too_few_decoy_sets_still_fits_with_a_warning(self, app_log, monkeypatch):
         # as the precursor scoring does: coarse q-values, not none
+        monkeypatch.setattr("src.fdr.model.N_ITERATIONS", 1)
         features = set_features(_separable_sets(n_targets=50, n_decoys=MIN_DECOYS - 1))
-        score, q, importance = fit_plex_scoring(features, model_columns(features), 1.0, n_iterations=1)
+        score, q, importance = fit_plex_scoring(features, model_columns(features), 1.0)
         assert np.isfinite(score).all() and np.isfinite(q).all()
         assert any("Qvalue is coarse" in r.getMessage() for r in app_log)
 

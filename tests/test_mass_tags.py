@@ -641,6 +641,17 @@ class Test_resolve_decoy_channel():
             assert resolve_decoy_channel(tag, "auto").decoy_channel is None
         assert any("No decoy channel" in r.getMessage() for r in app_log)
 
+    def test_a_named_channel_leaving_one_real_channel_searches_that_one_alone(self, app_log):
+        """A decoy channel is only scored against within plex sets, two or more real channels."""
+        tag = resolve_decoy_channel(set_config_tag(self.available_tags, "PSMtag_5plex", "0,4"), "4")
+        assert tag.decoy_channel is None and tag.channel_names == ["0"]
+        assert any("Searching PSMtag_5plex-0 alone, without a decoy channel" in r.getMessage() for r in app_log)
+
+    def test_the_only_channel_named_the_decoy_raises(self):
+        tag = set_config_tag(self.available_tags, "PSMtag_5plex", "4")
+        with pytest.raises(JModError, match="no real channel left"):
+            resolve_decoy_channel(tag, "4")
+
     def test_a_channel_not_being_searched_raises(self):
         tag = set_config_tag(self.available_tags, "PSMtag_5plex", "0,4,8")
         with pytest.raises(JModError, match="not one of the channels being searched"):

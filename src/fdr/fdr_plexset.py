@@ -110,19 +110,12 @@ DECOY_CHANNEL_COMPARED = ["hyperscore", "gof_stats", "scribe_scores", "n_scans",
 # both matched
 FRAGMENT_MIN_COMMON = 3
 
-# Below this many decoy sets the q-values are coarse (the smallest is 1 / the
-# sets ahead of the first decoy): still fitted, as the precursor scoring is
-# whatever its decoys, but with a warning.  With no decoy set or no target one
-# there is nothing to fit
-MIN_DECOYS = 100
-N_ITERATIONS = 3
-# The model's XGBoost parameters, over score_model's (the precursor scoring's,
-# which keeps max_depth 10).  At 500 rounds, depths 6, 8 and 10 gave the same
-# IDs at matched entrapment FDP on a 9-plex nPOP run (56k sets), within +-1.5%:
-# the shallower trees, which overfit a small run less
-XGB_PARAMS = {"max_depth": 6}
-TRAIN_Q = 0.01          # a target set this confident is a positive for the refit
-PEP_CUT = 0.90          # a target set this decoy-like is relabelled a decoy for it
+# The model's XGBoost, shallower than the precursor scoring's (depth 10).  At
+# 500 rounds, depths 6, 8 and 10 gave the same IDs at matched entrapment FDP on
+# a 9-plex nPOP run (56k sets), within +-1.5%: the shallower trees, which
+# overfit a small run less
+XGB_MAX_DEPTH = 6
+XGB_ROUNDS = 500
 # Models that take a missing value as it is; a set of one channel has no spread
 _NAN_MODELS = ("xg", "rf")
 
@@ -595,15 +588,15 @@ def model_columns(features):
     return [c for c in features.columns if c not in ["__set", *_ID_COLUMNS, *SCORE_COLUMNS]]
 
 
-def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None,
-                     n_iterations=N_ITERATIONS, train_q=TRAIN_Q, pep_cut=PEP_CUT):
+def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None):
     """PredVal and Qvalue for every row of *features* (set_features' table),
-    fitted on its *columns*.  Returns (score, q-values, feature
-    importance), aligned with the rows; or None, with a warning, when there is
-    no decoy set or no target one, fewer sets than model.CV_FOLDS, or no
-    feature with information.  Fewer than MIN_DECOYS decoy sets are fitted,
-    with a warning that the q-values are coarse."""
-    from src.fdr.model import CV_FOLDS, estimate_pep, feature_importance, model_matrix, score_model, target_decoy_qvalues
+    fitted on its *columns* (model.fit_semi_supervised).  Returns (score,
+    q-values, feature importance), aligned with the rows; or None, with a
+    warning, when there is no decoy set or no target one, fewer sets than
+    model.CV_FOLDS, or no feature with information.  Fewer than
+    model.MIN_DECOYS decoy sets are fitted, with a warning that the q-values
+    are coarse."""
+    from src.fdr.model import CV_FOLDS, MIN_DECOYS, fit_semi_supervised, model_matrix
     is_decoy = features["is_decoy"].to_numpy().astype(bool)
     n_decoys, n_targets = int(is_decoy.sum()), int((~is_decoy).sum())
     if n_decoys == 0 or n_targets == 0:
@@ -625,28 +618,9 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None,
                    else "no feature varies")
         logger.warning(f"Plex-set scoring: {problem}. No Qvalue")
         return None
-    y = (~is_decoy).astype(int)
-
-    score = q = model = None
-    for iteration in range(n_iterations):
-        logger.info(f"  scoring iteration {iteration + 1}/{n_iterations}")
-        fitter = score_model(model_type, xgb_params=XGB_PARAMS)
-        if iteration == 0:
-            score = fitter.run_model(X, y, groups=groups)
-        else:
-            mined = ~is_decoy & (estimate_pep(score, is_decoy) >= pep_cut)
-            keep = is_decoy | (~mined & (q <= train_q)) | mined
-            y_refit = np.where(mined, 0, y)
-            if np.unique(y_refit[keep]).size < 2:
-                logger.warning(f"Plex-set scoring: iteration {iteration + 1} would train on one class; "
-                               f"keeping iteration {iteration}")
-                break
-            logger.info(f"    Kept {int(keep.sum())}/{keep.size} sets, relabeled {int(mined.sum())} as decoys")
-            score = fitter.run_model_filtered(X, y, keep, y_refit, groups=groups)
-        model = fitter
-        q = target_decoy_qvalues(score, is_decoy, target_decoy_ratio)
-    model.columns = list(X.columns)
-    return score, q, feature_importance(model)
+    return fit_semi_supervised(X, is_decoy, groups, model_type, XGB_MAX_DEPTH, XGB_ROUNDS,
+                               target_decoy_ratio=target_decoy_ratio,
+                               name="Plex-set scoring", unit="target plex set")
 
 
 def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, scan_coeffs=None,

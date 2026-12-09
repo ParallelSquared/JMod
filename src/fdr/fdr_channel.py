@@ -659,16 +659,15 @@ def model_columns(features):
 # against the whole decoy channel for its q-values -- one decoy entry per
 # precursor, as each real channel has, so the ratio is 1.
 #
-# Semi-supervised, as the run's own precursor scoring is: after the first fit,
-# real-channel rows the model already calls decoy-like (PEP >= PEP_CUT, against
-# the decoy channel in their own channel) are relabelled as decoys, and the
-# model is refitted on the decoys, those, and the confident real rows
-# (Channel_Qvalue <= TRAIN_Q in their channel).  Every prediction is out of
-# fold, grouped by peptide so a peptide's channels and charges are never split
-# between training and test.
+# Semi-supervised, as the run's own scoring is (model.fit_semi_supervised):
+# after the first fit, real-channel rows the model already calls decoy-like
+# (PEP >= model.PEP_CUT, against the decoy channel in their own channel) are
+# relabelled as decoys, and the model is refitted on the decoys, those, and the
+# confident real rows (Channel_Qvalue <= model.TRAIN_Q in their channel).
+# Every prediction is out of fold, grouped by peptide so a peptide's channels
+# and charges are never split between training and test.
 # ---------------------------------------------------------------------------
 
-N_ITERATIONS = 3
 # The channel FDR's own XGBoost, shallower and shorter than the precursor
 # scoring's (depth 10, 500 rounds in every fit).  On the species-dropout runs
 # (20 ng 5plex; 9plex with a d14 or a d2 decoy) the first fit's held-out logloss
@@ -676,16 +675,9 @@ N_ITERATIONS = 3
 # their first few rounds; at these settings the measured FDP at Channel_Qvalue
 # <= 1% fell from 8.7% to 1.9% (9plex, d14 decoy), 4.7% to 1.8% (d2 decoy) and
 # 3.1% to 2.2% (5plex), and the fit takes minutes instead of an hour or more
-XGB_PARAMS = {"max_depth": 6, "eta": 0.1}
+XGB_MAX_DEPTH = 6
 XGB_ROUNDS = 100        # the first fit's boosting rounds
 XGB_REFIT_ROUNDS = 50   # each refit's (iterations 2 and on)
-TRAIN_Q = 0.01          # a real row this confident is a positive for the refit
-PEP_CUT = 0.90          # a real row this decoy-like is relabelled a decoy for it
-# Below this many decoy-channel rows the q-values are coarse (the smallest is
-# 1 / n): still fitted, as the precursor scoring is whatever its decoys, but
-# with a warning.  With no decoy-channel row or no real one there is nothing to
-# fit
-MIN_DECOYS = 100
 # The CV groups: a peptide's channels, and its charges, in one fold
 GROUP_COLUMN = "untag_seq"
 # Models that take a missing value as it is; the features are full of them
@@ -720,10 +712,11 @@ def per_channel_pep(channel, score, is_decoy):
     return pep
 
 
-def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_Q, pep_cut=PEP_CUT,
-                    model_type=None, train_mask=None):
+def fit_channel_fdr(features, columns, model_type=None, train_mask=None):
     """ChannelScore and Channel_Qvalue for every row of *features* (the channel
-    feature table), fitted on its *columns*.  With *train_mask*, only its rows
+    feature table), fitted on its *columns* (model.fit_semi_supervised), each
+    real channel's q-values and PEP against the whole decoy channel
+    (per_channel_qvalues, per_channel_pep).  With *train_mask*, only its rows
     are trained on, in every iteration; the rest are still scored, by the fold
     that holds them out (a channel known to be empty, say, kept out of the
     positives).
@@ -731,10 +724,10 @@ def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_
     Returns (score, q-values, feature importance), the first two aligned with
     the rows, the q-values NaN for the decoy channel's rows; or None, with a
     warning, when there is no decoy-channel row or no real one, fewer rows
-    than model.CV_FOLDS, or no feature with information.  Fewer than MIN_DECOYS
-    decoy-channel rows are fitted, with a warning that the q-values are coarse.
+    than model.CV_FOLDS, or no feature with information.  Fewer than
+    model.MIN_DECOYS decoy-channel rows are fitted, with a warning that the q-values are coarse.
     """
-    from src.fdr.model import CV_FOLDS, feature_importance, model_matrix, score_model   # here, so the plots' worker processes need not load the models
+    from src.fdr.model import CV_FOLDS, MIN_DECOYS, fit_semi_supervised, model_matrix   # here, so the plots' worker processes need not load the models
     is_decoy = features["is_decoy_channel"].to_numpy().astype(bool)
     channel = features["channel"].to_numpy().astype(float)
     n_decoys, n_real = int(is_decoy.sum()), int((~is_decoy).sum())
@@ -759,36 +752,12 @@ def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_
         problem = f"only {len(features)} precursors" if len(features) < CV_FOLDS else "no feature varies"
         logger.warning(f"Channel FDR: {problem}. No Channel_Qvalue")
         return None
-    y = (~is_decoy).astype(int)
-
-    # Logged as score_precursors logs its iterations; run_model logs the first's samples
     logger.info("Scoring Channel IDs")
-    score = q = model = None
-    for iteration in range(n_iterations):
-        logger.info(f"  scoring iteration {iteration + 1}/{n_iterations}")
-        fitter = score_model(model_type, xgb_params=XGB_PARAMS, xgb_rounds=XGB_ROUNDS,
-                             xgb_refit_rounds=XGB_REFIT_ROUNDS)
-        if iteration == 0:
-            score = fitter.run_model(X, y, groups=groups, train_mask=train_mask)
-        else:
-            # Per channel, as the q-values (the reference script pooled it)
-            mined = ~is_decoy & (per_channel_pep(channel, score, is_decoy) >= pep_cut)
-            # q is per channel, so the positives are each channel's confident rows
-            confident = ~is_decoy & ~mined & (q <= train_q)
-            keep = is_decoy | confident | mined
-            if train_mask is not None:
-                keep &= np.asarray(train_mask, dtype=bool)
-            y_refit = np.where(mined, 0, y)
-            if np.unique(y_refit[keep]).size < 2:
-                logger.warning(f"Channel FDR: iteration {iteration + 1} would train on one class; "
-                               f"keeping iteration {iteration}")
-                break
-            logger.info(f"    Kept {int(keep.sum())}/{keep.size} samples, relabeled {int(mined.sum())} as decoys")
-            score = fitter.run_model_filtered(X, y, keep, y_refit, groups=groups)
-        model = fitter
-        q = per_channel_qvalues(channel, score, is_decoy)
-    model.columns = list(X.columns)
-    return score, q, feature_importance(model)
+    return fit_semi_supervised(X, is_decoy, groups, model_type, XGB_MAX_DEPTH, XGB_ROUNDS, XGB_REFIT_ROUNDS,
+                               train_mask=train_mask,
+                               qvalues=lambda score: per_channel_qvalues(channel, score, is_decoy),
+                               pep=lambda score: per_channel_pep(channel, score, is_decoy),
+                               name="Channel FDR", unit="real-channel precursor")
 
 
 def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, results_folder, fdr_threshold,

@@ -6,13 +6,13 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from src.fdr.fdr_channel import (FEATURE_FILE, FEATURE_FOLDER, FEATURE_IMPORTANCE_FILE, MIN_DECOYS,
+from src.fdr.fdr_channel import (FEATURE_FILE, FEATURE_FOLDER, FEATURE_IMPORTANCE_FILE,
                              add_set_comparisons, build_channel_features, _FROM_EXTREME, channel_qvalues, channel_specific_mask, fit_channel_fdr,
                              model_columns, per_channel_pep, per_channel_qvalues,
                              first_of_each, frag_error_features, longest_consecutive_scans, ms1_features, ms2_cycles, null_placeholders,
                              read_feature_importance, run_channel_fdr, tag_sites, write_feature_importance, _CARRIED_FEATURES,
                              _row_features)
-from src.fdr.model import estimate_pep, model_matrix, target_decoy_qvalues
+from src.fdr.model import MIN_DECOYS, N_ITERATIONS, estimate_pep, model_matrix, target_decoy_qvalues
 from src.fdr.fdr_protein import protein_channel_qvalues
 from src.mass_tags import available_tags
 from src.models.spec_lib.library_store import SpectrumLibraryStore
@@ -831,8 +831,8 @@ class TestFit:
 
     def test_its_own_xgboost_shallower_and_shorter_than_the_precursor_scoring(self, monkeypatch):
         import xgboost
-        from src.fdr.fdr_channel import XGB_PARAMS, XGB_ROUNDS, XGB_REFIT_ROUNDS, N_ITERATIONS
-        assert (XGB_PARAMS, XGB_ROUNDS, XGB_REFIT_ROUNDS, N_ITERATIONS) == ({"max_depth": 6, "eta": 0.1}, 100, 50, 3)
+        from src.fdr.fdr_channel import XGB_MAX_DEPTH, XGB_ROUNDS, XGB_REFIT_ROUNDS
+        assert (XGB_MAX_DEPTH, XGB_ROUNDS, XGB_REFIT_ROUNDS, N_ITERATIONS) == (6, 100, 50, 3)
         fits, real_train = [], xgboost.train
 
         def spy(params, dtrain, num_boost_round=10, **kwargs):

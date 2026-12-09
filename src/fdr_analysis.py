@@ -622,9 +622,9 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
 
     # The tag channel left empty in the sample (massTag.decoy_channel): searched
     # and fitted like any other channel, but never a real identification, so it
-    # is kept out of the precursor scoring's training and q-values
-    # (score_precursors), the ID counts, the filtered outputs, the combined
-    # results and the MBR library
+    # is kept out of the ID counts, the filtered outputs, the combined results
+    # and the MBR library.  Only ever with plex-set scoring: a decoy channel
+    # comes with two or more real ones (mass_tags.resolve_decoy_channel)
     decoy_channel = mass_tag.decoy_channel if mass_tag is not None else None
     if decoy_channel is None:
         fdc["is_decoy_channel"] = False
@@ -678,8 +678,7 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
         fdx = score_precursors(fdc.reset_index(drop=True), target_decoy_ratio, config.score_model,
                                config.fdr_threshold, folder=results_folder)
         fdx['PredVal'] = fdx['PredVal'].fillna(0)
-        real_rows = ~fdx["is_decoy_channel"]
-        fdx.loc[real_rows, 'Qvalue'] = fdx.loc[real_rows, 'Qvalue'].fillna(1)
+        fdx['Qvalue'] = fdx['Qvalue'].fillna(1)
 
     # The main-search scans MS1 quant reads, for the rows it quantifies only (the
     # same selection ms1_quant makes), not every PSM of the run.  gauss_r2_joint
