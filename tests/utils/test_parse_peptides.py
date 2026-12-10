@@ -52,7 +52,7 @@ class TestChangeSeq:
     
     def test_convert_frags_shuffle_masses(self):
         """Test that fragment m/z values are correctly recomputed after shuffle."""
-        from src import mass as pmass
+        from src.utils.chem import mass as pmass
 
         seq = "AAAEQAISVR"
         frags = {
@@ -555,7 +555,7 @@ def test_columnar_decoys_match_change_seq_and_keep_tag_masses():
     """The library's columnar decoy builder gives the same decoy sequences as
     change_seq, and its decoy fragment m/z differ from the target's only by
     residue masses -- never by a tag mass."""
-    from src import mass
+    from src.utils.chem import mass
     from src.mass_tags import read_json_to_massTag
     from src.models.spec_lib.library_store import SpectrumLibraryStore
     from src.models.spec_lib.spec_lib import create_decoy_lib

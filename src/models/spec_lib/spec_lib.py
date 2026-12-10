@@ -30,7 +30,7 @@ import re
 import logging
 from dataclasses import dataclass, replace
 import polars as pl
-from src import mass
+from src.utils.chem import mass
 
 
 # load in spec library (tsv)

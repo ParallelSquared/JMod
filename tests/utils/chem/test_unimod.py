@@ -16,7 +16,7 @@ import io
 
 import pytest
 
-from src.unimod import Unimod
+from src.utils.chem.unimod import Unimod
 
 _XML = b"""<?xml version="1.0" encoding="utf-8"?>
 <umod:unimod xmlns:umod="http://www.unimod.org/xmlns/schema/unimod_2">

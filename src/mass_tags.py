@@ -14,7 +14,7 @@
 
 import re
 from matplotlib.path import Path
-from src import mass
+from src.utils.chem import mass
 import tqdm
 import os
 from src.utils.errors import JModError

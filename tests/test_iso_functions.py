@@ -17,7 +17,7 @@ from functools import partial
 import pytest
 import numpy as np
 import sys, os
-from src import mass
+from src.utils.chem import mass
 
 def assert_frags_approx(actual, expected, rtol=3e-7):
     """Fragment dicts match keywise; m/z & intensity within f32 quantization."""
@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 
 from src.iso_functions import get_seq_comp, precursor_isotopes, fragment_seq, gen_isotopes_dict, iso_library, iso_library_multi
-from src.isotope_distribution import Peak, isotopic_variants
+from src.utils.chem.isotope_distribution import Peak, isotopic_variants
 from src.mass_tags import massTag, read_json_to_massTag
 from src.models.spec_lib.library_store import SpectrumLibraryStore
 import src.iso_functions as iso

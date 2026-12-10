@@ -30,7 +30,7 @@ Differences from pyteomics, all in what is accepted, not in results:
 
 import re
 
-from src.mass_data import NIST_MASS
+from src.utils.chem.mass_data import NIST_MASS
 
 nist_mass = NIST_MASS
 PROTON = "H+"

@@ -17,8 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-import src.isotope_distribution as isotope_distribution
-from src.isotope_distribution import isotopic_variants
+import src.utils.chem.isotope_distribution as isotope_distribution
+from src.utils.chem.isotope_distribution import isotopic_variants
 
 # brainpy 1.5.19's isotopic_variants(comp, npeaks=k, charge=z) for each case,
 # recorded when it was replaced: [(mz, intensity), ...]

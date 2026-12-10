@@ -18,10 +18,10 @@ import warnings
 # TODO: remove once we figure out what imports psims at startup on Windows (jmod never writes mzMLb)
 warnings.filterwarnings("ignore", message="hdf5plugin is missing")
 
-from src.isotope_distribution import isotopic_variants
+from src.utils.chem.isotope_distribution import isotopic_variants
 import re
-from src import mass
-from src.unimod import Unimod
+from src.utils.chem import mass
+from src.utils.chem.unimod import Unimod
 import src.config as config
 import tqdm
 import os
@@ -360,7 +360,7 @@ def gen_isotopes_dict(seq,frags, tag, n_iso):
 # ---------------------------------------------------------------------------
 
 from numba import njit as _njit
-from src import isotope_distribution as _isodist
+from src.utils.chem import isotope_distribution as _isodist
 from src.utils import frag_encoding as _fe
 
 # Ion type codes (frag_encoding._ION_TYPE_TO_INT): b 0, y 1, a 2, c 3, x 4, z 5
@@ -783,7 +783,7 @@ def iso_library_multi(library, tag, n_iso, n_workers):
 
 def precursor_isotopes(sequence,charge,tags,n_isotopes=2, decoys=True):
     """
-    Return a list of isotope Peak objects (src.isotope_distribution): Peak(p.mz, p.intensity, p.charge)
+    Return a list of isotope Peak objects (src.utils.chem.isotope_distribution): Peak(p.mz, p.intensity, p.charge)
 
     Parameters
     ----------

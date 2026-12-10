@@ -993,7 +993,7 @@ def compute_isotopes(prec_seq, prec_mz, prec_z, num_iso, tags):
     
     Returns
     -------
-    isotopes : list of isotope Peak objects (src.isotope_distribution)
+    isotopes : list of isotope Peak objects (src.utils.chem.isotope_distribution)
         A list of peak objects with p.mz, p.intensity, and p.charge of length num_iso
 
     Notes

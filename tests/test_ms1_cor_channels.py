@@ -20,10 +20,10 @@ os.environ['NUMBA_DISABLE_JIT'] = '1'
 from src.ms1_cor_channels import get_seqs_and_mzs, get_other_channels, minmax_spec_window, get_ms2_vals, build_ms2_interpolator, compute_isotopes, get_ms1_index_of_max, moving_average, get_ms1_peak, filter_all_scans, compute_ms1_ms2_cors, select_scans_to_search, ms1_cor_channels, get_matrix_to_fit_numba, fit_channels_with_background, flank_mz
 from src.mass_tags import massTag, read_json_to_massTag
 from src.utils.io.load_files import SpectrumFile, Spectrum
-from src.isotope_distribution import Peak as TheoreticalPeak
+from src.utils.chem.isotope_distribution import Peak as TheoreticalPeak
 import pandas as pd
 import math
-from src.isotope_distribution import Peak
+from src.utils.chem.isotope_distribution import Peak
 import copy
 from collections import namedtuple
 PearsonRResult = namedtuple("PearsonRResult", ["statistic", "pvalue"])

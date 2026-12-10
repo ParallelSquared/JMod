@@ -16,7 +16,7 @@ import src.config as config
 from src.utils.errors import JModError
 from src.mass_tags import massTag
 import pickle
-from src import mass
+from src.utils.chem import mass
 from src.models.spec_lib.spec_lib import create_decoy_lib
 from src.mass_tags import read_json_to_massTag
 from src.utils.parse_peptides import change_seq
@@ -226,7 +226,7 @@ class TestMatchTagChannel:
         assert self.match(self.tag.select_channels(["0"]), "tag", 104.0)[0] == "T-4"
 
     def test_the_tag_mass_is_the_median_of_its_precursors(self):
-        from src import mass
+        from src.utils.chem import mass
         mz = lambda seq, tag_mass: (mass.fast_mass(seq) + tag_mass + 2 * 1.00727647) / 2
         peptides = ["(t)PEPTIDEK", "(t)ELVISK", "(t)AAAAK"]
         prec_mz = [mz("PEPTIDEK", 100.0), mz("ELVISK", 100.0), mz("AAAAK", 150.0)]   # one badly written
