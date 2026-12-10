@@ -14,8 +14,9 @@
 
 """What a run writes about its IDs: the ID counts (report_id_counts), one
 table per file of the IDs at ID_COUNT_FDR in each channel, into the log and
-Summary.txt; and the ID tables (write_run_outputs), every scored precursor,
-the filtered IDs, and the narrower tables of both."""
+Summary.txt; and the ID tables (write_results), every scored precursor, the
+filtered IDs (filtered_ids), and the narrower tables of both.  Writing only:
+every column is made before (MS1_quality: ms1_quant.add_ms1_quality)."""
 
 import os
 
@@ -24,7 +25,6 @@ import pandas as pd
 
 from src import config
 from src.logger import logger
-from src.ms1_quant import ms1_quality, ms1_quality_pass
 
 
 # The ID counts' FDR, in the log and Summary.txt
@@ -136,6 +136,13 @@ def report_id_counts(df, results_folder=None):
             print(*id_table_lines(table, **layout), sep="\n", file=f)
 
 
+def filtered_ids(df):
+    """The rows of *df* (pandas) that are the run's filtered IDs: targets, in a
+    real channel, at Qvalue < config.fdr_threshold.  A boolean array."""
+    return np.logical_and.reduce([~df["is_decoy"].astype(bool), ~df["is_decoy_channel"].astype(bool),
+                                  (df["Qvalue"] < config.fdr_threshold).to_numpy()])
+
+
 def write_full_parquet(df, path):
     """Write *df* to Parquet, column by column.
 
@@ -160,13 +167,13 @@ def write_full_parquet(df, path):
     pq.write_table(pa.Table.from_arrays(arrays, names=[str(c) for c in df.columns]), path)
 
 
-def write_run_outputs(fdx_quant, fdc_list_cols, results_folder):
+def write_results(fdx_quant, fdc_list_cols, results_folder):
     """Into *results_folder*: outputs/all_precursors.parquet (every scored
-    precursor, its list columns, *fdc_list_cols*, joined back on),
-    filtered_precursors.parquet (the IDs at config.fdr_threshold, with
-    MS1_quality and the fragment names decoded), and the same two with the
-    main columns only, outputs/all_IDs_filtered.parquet and
-    filtered_IDs.parquet."""
+    precursor with every column, its list columns, *fdc_list_cols*, joined back
+    on; MS1_quality NaN outside the filtered IDs),
+    filtered_precursors.parquet (filtered_ids, the fragment names decoded),
+    and the same two with the main columns only, outputs/all_IDs_filtered.parquet
+    and filtered_IDs.parquet."""
     # Re-attach the list columns we held back from fdc through the heavy
     # in-memory phase. Done here, just before the CSV write, so the merge
     # only happens once and the pipeline ran on a slim frame until now.
@@ -183,14 +190,7 @@ def write_run_outputs(fdx_quant, fdc_list_cols, results_folder):
     # by is_decoy_channel).  Parquet rather than CSV: it writes faster and far
     # smaller, and the fragment list columns stay lists.
     write_full_parquet(fdx_quant, results_folder+"/outputs/all_precursors.parquet")
-    filtered = fdx_quant[np.logical_and.reduce([~fdx_quant["is_decoy"],
-                                                ~fdx_quant["is_decoy_channel"],
-                                                fdx_quant["Qvalue"] < config.fdr_threshold])].copy()
-    filtered["MS1_quality"] = ms1_quality(filtered)
-    filtered["MS1_quality_pass"] = ms1_quality_pass(filtered)
-    # For the parquets written below (all_precursors.parquet is written): NaN outside the filtered IDs
-    fdx_quant["MS1_quality"] = filtered["MS1_quality"]
-    fdx_quant["MS1_quality_pass"] = filtered["MS1_quality_pass"]
+    filtered = fdx_quant[filtered_ids(fdx_quant)].copy()
 
     # Decode packed int32 frag codes into "y5_1" / "b3-H2O_2" strings, only for
     # the FDR-passing rows since decoding is expensive. In-place reassignment

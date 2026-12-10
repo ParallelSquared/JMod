@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from src.fdr.fdr_protein import compute_protein_FDR
-from src.run_outputs import id_counts, id_table_lines, report_id_counts
+from src.utils.io.write_results import id_counts, id_table_lines, report_id_counts
 
 
 
@@ -27,7 +27,7 @@ def test_full_parquet_keeps_types_and_stringifies_mixed_columns(tmp_path):
     import pandas as pd
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from src.run_outputs import write_full_parquet
+    from src.utils.io.write_results import write_full_parquet
     df = pd.DataFrame({
         "seq": ["PEPTIDEK", "PEPTIDER", "PEPK"],
         "coeff": [1.5, 2.0, np.nan],
@@ -47,13 +47,13 @@ def test_full_parquet_keeps_types_and_stringifies_mixed_columns(tmp_path):
 
 
 def test_the_outputs_filter_the_ids_and_decode_their_fragment_names(tmp_path):
-    """write_run_outputs: every row into all_precursors.parquet, its list
+    """write_results: every row into all_precursors.parquet, its list
     columns joined back; only the target IDs passing the run's FDR, with their
-    fragment names decoded and MS1_quality, into the filtered tables."""
+    fragment names decoded, into the filtered tables."""
     import numpy as np
     import pandas as pd
     import polars as pl
-    from src.run_outputs import write_run_outputs
+    from src.utils.io.write_results import write_results
     from src.utils.frag_encoding import encode_frag_names
     (tmp_path / "outputs").mkdir()
     ids = pd.DataFrame({"__fdc_idx": [0, 1, 2], "seq": ["AK", "BK", "CK"], "z": 2.0,
@@ -63,7 +63,7 @@ def test_the_outputs_filter_the_ids_and_decode_their_fragment_names(tmp_path):
                         "plex_Area": [10.0, 5.0, 0.0], "plexfitMS1_p": [0.9, 0.9, 0.1], "plex_snr": [5.0, 5.0, 0.0]})
     codes = encode_frag_names(["y5_1", "b3_1"]).tolist()
     list_cols = pl.DataFrame({"__fdc_idx": [0, 1, 2], "frag_names": [codes] * 3})
-    write_run_outputs(ids, list_cols, str(tmp_path))
+    write_results(ids, list_cols, str(tmp_path))
 
     every_row = pd.read_parquet(tmp_path / "outputs" / "all_precursors.parquet")
     assert every_row["seq"].tolist() == ["AK", "BK", "CK"] and "__fdc_idx" not in every_row.columns
@@ -71,7 +71,6 @@ def test_the_outputs_filter_the_ids_and_decode_their_fragment_names(tmp_path):
     filtered = pd.read_parquet(tmp_path / "filtered_precursors.parquet")
     assert filtered["seq"].tolist() == ["AK"]                                # not the decoy, nor q 0.5
     assert list(filtered["frag_names"].iloc[0]) == ["y5_1", "b3_1"]
-    assert filtered["MS1_quality"].notna().all()
     assert pd.read_parquet(tmp_path / "filtered_IDs.parquet")["seq"].tolist() == ["AK"]
     assert len(pd.read_parquet(tmp_path / "outputs" / "all_IDs_filtered.parquet")) == 3
 

@@ -40,12 +40,12 @@ from src.utils.misc_functions import datestamped
 import polars as pl
 import pyarrow.parquet as pq
 from src.utils.io.read_output import apex_prior_scales, get_large_prec, get_parquet_schema
+from src.utils.io.write_results import report_id_counts, write_results
 from src import iso_functions as iso_f
 from src.mass_tags import tag_library, available_tags, set_config_tag, resolve_decoy_channel
 from src.row_features import add_row_features
 from src.fdr.score_run import channel_and_protein_fdr, score_ids
-from src.ms1_quant import quantify_ms1
-from src.run_outputs import report_id_counts, write_run_outputs
+from src.ms1_quant import add_ms1_quality, quantify_ms1
 from src.utils.gui_utils import load_settings, save_settings
 from src.models.run_state import RunState
 from src.utils.errors import JModError, report_error, mark_run_failed
@@ -1300,8 +1300,9 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     *runState*.  Each step is its own module's: the apex scans
     (get_large_prec), the per-row columns (row_features), the run-level score
     and q-value (fdr.score_run.score_ids), the MS1 quant (ms1_quant), the
-    channel and protein FDR (fdr.score_run.channel_and_protein_fdr), the ID
-    counts and the ID tables (run_outputs).
+    channel and protein FDR (fdr.score_run.channel_and_protein_fdr), the
+    filtered IDs' MS1_quality (ms1_quant), the ID counts and the ID tables
+    (utils.io.write_results).
     """
     logger.info("")
     logger.info("Selecting apex scans and scoring")
@@ -1318,8 +1319,9 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                               rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
     ids = channel_and_protein_fdr(ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, ratio,
                                   results_folder)
+    ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
-    write_run_outputs(ids, list_cols, results_folder)
+    write_results(ids, list_cols, results_folder)
     merge_main_search(decoylib_search_path,
                       os.path.join(runState.results_folder, "outputs", "decoylibsearch_coeffs.parquet"))
 

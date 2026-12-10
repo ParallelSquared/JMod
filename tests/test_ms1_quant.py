@@ -17,7 +17,7 @@ import pandas as pd
 import polars as pl
 
 from src.ms1_cor_channels import area, walk_to_local_max
-from src.ms1_quant import fill_ms1_quant_gaps, gauss_r2_joint, ms1_quality, ms1_quality_pass
+from src.ms1_quant import add_ms1_quality, fill_ms1_quant_gaps, gauss_r2_joint, ms1_quality, ms1_quality_pass
 
 
 def test_plex_area_sums_the_scan_radius_on_either_side_of_the_apex():
@@ -106,6 +106,20 @@ def test_ms1_quality_pass_is_a_fixed_pearson_cut_on_quantified_ids():
                         "plex_Area": [5.0, 5.0, 5.0, 5.0, 0.0]})
     # >= 0.5 passes; a row with no MS1 quant fails whatever its Pearson
     assert ms1_quality_pass(ids).tolist() == [False, False, True, True, False]
+
+
+def test_add_ms1_quality_ranks_within_the_filtered_ids_only():
+    # rows 2-4 are not filtered IDs: a decoy, the decoy channel, q above the run's FDR
+    ids = pd.DataFrame({"is_decoy": [False, False, True, False, False],
+                        "is_decoy_channel": [False, False, False, True, False],
+                        "Qvalue": [0.001, 0.002, 0.001, 0.001, 0.5],
+                        "PredVal": [0.9, 0.8, 0.99, 0.99, 0.1],
+                        "plexfitMS1_p": [0.8, 0.4, 0.9, 0.9, 0.9], "plex_snr": [2.0, 1.0, 9.0, 9.0, 9.0],
+                        "plex_Area": [10.0, 10.0, 10.0, 10.0, 10.0]})
+    out = add_ms1_quality(ids.copy())
+    assert np.allclose(out["MS1_quality"][:2], ms1_quality(ids[:2]))
+    assert out["MS1_quality"][2:].isna().all()
+    assert out["MS1_quality_pass"][:2].tolist() == [True, False] and out["MS1_quality_pass"][2:].isna().all()
 
 
 def test_ms1_quant_leaves_the_decoy_channel_out_of_the_fit(monkeypatch):

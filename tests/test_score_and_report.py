@@ -111,11 +111,13 @@ def test_score_and_report_creates_output_files(tmp_path, monkeypatch):
     # Label-free: each precursor's own PredVal and Qvalue
     written = pd.read_parquet(tmp_path.parent / "outputs/all_IDs_filtered.parquet")
     assert written["Qvalue"].tolist() == [0.01, 0.02] and written["PredVal"].tolist() == [0.5, 0.7]
-    # gauss_r2_joint in all_precursors.parquet; MS1_quality only with the filtered IDs
-    assert "gauss_r2_joint" in pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet").columns
-    assert "MS1_quality" not in pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet").columns
-    assert "MS1_quality" in pd.read_parquet(tmp_path.parent / "filtered_precursors.parquet").columns
-    assert "MS1_quality" in pd.read_parquet(tmp_path.parent / "filtered_IDs.parquet").columns
+    # all_precursors.parquet has every column the filtered tables have: gauss_r2_joint,
+    # and MS1_quality (NaN outside the filtered IDs)
+    every_row = pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet")
+    for table in ("filtered_precursors.parquet", "filtered_IDs.parquet"):
+        columns = pd.read_parquet(tmp_path.parent / table).columns
+        assert "MS1_quality" in columns and set(columns) <= set(every_row.columns)
+    assert "gauss_r2_joint" in every_row.columns
 
 
 def test_score_and_report_flags_and_filters_the_decoy_channel(tmp_path, monkeypatch):

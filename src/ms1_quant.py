@@ -25,6 +25,7 @@ from src import config, mass
 from src.logger import logger
 from src.mass_tags import massTag
 from src.ms1_cor_channels import MS1_LIST_COLUMNS
+from src.utils.io.write_results import filtered_ids
 
 
 SIGMA_GRID = np.geomspace(0.3, 6.0, 40)   # Gaussian sigmas tried, in MS1 scans
@@ -139,6 +140,17 @@ def ms1_quality_pass(ids):
     """MS1_quality_pass of every row of ``ids`` (with plexfitMS1_p and
     plex_Area): MS1-quantified and plexfitMS1_p >= MS1_PASS_MIN_PEARSON."""
     return (ids["plex_Area"].to_numpy() > 0) & (ids["plexfitMS1_p"].to_numpy(dtype=float) >= MS1_PASS_MIN_PEARSON)
+
+
+def add_ms1_quality(ids):
+    """*ids* (pandas, the run's scored IDs after the channel FDR) with
+    MS1_quality and MS1_quality_pass for its filtered IDs
+    (write_results.filtered_ids), NaN for the rest: MS1_quality ranks within
+    the filtered IDs, and reads the channel FDR's ChannelScore."""
+    filtered = ids[filtered_ids(ids)]
+    ids["MS1_quality"] = pd.Series(ms1_quality(filtered), index=filtered.index)
+    ids["MS1_quality_pass"] = pd.Series(ms1_quality_pass(filtered), index=filtered.index)
+    return ids
 
 
 # Left NaN by ms1_quant's fill (fill_ms1_quant_gaps)
