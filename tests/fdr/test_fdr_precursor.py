@@ -91,3 +91,24 @@ def test_score_precursors_with_no_feature_that_varies_is_an_error():
     precursors = _precursors(30, np.array([False, True] * 15)).assign(feature1=1.0, rt_error=0.5, mz_error=0.1)
     with pytest.raises(JModError, match="no feature varies"):
         score_precursors(precursors, model_type="xg", target_decoy_ratio=1.0)
+
+
+def test_score_precursors_trains_on_the_library_rt_and_im(monkeypatch):
+    # the observed values less their errors, in place of the observed ones
+    from src.fdr import fdr_precursor
+    seen = {}
+    real = fdr_precursor.fit_semi_supervised
+
+    def recording(X, *args, **kwargs):
+        seen["X"] = X.copy()
+        return real(X, *args, **kwargs)
+
+    monkeypatch.setattr(fdr_precursor, "fit_semi_supervised", recording)
+    n = 60
+    precursors = _precursors(n, np.array([False, True] * 30)).assign(
+        rt=np.linspace(10, 40, n), prec_im=np.linspace(0.8, 1.2, n), im_error=0.01)
+    score_precursors(precursors, model_type="xg", target_decoy_ratio=1.0)
+    X = seen["X"]
+    assert "predicted_rt_qbin" in X.columns and "predicted_im" in X.columns
+    assert not {"rt", "prec_im", "predicted_rt"} & set(X.columns)
+    assert X["predicted_im"].to_numpy() == pytest.approx(np.linspace(0.8, 1.2, n) - 0.01)

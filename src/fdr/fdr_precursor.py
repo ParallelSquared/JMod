@@ -44,6 +44,18 @@ NOT_FEATURES = ['spec_id', 'Ms1_spec_id', 'seq', 'window_mz', 'frag_names', 'fra
               "is_decoy_channel",
               "last_aa", "seq_len"]
 
+# The library's RT and IM, as (observed, error, library): the observed value
+# less its error.  The model is given where the library puts a precursor, not
+# where it was seen (that is in the error), as only the first says anything
+# about the peptide
+LIBRARY_VALUES = [("rt", "rt_error", "predicted_rt"), ("prec_im", "im_error", "predicted_im")]
+
+
+def library_values(columns):
+    """The LIBRARY_VALUES whose observed value and error are both in *columns*."""
+    return [v for v in LIBRARY_VALUES if v[0] in columns and v[1] in columns]
+
+
 # The model's XGBoost: deeper than the plex-set scoring's and the channel
 # FDR's, 500 boosting rounds in every fit
 XGB_MAX_DEPTH = 10
@@ -101,10 +113,11 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
     # than by name so future internal columns cannot leak the same way.
     X = X.drop(columns=[c for c in X.columns if str(c).startswith("__")])
 
-    # Compute predicted RT (library RT) from observed RT minus RT error
-    if 'rt' in X.columns and 'rt_error' in X.columns:
-        X['predicted_rt'] = X['rt'] - X['rt_error']
-    X = X.drop(columns=[c for c in ['rt'] if c in X.columns])
+    # The library's RT and IM in place of the observed ones
+    library = library_values(X.columns)
+    for observed, error, value in library:
+        X[value] = X[observed] - X[error]
+    X = X.drop(columns=[c for c in {"rt", *(observed for observed, _, _ in library)} if c in X.columns])
 
     # Quantile-bin positional/intensity features into 100 bins
     QBIN_FEATURES = ['predicted_rt', 'mz', 'coeff', 'tic']

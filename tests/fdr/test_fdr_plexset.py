@@ -58,22 +58,21 @@ class TestSetFeatures:
         assert features["n_channels"].to_list() == [1]
         assert features["hyperscore_max"].to_list() == [4.0]
 
-    def test_the_decoy_channel_compared_with_the_real_ones(self):
-        rows = _rows(untag_prec=["A_2"] * 3 + ["B_2"], hyperscore=[9.0, 5.0, 7.0, 4.0],
-                     is_decoy_channel=[False, False, True, False])
+    def test_the_decoy_channel_is_in_no_feature(self):
+        # A's decoy channel (hyperscore 1) is below both real channels: in the
+        # summaries it would be the minimum
+        rows = _rows(untag_prec=["A_2"] * 3, hyperscore=[9.0, 5.0, 1.0],
+                     is_decoy_channel=[False, False, True])
         features = set_features(rows)
-        assert features["n_channels"].to_list() == [2, 1]
-        assert features["decoy_channel_seen"].to_list() == [1, 0]
-        # it beats one of A's two real channels; B has none
-        assert features["decoy_channel_outscores"].to_list() == [0.5, None]
-        assert features["decoy_channel_hyperscore_from_best"].to_list() == [-2.0, None]
-        assert features["decoy_channel_hyperscore_from_median"].to_list() == [0.0, None]
+        assert features["n_channels"].to_list() == [2]
+        assert features["hyperscore_min"].to_list() == [5.0]
+        assert not [c for c in features.columns if c.startswith("decoy_channel")]
 
     def test_summaries_over_the_channels_and_no_rank_arrays_by_default(self):
         rows = _rows(untag_prec=["A_2"] * 3, hyperscore=[2.0, 9.0, 5.0], gof_stats=[0.2, 0.9, 0.4],
                      rt=[10.4, 10.0, 10.1])
         features = set_features(rows)
-        assert features["gof_stats_mean"].to_list() == pytest.approx([0.5])
+        assert "gof_stats_mean" not in features.columns                       # median, min and max only
         assert features["gof_stats_median"].to_list() == pytest.approx([0.4])
         assert features["gof_stats_min"].to_list() == pytest.approx([0.2])
         assert features["gof_stats_max"].to_list() == pytest.approx([0.9])
@@ -103,8 +102,8 @@ class TestSetFeatures:
         assert features["n_channels_ms1"].to_list() == [2]
         assert features["mz_error_from_best_max"].to_list() == pytest.approx([1e-6])
         assert features["mz_error_range"].to_list() == pytest.approx([1e-6])
-        assert features["mz_error_mean"].to_list() == pytest.approx([2.5e-6])
-        assert features["sq_mz_error_mean"].to_list() == pytest.approx([6.5e-12])
+        assert features["mz_error_median"].to_list() == pytest.approx([2.5e-6])
+        assert features["sq_mz_error_median"].to_list() == pytest.approx([6.5e-12])
 
     def test_no_score_or_qvalue_is_a_feature(self):
         rows = _rows(untag_prec=["A_2", "A_2"], PredVal=[0.9, 0.5], Qvalue=[0.001, 0.2],
@@ -119,8 +118,33 @@ class TestSetFeatures:
         rows = _rows(untag_prec=["A_2", "A_2"], PredVal=[0.9, 0.5], scribe_scores=[1.0, 2.0],
                      channels_matched=[2, 2], spec_id=[5, 5], __fdc_idx=[0, 1])
         columns = model_columns(set_features(rows))
-        assert {"scribe_scores_mean", "scribe_scores_min", "predicted_rt_mean"} <= set(columns)
-        assert not [c for c in columns if c.startswith(("channels_matched", "rt_mean", "spec_id", "__"))]
+        assert {"scribe_scores_median", "scribe_scores_min", "predicted_rt"} <= set(columns)
+        assert not [c for c in columns if c.startswith(("channels_matched", "rt_median", "spec_id", "__"))]
+
+    def test_library_values_once_each(self):
+        # z, pep_len and the library's RT and IM are the same in every channel;
+        # mz moves by the tag's mass.  Each is one column, the set's median
+        rows = _rows(untag_prec=["A_2"] * 3, z=[2] * 3, pep_len=[9] * 3, mz=[500.0, 502.0, 504.0],
+                     rt=[10.4, 10.0, 10.1], rt_error=[0.4, 0.0, 0.1],
+                     prec_im=[0.92, 0.91, 0.95], im_error=[0.02, 0.01, 0.05])
+        features = set_features(rows)
+        assert features["z"].to_list() == [2] and features["pep_len"].to_list() == [9]
+        assert features["mz"].to_list() == [502.0]
+        assert features["predicted_rt"].to_list() == pytest.approx([10.0])
+        assert features["predicted_im"].to_list() == pytest.approx([0.90])
+        for constant in ("z", "pep_len", "mz", "predicted_rt", "predicted_im"):
+            assert not {f"{constant}_{stat}" for stat in ("median", "min", "max")} & set(features.columns)
+        # the observed IM, as the observed RT, only as the channels' agreement
+        assert features["prec_im_range"].to_list() == pytest.approx([0.04])
+        assert not [c for c in features.columns if c.startswith("prec_im_m")]
+
+    def test_the_set_medians_are_not_summarised(self):
+        # the same in every channel of a set: gof_stats' own summaries hold them
+        rows = _rows(untag_prec=["A_2"] * 2, gof_stats=[0.2, 0.4], channels_matched=[2, 2],
+                     median_gof_stats=[0.3, 0.3], diff_gof_stats_from_median=[-0.1, 0.1])
+        columns = model_columns(set_features(rows))
+        assert "gof_stats_median" in columns
+        assert not [c for c in columns if "median_gof_stats" in c or c.startswith("diff_")]
 
 
 def _scans(*channels):
@@ -153,7 +177,7 @@ class TestElutionFeatures:
         peak = [1, 4, 9, 4, 1]
         scans = _scans(("a", list(enumerate(peak))), ("b", [(i, 2 * c) for i, c in enumerate(peak)]))
         features = _elution({"a": 9.0, "b": 5.0}, scans, _cycles(5))
-        assert features["elution_corr_mean"].to_list() == pytest.approx([1.0])
+        assert features["elution_corr_median"].to_list() == pytest.approx([1.0])
         assert features["elution_corr_to_best_rank2"].to_list() == pytest.approx([1.0])
         assert features["elution_overlap_to_best_rank2"].to_list() == [1.0]
         assert features["elution_cycles"].to_list() == [5]
@@ -176,7 +200,7 @@ class TestElutionFeatures:
     def test_too_short_to_correlate_still_overlaps(self):
         scans = _scans(("a", [(0, 5), (1, 9)]), ("b", [(1, 3)]))
         features = _elution({"a": 9.0, "b": 5.0}, scans, _cycles(2))
-        assert features["elution_corr_mean"].to_list() == [None]
+        assert features["elution_corr_median"].to_list() == [None]
         assert features["elution_corr_to_best_rank2"].to_list() == [None]
         assert features["elution_overlap_to_best_rank2"].to_list() == [0.5]
 
@@ -201,7 +225,7 @@ class TestElutionFeatures:
         assert features["elution_ratio_sd_to_best_rank2"].to_list() == pytest.approx([0.0])
         assert features["elution_ratio_sd_to_best_rank3"].to_list()[0] > 1.0
 
-    def test_the_decoy_channel_elutes_apart_without_moving_the_real_ones(self):
+    def test_the_decoy_channel_does_not_move_the_real_ones(self):
         peak = [1, 4, 9, 4, 1]
         scans = _scans(("a", list(enumerate(peak))), ("b", list(enumerate(peak))),
                        ("d", [(6, 5), (7, 9), (8, 5)]))
@@ -209,12 +233,10 @@ class TestElutionFeatures:
                      is_decoy_channel=[False, False, True], spec_id=[2, 2, 7])
         features = set_features(rows, scans, _cycles(9))
         alone = _elution({"a": 9.0, "b": 5.0}, scans.filter(pl.col("seq") != "d"), _cycles(9), apexes=[2, 2])
-        for column in ("n_channels", "elution_cycles", "elution_corr_mean", "elution_overlap_to_best_rank2"):
+        for column in ("n_channels", "elution_cycles", "elution_corr_median", "elution_overlap_to_best_rank2",
+                       "elution_apex_from_set_max"):
             assert features[column].to_list() == alone[column].to_list()
-        assert features["decoy_channel_elution_overlap_to_best"].to_list() == [0.0]
-        assert features["decoy_channel_elution_corr_to_rest"].to_list()[0] < 0
-        assert features["decoy_channel_elution_height_at_set_apex"].to_list() == [0.0]
-        assert features["decoy_channel_elution_apex_from_set"].to_list() == [5.0]
+        assert not [c for c in features.columns if c.startswith("decoy_channel")]
 
     def test_apex_agreement(self):
         # a and b peak at cycle 2, as the set does; c peaks at cycle 4, and its
@@ -265,9 +287,9 @@ class TestFragmentFeatures:
             "(TAG-0)PEPTIDER": (9.0, {"b2_1": 10, "b3_1": 100, "b4_1": 1000, "y3_1": 5, "y4_1": 5}),
             "(TAG-4)PEPTIDER": (5.0, {"b2_1": 20, "b3_1": 200, "b4_1": 2000, "y3_1": 50, "y4_1": 1}),
         })
-        assert features["frag_corr_mean"].to_list() == pytest.approx([1.0])
+        assert features["frag_corr_median"].to_list() == pytest.approx([1.0])
         assert features["frag_corr_to_best_rank2"].to_list() == pytest.approx([1.0])
-        assert features["frag_overlap_mean"].to_list() == [1.0]
+        assert features["frag_overlap_median"].to_list() == [1.0]
         assert features["frag_n_specific_min"].to_list() == [3.0]
 
     def test_the_library_pattern_alone_is_not_agreement(self):
@@ -278,8 +300,8 @@ class TestFragmentFeatures:
             "(TAG-0)PEPTIDER": (9.0, {n: v * f for (n, v), f in zip(library.items(), [1, 2, 1, 2])}),
             "(TAG-4)PEPTIDER": (5.0, {n: v * f for (n, v), f in zip(library.items(), [2, 1, 2, 1])}),
         }, library)
-        assert features["frag_corr_mean"].to_list()[0] > 0.95
-        assert features["frag_resid_corr_mean"].to_list() == pytest.approx([-1.0])
+        assert features["frag_corr_median"].to_list()[0] > 0.95
+        assert features["frag_resid_corr_median"].to_list() == pytest.approx([-1.0])
         assert features["frag_resid_corr_to_best_rank2"].to_list() == pytest.approx([-1.0])
 
     def test_mass_errors_agree_across_channels(self):
@@ -291,24 +313,23 @@ class TestFragmentFeatures:
         assert features["frag_error_from_best_max"].to_list() == pytest.approx([3e-6])
         assert features["frag_error_from_best_min"].to_list() == pytest.approx([1e-6])
 
-    def test_the_decoy_channel_against_the_best_real_one(self):
+    def test_the_decoy_channel_is_not_compared(self):
         fragments = {"b2_1": 10, "b3_1": 100, "b4_1": 1000}
         features = _fragments({"(TAG-0)PEPTIDER": (9.0, fragments), "(TAG-4)PEPTIDER": (5.0, fragments),
                                "(TAG-8)PEPTIDER": (7.0, {"b2_1": 1000, "b3_1": 100, "b4_1": 10})},
                               errors={"(TAG-8)PEPTIDER": 4e-6}, decoy_channel="(TAG-8)PEPTIDER")
         # the real channels agree, untouched by it
-        assert features["frag_corr_mean"].to_list() == pytest.approx([1.0])
+        assert features["frag_corr_median"].to_list() == pytest.approx([1.0])
         assert features["frag_n_specific_max"].to_list() == [3.0]
-        assert features["decoy_channel_frag_corr_to_best"].to_list() == pytest.approx([-1.0])
-        assert features["decoy_channel_frag_overlap_to_best"].to_list() == [1.0]
-        assert features["decoy_channel_frag_error_from_best"].to_list() == pytest.approx([4e-6])
+        assert features["frag_error_range"].to_list() == [0.0]
+        assert not [c for c in features.columns if c.startswith("decoy_channel")]
 
     def test_too_few_shared_fragments_to_correlate_still_overlap(self):
         features = _fragments({
             "(TAG-0)PEPTIDER": (9.0, {"b2_1": 10, "b3_1": 100, "b4_1": 1000}),
             "(TAG-4)PEPTIDER": (5.0, {"b2_1": 20, "b3_1": 200, "b5_1": 7}),
         })
-        assert features["frag_corr_mean"].to_list() == [None]
+        assert features["frag_corr_median"].to_list() == [None]
         assert features["frag_overlap_to_best_rank2"].to_list() == pytest.approx([0.5])
 
 def _separable_sets(n_targets=300, n_decoys=200, seed=0):

@@ -28,9 +28,11 @@ It is built from the same per-channel measurements the precursor scoring
 trains on (fdr_precursor.NOT_FEATURES says which are not), and from no score
 or q-value (FIRST_MODEL_OUTPUTS).  Nothing from MS1 quant either: it
 quantifies targets alone, so anything it computes would tell the targets from
-the decoys.  The decoy channel's rows are left out, as they are of the
-precursor scoring's training and q-values: a set seen only in the decoy
-channel has no PredVal or Qvalue.
+the decoys.  The decoy channel's rows are left out of every feature: a set
+seen only in the decoy channel has no PredVal or Qvalue.  On a 5-plex
+entrapment run (422k sets) features comparing the decoy channel with the real
+ones changed nothing, and taking it into the summaries cost 1.7% of the sets at
+1% entrapment FDP.
 
 Fitted as the precursor scoring is: cross-validated, grouped by peptide, with
 two semi-supervised refits on this model's own q-values.  The q-values use the
@@ -83,14 +85,23 @@ MAX_RANKS = 16
 # (<feature>_range), and each channel's distance from the first-ranked one
 # (<feature>_from_best_rank<i>)
 AGREEMENT = ["rt", "prec_im", "mz_error"]
+# Library values, the same in every channel of a set (mz moves only by the
+# tag's mass): one column each, their median over the set, under their own name
+# rather than as SUMMARIES.  predicted_rt and predicted_im, the library's RT
+# and IM, are the observed values less their errors (channel_frame); the
+# observed ones are in AGREEMENT
+SET_CONSTANTS = ["z", "pep_len", "mz", "predicted_rt", "predicted_im"]
 # Each measurement summarised over the set's channels (<feature>_<summary>):
 # any of mean, median, min, max, std.  RANK_ARRAYS adds each measurement
 # channel by channel, by rank (<feature>_rank<i>).  On a 5-plex run (25k sets)
 # the summaries alone gave the most sets at 1% FDR: 2,126, against 2,105 with
 # the rank arrays too and 1,950 with the rank arrays alone -- a tree splits on
 # one column at a time, so it cannot take the minimum over the rank columns
-# itself, and hundreds of sparse rank columns give it more noise to fit
-SUMMARIES = ["mean", "median", "min", "max"]
+# itself, and hundreds of sparse rank columns give it more noise to fit.  No
+# mean: with a set's channels agreeing it is the median, and with one near
+# empty the median is the steadier of the two; the channels' agreement is in
+# min and max (and the elution and fragment comparisons), not a second centre
+SUMMARIES = ["median", "min", "max"]
 RANK_ARRAYS = False
 # Cross-channel elution (elution_features): each channel's MS2 coefficient
 # trace over the DIA cycles, from the search's per-scan coefficients.  Real
@@ -99,12 +110,8 @@ RANK_ARRAYS = False
 # least this many cycles in the set's traces, and two traces that vary
 ELUTION_MIN_CYCLES = 3
 # Summaries over the set's channels, or pairs of them, of the elution and
-# fragment comparisons
-ELUTION_SUMMARIES = ["mean", "median", "min", "max"]
-# The decoy channel (decoy_channel_features): these measurements of its match,
-# against the real channels'
-DECOY_CHANNEL_COMPARED = ["hyperscore", "gof_stats", "scribe_scores", "n_scans", "mean_frag_corr",
-                          "frac_int_matched"]
+# fragment comparisons (no mean, as SUMMARIES)
+ELUTION_SUMMARIES = ["median", "min", "max"]
 # Cross-channel fragments (fragment_features): a correlation between two
 # channels' channel-specific fragment intensities needs this many fragments
 # both matched
@@ -123,14 +130,19 @@ _NAN_MODELS = ("xg", "rf")
 def channel_columns(rows):
     """The per-channel measurements of *rows* the model is built from: the
     precursor scoring's inputs (every numeric column but fdr_precursor.NOT_FEATURES
-    and the internal "__" ones), with its predicted_rt in place of rt, and none
-    of FIRST_MODEL_OUTPUTS."""
-    from src.fdr.fdr_precursor import NOT_FEATURES
-    excluded = set(NOT_FEATURES) | set(FIRST_MODEL_OUTPUTS) | {"rt"}
+    and the internal "__" ones), with its predicted_rt and predicted_im in place
+    of rt and prec_im, and none of FIRST_MODEL_OUTPUTS.  Nor the set medians
+    (median_<m>, and diff_<m>_from_median: a channel's distance from it), which
+    are the same in every channel of a set: the model's own summaries of <m>
+    already hold them."""
+    from src.fdr.fdr_channel import _FROM_SET_MEDIANS, _SET_MEDIANS
+    from src.fdr.fdr_precursor import NOT_FEATURES, library_values
+    excluded = (set(NOT_FEATURES) | set(FIRST_MODEL_OUTPUTS) | set(_SET_MEDIANS) | set(_FROM_SET_MEDIANS)
+                | {"rt"} | {observed for observed, _, _ in library_values(rows.columns)})
     columns = [c for c in rows.columns
                if c not in excluded and not str(c).startswith("__")
                and pd.api.types.is_numeric_dtype(rows[c]) and not pd.api.types.is_bool_dtype(rows[c])]
-    return columns + (["predicted_rt"] if {"rt", "rt_error"} <= set(rows.columns) else [])
+    return columns + [library for _, _, library in library_values(rows.columns)]
 
 
 def placeholder_rules(columns):
@@ -150,22 +162,27 @@ def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label
     sorted by "__set" (the set's number, from its set_keys): its
     _ID_COLUMNS, n_channels, n_channels_ms1 (those with an MS1 peak: an
     mz_error), for every channel_columns measurement its SUMMARIES over the set
-    and (RANK_ARRAYS) its value in each channel by rank (RANK_BY), the
-    AGREEMENT features and the decoy_channel_features.  With *scan_coeffs* (the
+    and (RANK_ARRAYS) its value in each channel by rank (RANK_BY), but the
+    SET_CONSTANTS, once each, and the AGREEMENT features.  With *scan_coeffs* (the
     search's per-scan coefficients) and *scan_cycles* (fdr_channel.ms2_cycles'
     table), the elution_features; with *list_cols* (the apex scans' matched
     fragments, by __fdc_idx) and *label_name* (the mass tag or SILAC label on
     the sequences), the fragment_features.
 
-    The decoy channel's rows are left out of every feature but the
-    decoy_channel_ ones (a set seen only in it has no row)."""
+    The decoy channel's rows are left out (a set seen only in it has no
+    row)."""
     group = rows.groupby(set_keys(rows.columns), sort=False).ngroup().to_numpy()
     real = (~rows["is_decoy_channel"].to_numpy(bool) if "is_decoy_channel" in rows.columns
             else np.ones(len(rows), bool))
+    from src.fdr.fdr_precursor import library_values
     measured = channel_columns(rows)
+    constants = [c for c in SET_CONSTANTS if c in measured]
+    summarised = [c for c in measured if c not in constants]
+    library = library_values(rows.columns)
     agreement = [c for c in AGREEMENT if c in rows.columns and rows.loc[real, c].nunique() > 1]
     rule_columns = [c for mask in placeholder_rules(rows.columns).values() for c in mask.meta.root_names()]
-    read = [c for c in dict.fromkeys([*_ID_COLUMNS, *measured, *agreement, "rt", "rt_error", *rule_columns,
+    read = [c for c in dict.fromkeys([*_ID_COLUMNS, *measured, *agreement, *[c for v in library for c in v[:2]],
+                                      *rule_columns,
                                       "seq", "z", "time_channel", "spec_id", "__fdc_idx"])
             if c in rows.columns]
 
@@ -178,18 +195,13 @@ def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label
         # evaluated on the values as written
         frame = frame.with_columns(pl.when(mask).then(None).otherwise(pl.col(c)).alias(c)
                                    for c, mask in placeholder_rules(frame.columns).items())
-        if "predicted_rt" in measured:
-            frame = frame.with_columns(predicted_rt=pl.col("rt") - pl.col("rt_error"))
+        frame = frame.with_columns((pl.col(observed) - pl.col(error)).alias(value)
+                                   for observed, error, value in library)
         return frame.with_columns(_rank=pl.col(RANK_BY).fill_null(-np.inf).fill_nan(-np.inf)
                                   .rank("ordinal", descending=True).over("__set"))
 
     df = channel_frame(real).filter(pl.col("_rank") <= MAX_RANKS)
     n_ranks = int(df["_rank"].max() or 0)
-    # The decoy channel: its best row in each set (one, but for a set that
-    # spans time channels), in a slot of its own after the real channels'
-    decoy = channel_frame(~real).filter(pl.col("_rank") == 1).with_columns(
-        pl.lit(n_ranks + 1, dtype=df["_rank"].dtype).alias("_rank"))
-    with_decoy = pl.concat([df, decoy], how="diagonal_relaxed") if decoy.height else df
 
     first = pl.col("_rank") == 1
     # each channel's distance from the first-ranked one, for AGREEMENT
@@ -201,22 +213,21 @@ def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label
         *[pl.col(c).first() for c in _ID_COLUMNS if c in df.columns],
         pl.len().alias("n_channels"),
         *([pl.col("mz_error").is_not_null().sum().alias("n_channels_ms1")] if "mz_error" in df.columns else []),
-        *[getattr(pl.col(c), stat)().alias(f"{c}_{stat}") for stat in SUMMARIES for c in measured],
+        *[pl.col(c).median() for c in constants],
+        *[getattr(pl.col(c), stat)().alias(f"{c}_{stat}") for stat in SUMMARIES for c in summarised],
         *[pl.when(many).then(pl.col(c).max() - pl.col(c).min()).alias(f"{c}_range") for c in agreement],
         *[getattr(pl.col(f"{c}_from_best").filter(others), stat)().alias(f"{c}_from_best_{stat}")
           for stat in SUMMARIES for c in agreement],
     )
-    features = features.join(decoy_channel_features(df, decoy), on="__set", how="left").with_columns(
-        pl.col("decoy_channel_seen").fill_null(0))
     if scan_coeffs is not None:
-        features = features.join(elution_features(with_decoy, scan_coeffs, scan_cycles, n_ranks),
+        features = features.join(elution_features(df, scan_coeffs, scan_cycles, n_ranks),
                                  on="__set", how="left")
     if list_cols is not None and label_name is not None:
-        features = features.join(fragment_features(with_decoy, list_cols, label_name, n_ranks),
+        features = features.join(fragment_features(df, list_cols, label_name, n_ranks),
                                  on="__set", how="left")
     if RANK_ARRAYS:
         # each measurement channel by channel, side by side
-        values = [*measured, *[f"{c}_from_best" for c in agreement]]
+        values = [*summarised, *[f"{c}_from_best" for c in agreement]]
         wide = df.pivot(on="_rank", index="__set", values=values, sort_columns=True)
         wide = wide.rename({(f"{v}_{i}" if len(values) > 1 else str(i)): f"{v}_rank{i}"
                             for v in values for i in range(1, n_ranks + 1)})
@@ -224,44 +235,6 @@ def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label
         wide = wide.drop([f"{c}_from_best_rank1" for c in agreement])
         features = features.join(wide, on="__set", how="left")
     return features.sort("__set")
-
-
-def decoy_channel_features(real, decoy):
-    """How the decoy channel -- the tag channel left empty in the sample, but
-    searched like any other -- compares with the set's real channels, one row
-    per set that has it in *decoy* (set_features' frames).  In a real set it is
-    empty, so whatever it matched is noise next to the real channels; in a false
-    set every channel is noise, and it is as good as any of them.
-
-      - decoy_channel_seen: 1 (0 in set_features for a set without it)
-      - decoy_channel_outscores: the share of the real channels it beats on RANK_BY
-      - decoy_channel_<m>_from_best and _from_median: its DECOY_CHANNEL_COMPARED
-        measurements less the first-ranked real channel's and the real
-        channels' median
-    The elution and fragment features compare it too (decoy_channel_elution_,
-    decoy_channel_frag_)."""
-    compared = [c for c in DECOY_CHANNEL_COMPARED if c in decoy.columns]
-    if decoy.height == 0:
-        return pl.DataFrame({"__set": pl.Series([], dtype=real["__set"].dtype),
-                             "decoy_channel_seen": pl.Series([], dtype=pl.Int32)})
-    reference = real.group_by("__set").agg(
-        *[pl.col(c).filter(pl.col("_rank") == 1).first().alias(f"__best_{c}") for c in compared],
-        *[pl.col(c).median().alias(f"__median_{c}") for c in compared])
-    outscores = (real.select("__set", pl.col(RANK_BY).alias("__real"))
-                 .join(decoy.select("__set", pl.col(RANK_BY).alias("__decoy")), on="__set", how="inner")
-                 .group_by("__set").agg((pl.col("__real") < pl.col("__decoy")).mean()
-                                        .alias("decoy_channel_outscores")))
-    return (decoy.select("__set", *[pl.col(c).alias(f"__decoy_{c}") for c in compared])
-            .join(reference, on="__set", how="inner")
-            .join(outscores, on="__set", how="left")
-            .with_columns(
-                pl.lit(1, dtype=pl.Int32).alias("decoy_channel_seen"),
-                *[(pl.col(f"__decoy_{c}") - pl.col(f"__best_{c}")).alias(f"decoy_channel_{c}_from_best")
-                  for c in compared],
-                *[(pl.col(f"__decoy_{c}") - pl.col(f"__median_{c}")).alias(f"decoy_channel_{c}_from_median")
-                  for c in compared])
-            .select("__set", "decoy_channel_seen", "decoy_channel_outscores",
-                    *[f"decoy_channel_{c}_from_{ref}" for c in compared for ref in ("best", "median")]))
 
 
 def channel_traces(ranked, scan_coeffs, scan_cycles):
@@ -343,7 +316,7 @@ def elution_features(ranked, scan_coeffs, scan_cycles, n_ranks):
     trace: its real channels' MS2 coefficient traces (channel_traces) over the
     cycles any of them has one in, 0 where a channel has none (JMod writes no
     zero coefficients).  *ranked* holds the real channels, ranks 1 to
-    *n_ranks*, and the decoy channel, if any, at rank n_ranks + 1.
+    *n_ranks*.
 
       - elution_cycles: those cycles; elution_shared_cycles: the share of them
         in which more than one channel has a coefficient
@@ -363,9 +336,6 @@ def elution_features(ranked, scan_coeffs, scan_cycles, n_ranks):
         largest (height_at_set_apex: 1 if it peaks there, 0 if it is not seen
         there).  apex_agree: the share of the channels whose apex is in the
         cycle most of them share
-      - the decoy channel, against the real ones, over the cycles any channel
-        is seen in: decoy_channel_elution_corr_to_rest, _overlap_to_best,
-        _ratio_sd_to_best, _apex_from_set and _height_at_set_apex
 
     Each per-channel value as its ELUTION_SUMMARIES over the channels
     (elution_<name>_<summary>) and, with RANK_ARRAYS, by rank.  A correlation
@@ -378,10 +348,9 @@ def elution_features(ranked, scan_coeffs, scan_cycles, n_ranks):
     coeffs = traces["coeff"].to_numpy().astype(float)
     starts, ends = _blocks(sets)
     n_sets = starts.size
-    slot = n_ranks                       # the decoy channel's row
 
-    # each channel's own apex, as a cycle: sets x (ranks + the decoy channel)
-    apex = np.full((n_sets, n_ranks + 1), np.nan)
+    # each channel's own apex, as a cycle: sets x ranks
+    apex = np.full((n_sets, n_ranks), np.nan)
     apexes = (ranked.select("__set", "_rank", pl.col("spec_id").cast(pl.Int64))
               .join(_cycles(scan_cycles), on="spec_id", how="inner")
               if "spec_id" in ranked.columns else pl.DataFrame({"__set": [], "_rank": [], "cycle": []}))
@@ -393,32 +362,25 @@ def elution_features(ranked, scan_coeffs, scan_cycles, n_ranks):
 
     out = {"elution_cycles": np.full(n_sets, np.nan), "elution_shared_cycles": np.full(n_sets, np.nan),
            **{f"elution_corr_{stat}": np.full(n_sets, np.nan) for stat in ELUTION_SUMMARIES},
-           "elution_apex_agree": np.full(n_sets, np.nan),
-           **{f"decoy_channel_elution_{name}": np.full(n_sets, np.nan)
-              for name in ("corr_to_rest", "overlap_to_best", "ratio_sd_to_best", "apex_from_set",
-                           "height_at_set_apex")}}
+           "elution_apex_agree": np.full(n_sets, np.nan)}
     per_channel = {name: np.full((n_sets, n_ranks), np.nan)
                    for name in ("corr_to_best", "overlap_to_best", "corr_to_rest", "ratio_sd_to_best",
                                 "apex_from_best", "apex_from_set", "height_at_set_apex")}
     for k, (start, end) in enumerate(zip(starts, ends)):
         cycle_index, at = np.unique(cycles[start:end], return_inverse=True)
-        everything = np.zeros((n_ranks + 1, cycle_index.size))
-        everything[ranks[start:end], at] = coeffs[start:end]
-        # the real channels over their own cycles: the decoy channel's must not
-        # stretch them
-        own_cycles = (everything[:n_ranks] > 0).any(axis=0)
-        if not own_cycles.any():
-            continue
-        matrix = everything[:n_ranks, own_cycles]
+        matrix = np.zeros((n_ranks, cycle_index.size))
+        matrix[ranks[start:end], at] = coeffs[start:end]
         seen = matrix > 0
+        if not seen.any():
+            continue
         present = np.flatnonzero(seen.any(axis=1))
         out["elution_cycles"][k] = matrix.shape[1]
         out["elution_shared_cycles"][k] = (seen.sum(axis=0) > 1).mean()
 
         # apexes
         total = matrix.sum(axis=0)
-        set_apex = cycle_index[own_cycles][np.argmax(total)]
-        own = apex[k, :n_ranks]
+        set_apex = cycle_index[np.argmax(total)]
+        own = apex[k]
         has_apex = np.isfinite(own)
         per_channel["apex_from_set"][k, has_apex] = np.abs(own[has_apex] - set_apex)
         per_channel["height_at_set_apex"][k, present] = (matrix[present, np.argmax(total)]
@@ -430,19 +392,6 @@ def elution_features(ranked, scan_coeffs, scan_cycles, n_ranks):
                 later = has_apex.copy()
                 later[0] = False
                 per_channel["apex_from_best"][k, later] = np.abs(own[later] - own[0])
-
-        # the decoy channel, over every cycle any channel is seen in
-        decoy = everything[slot]
-        if decoy.any():
-            real_total = everything[:n_ranks].sum(axis=0)
-            if cycle_index.size >= ELUTION_MIN_CYCLES:
-                out["decoy_channel_elution_corr_to_rest"][k] = _correlation(decoy, real_total)
-            out["decoy_channel_elution_overlap_to_best"][k] = _overlap(everything[0], decoy)
-            out["decoy_channel_elution_ratio_sd_to_best"][k] = _ratio_sd(everything[0], decoy)
-            at_set_apex = np.flatnonzero(cycle_index == set_apex)[0]
-            out["decoy_channel_elution_height_at_set_apex"][k] = decoy[at_set_apex] / decoy.max()
-            if np.isfinite(apex[k, slot]):
-                out["decoy_channel_elution_apex_from_set"][k] = abs(apex[k, slot] - set_apex)
 
         if present.size < 2:
             continue
@@ -468,8 +417,7 @@ def elution_features(ranked, scan_coeffs, scan_cycles, n_ranks):
 
 def fragment_features(ranked, list_cols, label_name, n_ranks):
     """Cross-channel fragment agreement at the apex, one row per set (__set).
-    *ranked* holds the real channels, ranks 1 to *n_ranks*, and the decoy
-    channel, if any, at rank n_ranks + 1.
+    *ranked* holds the real channels, ranks 1 to *n_ranks*.
 
     Each channel's matched fragments at its apex scan (list_cols: frag_names,
     obs_int, frag_int, frag_errors), only the channel-specific ones: those
@@ -503,9 +451,6 @@ def fragment_features(ranked, list_cols, label_name, n_ranks):
         RANK_ARRAYS, by rank
       - frag_n_specific_<summary>: each channel's channel-specific fragments
         matched
-      - the decoy channel, against the first-ranked real one:
-        decoy_channel_frag_corr_to_best, _resid_corr_to_best,
-        _overlap_to_best and _error_from_best
     """
     from src.fdr.fdr_channel import channel_specific_mask, first_of_each, tag_sites
     frags = (ranked.select("__set", "_rank", "seq", "__fdc_idx")
@@ -516,7 +461,6 @@ def fragment_features(ranked, list_cols, label_name, n_ranks):
     starts, ends = _blocks(sets)
     n_sets = starts.size
     ranks = frags["_rank"].to_numpy().astype(np.int64) - 1
-    slot = n_ranks                       # the decoy channel
 
     # each row's channel-specific fragments: {code: (log observed, log
     # library)}, and their median mass error
@@ -550,13 +494,12 @@ def fragment_features(ranked, list_cols, label_name, n_ranks):
     compared = ("corr_to_best", "resid_corr_to_best", "overlap_to_best", "error_from_best")
     out = {**{f"frag_{name}_{stat}": np.full(n_sets, np.nan)
               for name in ("corr", "resid_corr", "overlap") for stat in ELUTION_SUMMARIES},
-           "frag_error_range": np.full(n_sets, np.nan),
-           **{f"decoy_channel_frag_{name}": np.full(n_sets, np.nan) for name in compared}}
+           "frag_error_range": np.full(n_sets, np.nan)}
     per_channel = {name: np.full((n_sets, n_ranks), np.nan) for name in (*compared, "n_specific")}
     for k, (start, end) in enumerate(zip(starts, ends)):
         channel = {ranks[i]: specific[i] for i in range(start, end)}
         error = {ranks[i]: median_error[i] for i in range(start, end)}
-        order = sorted(r for r in channel if r < slot)
+        order = sorted(channel)
         for r in order:
             per_channel["n_specific"][k, r] = len(channel[r])
         errors = np.array([error[r] for r in order], dtype=float)
@@ -571,14 +514,10 @@ def fragment_features(ranked, list_cols, label_name, n_ranks):
                         out[f"frag_{name}_{stat}"][k] = getattr(np, f"nan{stat}")(values)
         if 0 not in channel:
             continue
-        against = [r for r in order if r > 0] + ([slot] if slot in channel else [])
-        for r in against:
+        for r in order[1:]:
             values = (*compare(channel[0], channel[r]), abs(error[r] - error[0]))
             for name, value in zip(compared, values):
-                if r == slot:
-                    out[f"decoy_channel_frag_{name}"][k] = value
-                else:
-                    per_channel[name][k, r] = value
+                per_channel[name][k, r] = value
     for name, values in per_channel.items():
         _summarise(out, f"frag_{name}", values, 2 if name.endswith("best") else 1)
     return _frame(sets[starts], out, ranked)
