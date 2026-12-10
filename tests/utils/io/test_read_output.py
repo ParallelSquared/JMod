@@ -1,5 +1,9 @@
-"""The nearby-scan extrema are centred on the apex PC1 scan, not the max-coefficient scan."""
+"""read_output: the main search's rows (get_large_prec), the nearby-scan
+extrema, centred on the apex PC1 scan rather than the max-coefficient scan, and
+the apex priors' scales."""
+import numpy as np
 import polars as pl
+import pytest
 
 from src.utils.io.read_output import find_extrema_in_nearby_scans
 
@@ -101,3 +105,13 @@ def test_override_features_record_the_spectral_apex(tmp_path):
     assert abs(out["rt_error"]) <= 1.0                 # chosen apex: the real peak
     assert out["spec_apex_rt_error"] == 60.0           # spectral apex: the interferer
     assert out["apex_pc1_cost"] > 0
+
+
+def test_apex_prior_scales_from_the_fitted_tolerances():
+    """RT tolerance = 4 sigma + 8 elution sd; IM accuracy tolerance = b ln(100)."""
+    from src.utils.io.read_output import apex_prior_scales
+    rt_sigma, im_scale = apex_prior_scales(1.0, 0.1, 0.02)
+    assert rt_sigma == pytest.approx((1.0 - 8 * 0.1 / 2.3548200450309493) / 4)
+    assert im_scale == pytest.approx(0.02 / np.log(100))
+    assert apex_prior_scales(0.1, 1.0, None) == (1e-6, None)                 # never below 1e-6
+    assert apex_prior_scales(1.0, None, None) == (None, None)                # nothing fitted

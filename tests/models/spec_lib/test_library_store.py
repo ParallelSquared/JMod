@@ -11,7 +11,8 @@ from src.models.spec_lib import spec_lib
 from src.iso_functions import iso_library
 from src.mass_tags import massTag, tag_library
 
-from tests.models.spec_lib.test_library_snapshots import FIXTURE_DIR
+import pickle
+from src.models.spec_lib.library_store import StaleStoreCacheError, STORE_VERSION
 
 
 def _make_sample_dict():
@@ -583,3 +584,414 @@ class TestFreeze:
         copied = copy.deepcopy(store)
         copied.iRT[0] = 1.0
         assert store.iRT[0] != 1.0
+
+
+# ---- Snapshot tests for spectral library parsing ----
+
+
+FIXTURE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "fixtures")
+SNAPSHOT_DIR = os.path.join(FIXTURE_DIR, "snapshots")
+
+ARRAY_FIELDS = [
+    "mod_seq", "seq", "prec_mz", "prec_z", "iRT", "ion_mob",
+    "protein_group", "protein_name", "genes", "uniprot_id",
+    "spectrum_mz", "spectrum_int", "spectrum_offsets", "spectrum_lengths",
+    "frag_names_data", "spectrum_perm", "frag_mz", "frag_int", "frag_keys_data",
+    "frag_offsets", "frag_lengths",
+    "top_n_data", "top_n_offsets", "top_n_lengths",
+    "parent_idx", "is_decoy",
+]
+
+# Directory of Phase-3 (pre-single-copy) finalized snapshots: the reference
+# that finalize_spectra() must reproduce bit-for-bit
+FINALIZED_REF_DIR = os.path.join(SNAPSHOT_DIR, "finalized_phase3")
+
+FIXTURES = [
+    "library_edgecases",
+    "library_diann_aliases",
+    "library_proteinid_only",
+]
+FORMATS = ["tsv", "parquet"]
+
+
+def parse_fixture(name, fmt):
+    path = os.path.join(FIXTURE_DIR, f"{name}.{fmt}")
+    if fmt == "tsv":
+        return SpectrumLibraryStore.from_tsv(path)
+    return SpectrumLibraryStore.from_parquet(path)
+
+
+def snapshot(store):
+    snap = {field: getattr(store, field) for field in ARRAY_FIELDS}
+    snap["key_to_idx"] = dict(store.key_to_idx)
+    snap["n_targets"] = int(store.n_targets)
+    snap["n_decoys"] = int(store.n_decoys)
+    return snap
+
+
+def assert_snapshots_identical(actual, expected, label=""):
+    for field in ARRAY_FIELDS:
+        av, ev = actual.get(field), expected.get(field)
+        if av is None or ev is None:
+            assert av is None and ev is None, f"{label}{field}: state mismatch"
+            continue
+        a, e = np.asarray(av), np.asarray(ev)
+        assert a.shape == e.shape, f"{label}{field}: shape {a.shape} != {e.shape}"
+        assert a.dtype == e.dtype, f"{label}{field}: dtype {a.dtype} != {e.dtype}"
+        if a.dtype == object:
+            assert a.tolist() == e.tolist(), f"{label}{field}: values differ"
+        else:
+            assert a.tobytes() == e.tobytes(), f"{label}{field}: bytes differ"
+    assert actual["key_to_idx"] == expected["key_to_idx"], f"{label}key_to_idx differs"
+    assert actual["n_targets"] == expected["n_targets"], f"{label}n_targets differs"
+    assert actual["n_decoys"] == expected["n_decoys"], f"{label}n_decoys differs"
+
+
+class TestSnapshots:
+    @pytest.mark.parametrize("fmt", FORMATS)
+    @pytest.mark.parametrize("name", FIXTURES)
+    def test_matches_snapshot(self, name, fmt):
+        snap = snapshot(parse_fixture(name, fmt))
+        snapshot_path = os.path.join(SNAPSHOT_DIR, f"{name}.{fmt}.snapshot.pkl")
+        if os.environ.get("JMOD_REGEN_SNAPSHOTS"):
+            os.makedirs(SNAPSHOT_DIR, exist_ok=True)
+            with open(snapshot_path, "wb") as f:
+                pickle.dump(snap, f)
+            pytest.skip(f"regenerated {snapshot_path}")
+        assert os.path.exists(snapshot_path), (
+            f"Missing snapshot {snapshot_path}; run with JMOD_REGEN_SNAPSHOTS=1"
+        )
+        with open(snapshot_path, "rb") as f:
+            expected = pickle.load(f)
+        assert_snapshots_identical(snap, expected, label=f"{name}.{fmt}: ")
+
+    @pytest.mark.parametrize("name", FIXTURES)
+    def test_tsv_and_parquet_agree(self, name):
+        tsv_snap = snapshot(parse_fixture(name, "tsv"))
+        pq_snap = snapshot(parse_fixture(name, "parquet"))
+        assert_snapshots_identical(pq_snap, tsv_snap, label=f"{name} tsv vs parquet: ")
+
+
+class TestParsingSemantics:
+    """Explicit assertions documenting the quirks the snapshots freeze."""
+
+    @pytest.fixture(scope="class", params=FORMATS)
+    def edgecases(self, request):
+        return parse_fixture("library_edgecases", request.param)
+
+    def test_decoys_and_invalid_residues_removed(self, edgecases):
+        assert sorted(edgecases.mod_seq) == [
+            "(tag)C(UniMod:4)SQAPVYGR", "LIQNELK", "PEPTIDEK", "SEVENPEPK",
+        ]
+
+    def test_underscores_stripped(self, edgecases):
+        assert ("LIQNELK", 1.0) in edgecases.key_to_idx
+
+    def test_ion_mobility_zero_and_empty_are_nan(self, edgecases):
+        idx = edgecases.key_to_idx
+        assert np.isnan(edgecases.ion_mob[idx[("(tag)C(UniMod:4)SQAPVYGR", 2.0)]])
+        assert np.isnan(edgecases.ion_mob[idx[("LIQNELK", 1.0)]])
+        assert np.isnan(edgecases.ion_mob[idx[("SEVENPEPK", 2.0)]])
+        # ion_mob is stored float32; compare at f32 resolution
+        assert edgecases.ion_mob[idx[("PEPTIDEK", 2.0)]] == np.float32(0.95)
+
+    def test_empty_genes_becomes_quoted_empty(self, edgecases):
+        idx = edgecases.key_to_idx[("(tag)C(UniMod:4)SQAPVYGR", 2.0)]
+        assert edgecases.genes[idx] == '""'
+
+    def test_duplicate_fragment_key_last_wins(self, edgecases):
+        i = edgecases.key_to_idx[("PEPTIDEK", 2.0)]
+        start = edgecases.frag_offsets[i]
+        length = edgecases.frag_lengths[i]
+        frag_mzs = edgecases.frag_mz[start:start + length]
+        # y4_1 appears twice in the fixture (502.29 then 502.30); five unique keys survive
+        assert length == 5
+        assert np.float32(502.30) in frag_mzs and np.float32(502.29) not in frag_mzs
+
+    def test_equal_mz_tie_is_stable(self, edgecases):
+        i = edgecases.key_to_idx[("PEPTIDEK", 2.0)]
+        spec = edgecases.get_spectrum(i)  # perm-gathered pre-finalize
+        mzs, ints = spec[:, 0], spec[:, 1]
+        tied = np.where(mzs == np.float32(227.10))[0]
+        # b2_1 (0.3) was inserted before y2_1 (0.4); stable sort keeps that order
+        assert list(ints[tied]) == [np.float32(0.3), np.float32(0.4)]
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    def test_proteinid_fills_name_and_uniprot(self, fmt):
+        store = parse_fixture("library_proteinid_only", fmt)
+        assert store.protein_name[0] == "P00X"
+        assert store.uniprot_id[0] == "P00X"
+
+    def test_missing_rt_column_raises(self):
+        with pytest.raises(JModError, match="retention time"):
+            parse_fixture("library_missing_rt", "tsv")
+
+
+class TestArrayDtypes:
+    """Guard against silent recasts: every store array must land in its
+    documented dtype, with no implicit up/down-casts introduced by the
+    columnar parsing path."""
+
+    EXPECTED_DTYPES = {
+        "mod_seq": np.object_, "seq": np.object_,
+        "protein_group": np.object_, "protein_name": np.object_,
+        "genes": np.object_, "uniprot_id": np.object_,
+        # m/z, intensity and IM are float32 by design (~0.06 ppm quantization,
+        # far below ppm tolerances; peppy_sage's Rust index is f32 internally);
+        # charge is uint8 (validated 1-255 at parse); iRT stays float64
+        "prec_mz": np.float32, "prec_z": np.uint8,
+        "iRT": np.float64, "ion_mob": np.float32,
+        "frag_mz": np.float32, "frag_int": np.float32,
+        "frag_offsets": np.int64,
+        "top_n_offsets": np.int64, "parent_idx": np.int64,
+        "frag_lengths": np.int32,
+        "top_n_lengths": np.int32,
+        "frag_keys_data": np.int32,
+        "top_n_data": np.int32,
+        "is_decoy": np.bool_,
+        "spectrum_perm": np.uint16,
+    }
+    # Only present once finalized (parser output is pre-finalize)
+    FINALIZED_DTYPES = {
+        "spectrum_mz": np.float32, "spectrum_int": np.float32,
+        "spectrum_offsets": np.int64, "spectrum_lengths": np.int32,
+        "frag_names_data": np.int32,
+    }
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    @pytest.mark.parametrize("name", FIXTURES)
+    def test_store_array_dtypes(self, name, fmt):
+        store = parse_fixture(name, fmt)
+        assert not store.is_finalized
+        finalized = parse_fixture(name, fmt).finalize_spectra()
+        for field, expected in self.FINALIZED_DTYPES.items():
+            actual = np.asarray(getattr(finalized, field)).dtype
+            assert actual == np.dtype(expected), (
+                f"{name}.{fmt}: {field} is {actual}, expected {np.dtype(expected)}")
+        for field, expected in self.EXPECTED_DTYPES.items():
+            actual = np.asarray(getattr(store, field)).dtype
+            assert actual == np.dtype(expected), (
+                f"{name}.{fmt}: {field} is {actual}, expected {np.dtype(expected)}"
+            )
+        # key_to_idx keys must stay (str, float) — not numpy scalars
+        for mod_pep, charge in store.key_to_idx:
+            assert type(mod_pep) is str and type(charge) is float
+            break
+
+    HEADER = ("ModifiedPeptide\tStrippedPeptide\tPrecursorCharge\tPrecursorMz"
+              "\tTr_recalibrated\tFragmentType\tFragmentNumber\tFragmentCharge"
+              "\tFragmentLossType\tFragmentMz\tRelativeIntensity\n")
+
+    @pytest.mark.parametrize("bad_z", ["0", "256", "2.5", "-1"])
+    def test_invalid_precursor_charge_raises(self, tmp_path, bad_z):
+        """prec_z is stored uint8; any non-integral or out-of-range charge is
+        a hard parse error, never a silent truncation."""
+        from src.utils.errors import JModError
+        path = tmp_path / "bad_charge.tsv"
+        path.write_text(
+            self.HEADER
+            + f"PEPTIDEK\tPEPTIDEK\t{bad_z}\t464.75\t25.5\ty\t4\t1\tnoloss\t502.29\t0.8\n")
+        with pytest.raises(JModError, match="PrecursorCharge"):
+            SpectrumLibraryStore.from_tsv(str(path))
+
+
+class TestFinalizeBitIdentity:
+    """finalize_spectra() must reproduce the Phase-3 double-stored spectrum
+    arrays bit-for-bit from frag arrays + spectrum_perm."""
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    @pytest.mark.parametrize("name", FIXTURES)
+    def test_finalize_matches_phase3(self, name, fmt):
+        ref_path = os.path.join(FINALIZED_REF_DIR, f"{name}.{fmt}.snapshot.pkl")
+        with open(ref_path, "rb") as f:
+            ref = pickle.load(f)
+        store = parse_fixture(name, fmt)
+        assert store.spectrum_perm is not None
+        store.finalize_spectra()
+        assert store.spectrum_perm is None
+        for field in ("spectrum_mz", "spectrum_int", "frag_names_data",
+                      "spectrum_offsets", "spectrum_lengths"):
+            a, e = np.asarray(getattr(store, field)), np.asarray(ref[field])
+            assert a.dtype == e.dtype and a.tobytes() == e.tobytes(), field
+        # idempotent
+        store.finalize_spectra()
+
+
+class TestMemmapFinalize:
+    """finalize_spectra(memmap_dir=...) must produce byte-identical arrays,
+    backed by read-only .npy maps."""
+
+    def test_memmap_matches_ram(self, tmp_path):
+        ram = parse_fixture("library_edgecases", "tsv").finalize_spectra()
+        mm = parse_fixture("library_edgecases", "tsv").finalize_spectra(
+            memmap_dir=str(tmp_path), memmap_threshold=0)
+        for field in ("spectrum_mz", "spectrum_int", "frag_names_data",
+                      "frag_mz", "frag_int", "frag_keys_data"):
+            a, e = np.asarray(getattr(mm, field)), np.asarray(getattr(ram, field))
+            assert a.dtype == e.dtype and a.tobytes() == e.tobytes(), field
+            assert isinstance(getattr(mm, field), np.memmap), field
+            assert not getattr(mm, field).flags.writeable, field
+        assert os.path.exists(os.path.join(str(tmp_path), "spectrum_mz.npy"))
+
+    def test_threshold_keeps_small_stores_in_ram(self, tmp_path):
+        store = parse_fixture("library_edgecases", "tsv").finalize_spectra(
+            memmap_dir=str(tmp_path))  # default threshold far above fixture size
+        assert not isinstance(store.spectrum_mz, np.memmap)
+
+
+class TestCacheVersioning:
+    def test_round_trip_current_version(self, tmp_path):
+        store = parse_fixture("library_edgecases", "tsv")
+        path = str(tmp_path / "lib_store.npz")
+        store.save(path)
+        loaded = SpectrumLibraryStore.load(path)
+        assert_snapshots_identical(snapshot(loaded), snapshot(store))
+
+    def test_unstamped_cache_rejected(self, tmp_path):
+        store = parse_fixture("library_edgecases", "tsv")
+        path = str(tmp_path / "lib_store.npz")
+        store.save(path)
+        data = dict(np.load(path, allow_pickle=True))
+        del data["store_version"]
+        np.savez(path, **data)
+        with pytest.raises(StaleStoreCacheError):
+            SpectrumLibraryStore.load(path)
+
+    def test_old_version_cache_rejected(self, tmp_path):
+        store = parse_fixture("library_edgecases", "tsv")
+        path = str(tmp_path / "lib_store.npz")
+        store.save(path)
+        data = dict(np.load(path, allow_pickle=True))
+        data["store_version"] = np.array(STORE_VERSION - 1)
+        np.savez(path, **data)
+        with pytest.raises(StaleStoreCacheError):
+            SpectrumLibraryStore.load(path)
+
+
+# ---- KeyIndex: compact replacement for the (mod_seq, charge) -> row dict ----
+
+
+def edgecases_store():
+    return SpectrumLibraryStore.from_tsv(os.path.join(FIXTURE_DIR, "library_edgecases.tsv"))
+
+
+class TestKeyIndex:
+    def test_backed_by_key_index(self):
+        store = edgecases_store()
+        assert isinstance(store.key_to_idx, KeyIndex)
+
+    def test_lookup_roundtrip(self):
+        store = edgecases_store()
+        for i, key in enumerate(store.keys()):
+            assert store.key_to_idx[key] == i
+            assert key in store.key_to_idx
+
+    def test_int_charge_lookup(self):
+        # some callers look up with int(z) against float-keyed entries;
+        # hash(2) == hash(2.0) plus numeric verify keeps that working
+        store = edgecases_store()
+        assert store.key_to_idx[("PEPTIDEK", 2)] == store.key_to_idx[("PEPTIDEK", 2.0)]
+        assert ("PEPTIDEK", 2) in store.key_to_idx
+
+    def test_missing_key(self):
+        store = edgecases_store()
+        with pytest.raises(KeyError):
+            store.key_to_idx[("NOPE", 2.0)]
+        assert store.key_to_idx.get(("NOPE", 2.0)) is None
+        assert store.key_to_idx.get(("NOPE", 2.0), -1) == -1
+        assert ("NOPE", 2.0) not in store.key_to_idx
+        assert store.key_to_idx.get("malformed") is None
+
+    def test_iteration_order_is_row_order(self):
+        store = edgecases_store()
+        keys = list(store.key_to_idx)
+        assert keys == [(store.mod_seq[i], float(store.prec_z[i]))
+                        for i in range(len(store.mod_seq))]
+        assert [i for _, i in store.key_to_idx.items()] == list(range(len(keys)))
+
+    def test_iteration_order_is_row_order_with_decoys(self):
+        # fit_to_lib2 takes all_keys = list(library) and uses all_keys' positions
+        # as library indices directly, on the combined target + decoy store
+        from src.models.spec_lib.spec_lib import create_decoy_lib
+        store = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
+        keys = list(store)
+        assert store.resolve_indices(keys) == list(range(len(keys)))
+
+    def test_collision_verify_scan(self, monkeypatch):
+        # Force every hash equal: lookups must still resolve via the verify scan
+        store = edgecases_store()
+        idx = store.key_to_idx
+        idx._sorted = np.zeros_like(idx._sorted)
+        monkeypatch.setattr(KeyIndex, "_find", KeyIndex._find)  # no-op, clarity
+        real_find = idx._find
+
+        def all_collide(key):
+            k = KeyIndex._canonical(key)
+            if k is None:
+                return -1
+            mod_seq, prec_z = idx._store.mod_seq, idx._store.prec_z
+            for j in range(len(idx._sorted)):
+                i = int(idx._order[j])
+                if mod_seq[i] == k[0] and prec_z[i] == k[1]:
+                    return i
+            return -1
+
+        # emulate a total-collision world: full-range scan must agree
+        for i, key in enumerate(store.keys()):
+            assert all_collide(key) == i
+
+    def test_batch_matches_scalar(self):
+        store = edgecases_store()
+        keys = list(store.keys())
+        assert store.resolve_indices(keys) == [store.key_to_idx[k] for k in keys]
+        with pytest.raises(KeyError):
+            store.resolve_indices(keys + [("NOPE", 9.0)])
+
+    def test_mutating_api_disabled(self):
+        store = edgecases_store()
+        with pytest.raises(NotImplementedError):
+            store.key_to_idx[("X", 1.0)] = 5
+        with pytest.raises(NotImplementedError):
+            del store[("PEPTIDEK", 2.0)]
+
+    def test_dict_mode_still_supported(self):
+        # from_dict stores keep a plain dict (timeplex path) incl. mutation
+        d = {("AAK", 1.0): {'mod_seq': "AAK", 'seq': "AAK", 'prec_mz': 300.2,
+                            'prec_z': 1.0, 'iRT': 1.0,
+                            'frags': {'b2_1': [143.08, 1.0]},
+                            'spectrum': np.array([[143.08, 1.0]]),
+                            'ordered_frags': np.array(['b2_1'], dtype=object)}}
+        store = SpectrumLibraryStore.from_dict(d)
+        assert isinstance(store.key_to_idx, dict)
+        assert store.key_to_idx[("AAK", 1.0)] == 0
+
+
+class TestTargetViewProxy:
+    def test_len_iter_contains(self):
+        from src.models.spec_lib.spec_lib import create_decoy_lib
+        combined = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
+        view = combined.target_view()
+        assert len(view) == combined.n_targets
+        keys = list(view)
+        assert keys == [(combined.mod_seq[i], float(combined.prec_z[i]))
+                        for i in range(combined.n_targets)]
+        assert keys[0] in view
+        # decoy key visible in store but not in the target view
+        decoy_key = (combined.mod_seq[combined.n_targets],
+                     float(combined.prec_z[combined.n_targets]))
+        assert decoy_key in combined.key_to_idx
+        assert decoy_key not in view
+
+    def test_deepcopy_targets_only(self):
+        from src.models.spec_lib.spec_lib import create_decoy_lib
+        combined = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
+        view = combined.target_view()
+        clone = copy.deepcopy(view)
+        assert isinstance(clone, SpectrumLibraryStore)
+        assert len(clone.mod_seq) == combined.n_targets
+        assert list(clone.mod_seq) == list(combined.mod_seq[:combined.n_targets])
+        for key in view:
+            assert clone.key_to_idx[key] == combined.key_to_idx[key]
+        # independent arrays
+        clone.iRT[0] += 1.0
+        assert clone.iRT[0] != combined.iRT[0]

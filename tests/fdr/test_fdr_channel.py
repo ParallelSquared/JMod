@@ -17,7 +17,7 @@ from src.fdr.fdr_protein import protein_channel_qvalues
 from src.mass_tags import available_tags
 from src.models.spec_lib.library_store import SpectrumLibraryStore
 from src.utils.frag_encoding import encode_frag_names
-from tests.models.spec_lib.test_decoy_differential import _entry
+from tests.models.spec_lib.test_spec_lib import _entry
 
 
 def _T(values):

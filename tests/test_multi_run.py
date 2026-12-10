@@ -10,7 +10,7 @@ from src.models.spec_lib.library_store import SpectrumLibraryStore
 from src.multi_run import (_PRECURSOR_LEVEL, _PROTEIN_LEVEL, _Units, _id_panels, collect_results, combine_runs,
                            mbr_library_rts, mbr_targets, plot_intensity_per_run, plot_lost_to_global_q,
                            plot_run_correlation, precursors_per_protein, precursors_per_run, proteins_per_run)
-from tests.models.spec_lib.test_decoy_differential import _entry
+from tests.models.spec_lib.test_spec_lib import _entry
 
 
 def _write_run(tmp_path, run_name, rows, proteins=None, channels=None, decoy_channels=None, extra=None):

@@ -1,20 +1,97 @@
-"""Resolution and validation of --bruker_sdk_path.
 
-The Bruker timsdata SDK unpacks to a folder holding win64/ and linux64/, so the
-library sits one level below what a user naturally points at. These cover the
-resolution order, the bounded search, and the fail-fast behaviour that keeps a
-specified-but-unresolvable SDK from silently degrading to the approximation.
-"""
 
+"""bruker_d: the band spectra, the Bruker SDK's path, and the SDK's calibration
+tables for .d files."""
+import gc
 import os
 import sys
+import weakref
 
+import numpy as np
 import pytest
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-
 from src.utils.errors import JModError
-from src.utils.io.bruker_d import resolve_bruker_sdk_path
+from src.utils.io import bruker_d as bd
+from src.utils.io.bruker_d import BandSpectrum, resolve_bruker_sdk_path
+
+
+def _band():
+    # three runs, each sorted by m/z: [1, 3], [2, 4], [0.5, 5]
+    mz = np.array([1.0, 3.0, 2.0, 4.0, 0.5, 5.0], dtype=np.float32)
+    it = np.arange(6, dtype=np.float32)
+    mob = np.linspace(0.8, 0.9, 6).astype(np.float32)
+    return BandSpectrum((mz, it, mob), (0, 2, 4, 6))
+
+
+def test_band_reads_merged_runs():
+    s = _band()
+    np.testing.assert_array_equal(s.mz, [0.5, 1.0, 2.0, 3.0, 4.0, 5.0])
+    np.testing.assert_array_equal(s.intens, [4, 0, 2, 1, 3, 5])
+
+
+def test_partial_assignment_keeps_band_for_the_rest():
+    s = _band()
+    s.mz = np.array([9.0], dtype=np.float32)
+    np.testing.assert_array_equal(s.mz, [9.0])
+    np.testing.assert_array_equal(s.intens, [4, 0, 2, 1, 3, 5])
+
+
+def test_full_assignment_releases_group_buffer():
+    # Replacing all three arrays: the group buffer must not stay alive behind
+    # the new ones.
+    buf = np.zeros(1000, dtype=np.float32)
+    ref = weakref.ref(buf)
+    s = BandSpectrum((buf, buf, buf), (0, 0, 0, 1000))
+    del buf
+    s.mz = np.array([1.0], dtype=np.float32)
+    s.intens = np.array([2.0], dtype=np.float32)
+    s.mobility = np.array([0.85], dtype=np.float32)
+    gc.collect()
+    assert ref() is None
+    np.testing.assert_array_equal(s.mz, [1.0])
+    np.testing.assert_array_equal(s.intens, [2.0])
+    np.testing.assert_array_equal(s.mobility, np.array([0.85], dtype=np.float32))
+
+
+def _random_group(rng):
+    """A group buffer of three (m/z, mob, int)-sorted runs, with exact m/z ties
+    across runs (raw TOF bins repeat m/z values)."""
+    runs = []
+    for n in rng.integers(0, 40, size=3):
+        mz = rng.choice(np.arange(100, 140, dtype=np.float32), size=n)
+        mob = rng.random(n).astype(np.float32)
+        it = rng.random(n).astype(np.float32)
+        o = np.lexsort((it, mob, mz))
+        runs.append((mz[o], it[o], mob[o]))
+    cuts = np.cumsum([0] + [len(r[0]) for r in runs])
+    group = tuple(np.concatenate([r[k] for r in runs]) for k in range(3))
+    return group, tuple(int(c) for c in cuts)
+
+
+def test_gather_range_and_nearest_peak_match_merged_band():
+    from src.utils.io.bruker_d import gather_range, merge_runs, nearest_peak
+    rng = np.random.default_rng(0)
+    for _ in range(300):
+        (mz, it, mob), runs = _random_group(rng)
+        bmz, bit, bmob = merge_runs(mz, it, mob, *runs)
+        o = np.lexsort((bit, bmob, bmz))
+        assert np.array_equal(o, np.arange(len(bmz)))          # merged in (mz, mob, int) order
+        for lo, hi in [(105.0, 112.0), (99.0, 150.0), (120.0, 120.0), (200.0, 300.0)]:
+            gmz, git, gmob = gather_range(mz, it, mob, *runs, lo, hi)
+            a, b = np.searchsorted(bmz, lo), np.searchsorted(bmz, hi, side="right")
+            np.testing.assert_array_equal(gmz, bmz[a:b])
+            np.testing.assert_array_equal(git, bit[a:b])
+            np.testing.assert_array_equal(gmob, bmob[a:b])
+        for q in [99.5, 110.0, 110.5, 139.0, 141.0]:
+            pred, succ = nearest_peak(mz, it, mob, *runs, q)
+            pos = np.searchsorted(bmz, q)
+            exp_pred = (bmz[pos - 1], bit[pos - 1]) if pos > 0 else None
+            exp_succ = (bmz[pos], bit[pos]) if pos < len(bmz) else None
+            assert (None if pred < 0 else (mz[pred], it[pred])) == exp_pred
+            assert (None if succ < 0 else (mz[succ], it[succ])) == exp_succ
+
+
+# ---- Resolution and validation of --bruker_sdk_path ----
 
 
 @pytest.fixture
@@ -338,3 +415,103 @@ def test_cached_tables_are_reused(tmp_path, capture_run):
     (d / bd._SDK_TABLES_DIR / "calibration.json").write_text("{}")
     bd._sdk_calibration_tables(str(d), "/sdk/libtimsdata.so")
     assert "cmd" not in capture_run
+
+
+# ---- A .d without peaks.parquet is read raw, with Bruker's calibration tables ----
+
+
+def _cal(n_tof=5, n_scan=3):
+    return {"mz_values": np.linspace(100.0, 200.0, n_tof),
+            "mobility_values": np.linspace(1.4, 0.6, n_scan)}
+
+
+def _write_tables(tables_dir, mz, ook0):
+    os.makedirs(tables_dir, exist_ok=True)
+    np.save(os.path.join(tables_dir, "mz.npy"), mz)
+    np.save(os.path.join(tables_dir, "ook0.npy"), ook0)
+    with open(os.path.join(tables_dir, "calibration.json"), "w") as f:
+        f.write("{}")
+
+
+def test_tables_replace_the_estimates(tmp_path):
+    cal = _cal()
+    mz = np.linspace(100.1, 200.1, 5)
+    ook0 = np.linspace(1.41, 0.61, 3)
+    _write_tables(tmp_path, mz, ook0)
+    bd._load_sdk_tables(str(tmp_path), cal)
+    assert np.array_equal(cal["mz_values"], mz)
+    assert np.array_equal(cal["mobility_values"], ook0)
+
+
+@pytest.mark.parametrize("mz, ook0", [
+    (np.zeros(4), np.zeros(3)),                       # too few TOF indices
+    (np.zeros(5), np.zeros(4)),                       # too many scans
+    (np.zeros(5, dtype=np.float32), np.zeros(3)),     # wrong dtype
+])
+def test_tables_must_match_the_estimates_shape(tmp_path, mz, ook0):
+    _write_tables(tmp_path, mz, ook0)
+    with pytest.raises(ValueError, match="expected float64"):
+        bd._load_sdk_tables(str(tmp_path), _cal())
+
+
+def test_cached_tables_skip_the_sdk(tmp_path, monkeypatch):
+    tables = tmp_path / bd._SDK_TABLES_DIR
+    _write_tables(tables, np.zeros(5), np.zeros(3))
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: pytest.fail("recomputed"))
+    assert bd._sdk_calibration_tables(str(tmp_path)) == str(tables)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a macOS path, as only a Mac (running Wine) has them; "
+                                           "on Windows os.path.abspath adds a drive letter")
+def test_wine_path():
+    assert bd._wine_path("/Users/me/run 1.d") == r"Z:\Users\me\run 1.d"
+
+
+def _fake_d(tmp_path, parquet):
+    d = tmp_path / "run_1.d"
+    d.mkdir()
+    for name in ("analysis.tdf", "analysis.tdf_bin") + (("peaks.parquet",) if parquet else ()):
+        (d / name).write_bytes(b"")
+    return d
+
+
+@pytest.fixture
+def stub_loader(monkeypatch):
+    """Stub everything _load_d calls; record which peak source it chose."""
+    calls = {}
+    monkeypatch.setattr(bd, "_load_calibration", lambda p: dict(
+        _cal(), frame_ids=None, ms_level=None, im_range_lower=0.6, im_range_upper=1.4))
+    monkeypatch.setattr(bd, "_load_dia_windows", lambda *a: None)
+    monkeypatch.setattr(bd, "_sdk_calibration_tables",
+                        lambda d, sdk=None: calls.setdefault("tables", d) and "TABLES")
+    monkeypatch.setattr(bd, "_load_sdk_tables",
+                        lambda t, cal: calls.setdefault("loaded", t))
+
+    class SF:
+        ms1scans = ms2scans = []
+
+    def _build(filepath, raw_d_path, cal, dia, bins):
+        calls["build"] = raw_d_path
+        return SF()
+
+    monkeypatch.setattr(bd, "_build_spectrum_file", _build)
+    return calls
+
+
+def test_without_peaks_parquet_reads_raw_with_sdk_tables(tmp_path, stub_loader):
+    d = _fake_d(tmp_path, parquet=False)
+    bd._load_d(str(d) + "/")
+    assert stub_loader["tables"] == str(d)
+    assert stub_loader["loaded"] == "TABLES"
+    assert stub_loader["build"] == str(d)
+    assert not (d / "peaks.parquet").exists()
+
+
+def test_a_peaks_parquet_is_ignored_and_the_raw_ions_are_read(tmp_path, stub_loader):
+    # .d data is always read raw with Bruker's calibration; a centroided
+    # peaks.parquet in the folder is not used.
+    d = _fake_d(tmp_path, parquet=True)
+    bd._load_d(str(d))
+    assert stub_loader["tables"] == str(d)
+    assert stub_loader["loaded"] == "TABLES"
+    assert stub_loader["build"] == str(d)

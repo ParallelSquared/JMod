@@ -11,7 +11,7 @@ import math
 from src.utils.misc_functions import (
     window_width, createTolWindows, within_tol, get_diff, ms1_error, moving_average, moving_auc, closest_feature, closest_ms1spec, closest_peak_diff, hyperscore_b_y, longest_y, cosim, frag_to_peak, specific_frags, ordered_frags, fragment_cor, unstring_floats
 )
-from tests.fixtures.test_data import SAMPLE_LIBRARY_ENTRY
+from tests.fixtures.data import SAMPLE_LIBRARY_ENTRY
 
 class TestWindowWidth:
     """Test cases for the window_width function"""
