@@ -11,13 +11,19 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+"""JMod's logger, "appLogger".
 
+Importing this sets logging up: one stdout handler at INFO, each line stamped
+with the time since the run started.  appLogger logs from DEBUG (for the log
+file set_log_filepath adds) and does not propagate.  The root logger, at
+WARNING, prints through the same handler, so other libraries' warnings show
+too; any handler on it before this is imported is replaced.
+"""
 import logging
-import logging.config
+import sys
 import time
-import os
-import sys 
-import importlib
+
+FORMAT = "%(asctime)s - %(levelname)s - %(message)s"
 
 class ElapsedFormatter(logging.Formatter):
     def __init__(self, fmt=None, datefmt=None, style="%"):
@@ -50,22 +56,27 @@ def set_log_filepath(logfile_path):
             h.close()
     file_handler = logging.FileHandler(logfile_path, mode="a")
     file_handler.setLevel(logging.DEBUG)
-    fmt = ElapsedFormatter("%(asctime)s - %(levelname)s - %(message)s")
-    fmt.start_time = start_time 
+    fmt = ElapsedFormatter(FORMAT)
+    fmt.start_time = start_time
     file_handler.setFormatter(fmt)
     logger.addHandler(file_handler)
 
 
-# load config
-config_file = os.path.join(os.path.dirname(__file__), "logging.conf")
-logging.config.fileConfig(config_file, disable_existing_loggers=False)
+def _configure():
+    console = logging.StreamHandler(sys.stdout)
+    console.setLevel(logging.INFO)
+    console.setFormatter(ElapsedFormatter(FORMAT))
+    for name, level in (("", logging.WARNING), ("appLogger", logging.DEBUG)):
+        lg = logging.getLogger(name)
+        for h in lg.handlers[:]:
+            lg.removeHandler(h)
+        lg.setLevel(level)
+        lg.addHandler(console)
+    app = logging.getLogger("appLogger")
+    app.propagate = False
+    return app
 
-# patch handlers for elapsed time
-for handler in logging.getLogger("appLogger").handlers:
-    handler.setFormatter(
-        ElapsedFormatter("%(asctime)s - %(levelname)s - %(message)s")
-    )
-    
-logger = logging.getLogger("appLogger")
+
+logger = _configure()
 
 

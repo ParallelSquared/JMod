@@ -53,7 +53,7 @@ import struct
 import numpy as np
 import pyarrow as pa
 
-from src.logger import logger
+from src.utils.logger import logger
 
 # Two uint32 words -- byte count, then scan count -- precede each blob's payload.
 _HEADER_BYTES = 8

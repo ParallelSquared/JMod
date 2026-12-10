@@ -24,7 +24,7 @@ os.environ['NUMBA_DISABLE_JIT'] = '1'
 import pytest
 import sys
 from unittest.mock import Mock, patch
-from src.logger import logger
+from src.utils.logger import logger
 
 # Save original argv
 original_argv = sys.argv.copy()

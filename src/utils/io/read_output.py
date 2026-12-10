@@ -20,7 +20,7 @@ import os
 
 import src.config as config
 import src.quality_pca as quality_pca
-from src.logger import logger
+from src.utils.logger import logger
 
 
 names = ["coeff", "spec_id", "Ms1_spec_id",

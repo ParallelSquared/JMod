@@ -28,7 +28,7 @@ import polars as pl
 from statsmodels.nonparametric.smoothers_lowess import lowess
 
 from src.fdr.model import target_decoy_qvalues
-from src.logger import logger
+from src.utils.logger import logger
 from src.utils.parse_peptides import untag_sequences
 from src.utils.errors import JModError
 from src.utils.misc_functions import datestamped

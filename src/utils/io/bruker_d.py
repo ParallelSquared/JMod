@@ -31,7 +31,7 @@ from src.utils.io.load_files import (
     Spectrum, SpectrumFile, PEAK_MZ_DTYPE, PEAK_INT_DTYPE, PEAK_MOB_DTYPE,
 )
 from src.utils.io.tdf_bin import TdfBinReader, frame_peak_counts
-from src.logger import logger
+from src.utils.logger import logger
 
 
 # ---------------------------------------------------------------------------

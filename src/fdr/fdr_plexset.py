@@ -47,7 +47,7 @@ import pandas as pd
 import polars as pl
 
 from src import config
-from src.logger import logger
+from src.utils.logger import logger
 
 # Into the run's scoring folder (report.FOLDER), beside the report
 FEATURE_FILE = "plex_set_features.parquet"

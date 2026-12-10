@@ -23,7 +23,7 @@ import polars as pl
 
 from src.fdr.fdr_channel import SCORE_COLUMNS, _AMINO_ACIDS, _ID_COLUMNS, read_feature_importance
 from src.fdr.report import plot_feature_importance
-from src.logger import logger
+from src.utils.logger import logger
 
 ECDF_FOLDER = "ECDF"
 # The x axis shows the central 99% of the values: a handful of extreme ones

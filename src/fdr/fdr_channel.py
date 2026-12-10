@@ -40,7 +40,7 @@ import polars as pl
 
 from src import config
 from src.fdr.fdr_plexset import set_keys
-from src.logger import logger
+from src.utils.logger import logger
 from src.utils.frag_encoding import get_index, get_ion_type, is_isotope
 from src.utils.parse_peptides import parse_peptide
 

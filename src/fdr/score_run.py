@@ -20,7 +20,7 @@ the channel FDR reads the quant."""
 from src import config
 from src.fdr.fdr_precursor import score_precursors
 from src.fdr.fdr_protein import compute_protein_FDR
-from src.logger import logger
+from src.utils.logger import logger
 from src.mass_tags import plex_channels
 
 

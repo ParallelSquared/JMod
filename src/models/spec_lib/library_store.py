@@ -96,7 +96,7 @@ class KeyIndex:
         mod_seq = store.mod_seq
         n = len(mod_seq)
         if n > 2_000_000:
-            from src.logger import logger
+            from src.utils.logger import logger
             logger.info(f"Building key index ({n:,} entries)")
         import time
         t0 = time.perf_counter()
@@ -114,7 +114,7 @@ class KeyIndex:
         self._order = np.argsort(hashes, kind='stable')
         self._sorted = hashes[self._order]
         if n > 2_000_000:
-            from src.logger import logger
+            from src.utils.logger import logger
             logger.info(f"Key index built ({time.perf_counter() - t0:.1f}s)")
 
     @staticmethod
@@ -844,7 +844,7 @@ class SpectrumLibraryStore:
         use_mmap = memmap_dir is not None and total >= memmap_threshold
         if use_mmap:
             from numpy.lib.format import open_memmap
-            from src.logger import logger
+            from src.utils.logger import logger
             os.makedirs(memmap_dir, exist_ok=True)
             logger.info(f"Finalizing spectra into memory maps under {memmap_dir} "
                         f"({total:,} fragments)")
@@ -1685,7 +1685,7 @@ class SpectrumLibraryStore:
         )
         from src.utils.chem.mass import std_aa_mass
         from src import config
-        from src.logger import logger
+        from src.utils.logger import logger
         from array import array
         from types import SimpleNamespace
         import tqdm
@@ -1894,7 +1894,7 @@ class SpectrumLibraryStore:
         one large array over the combined size instead of target + combined.
         The input store is unusable afterward; every caller rebinds.
         """
-        from src.logger import logger
+        from src.utils.logger import logger
         import tqdm
         import time
 
@@ -2081,7 +2081,7 @@ class SpectrumLibraryStore:
         from src.utils.parse_peptides import parse_peptide, split_nterm
         from src.mass_tags import get_tag_pos
         from src.utils.frag_encoding import get_ion_type, get_index, get_charge
-        from src.logger import logger
+        from src.utils.logger import logger
         import tqdm
 
         logger.info(f"Tagging library with {tag.name} "
@@ -2468,20 +2468,20 @@ class SpectrumLibraryStore:
     # ------------------------------------------------------------------
     @classmethod
     def from_tsv(cls, spec_lib_file):
-        from src.logger import logger
+        from src.utils.logger import logger
         logger.info("using: SpectrumLibraryStore.from_tsv")
         return cls._read_from_tsv_or_parquet(spec_lib_file, "tsv")
 
     @classmethod
     def from_parquet(cls, spec_lib_file):
-        from src.logger import logger
+        from src.utils.logger import logger
         logger.info("using: SpectrumLibraryStore.from_parquet")
         return cls._read_from_tsv_or_parquet(spec_lib_file, "parquet")
 
     @classmethod
     def _read_from_tsv_or_parquet(cls, spec_lib_file, file_type):
         """Parse a DIA-NN / FragPipe TSV or Parquet directly into columnar form."""
-        from src.logger import logger
+        from src.utils.logger import logger
         import polars as pl
         import time
         import tqdm
@@ -2936,7 +2936,7 @@ class SpectrumLibraryStore:
         own.  Returns the edited store, this one or a new one: the caller
         rebinds.
         """
-        from src.logger import logger
+        from src.utils.logger import logger
         import polars as pl
         import tqdm
 

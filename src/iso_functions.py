@@ -37,7 +37,7 @@ from src.utils.parse_peptides import parse_peptide, split_frag_name
 
 from src.utils.misc_functions import frag_to_peak
 
-from src.logger import logger
+from src.utils.logger import logger
 
 
 

@@ -42,7 +42,7 @@ import numba as nb
 import pandas as pd
 import tqdm
 
-from src.logger import logger
+from src.utils.logger import logger
 from src.utils.frag_encoding import is_isotope
 from src.utils.io.bruker_d import gather_range, nearest_peak
 from src.utils.io.load_files import (

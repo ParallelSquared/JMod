@@ -20,7 +20,7 @@ import re
 from src.utils.chem import mass
 from src.utils.errors import JModError
 import src.config as config
-from src.logger import logger
+from src.utils.logger import logger
 
 # The modifications in front of the first residue: N-terminal ones, as DIA-NN
 # writes them, e.g. "(UniMod:1)" in "(UniMod:1)PEPTIDEK"

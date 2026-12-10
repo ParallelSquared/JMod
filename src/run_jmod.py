@@ -51,7 +51,7 @@ from src.models.run_state import RunState
 from src.utils.errors import JModError, report_error, mark_run_failed
 from src.multi_run import combine_runs, mbr_library_rts, mbr_targets
 
-from src.logger import logger, set_log_filepath
+from src.utils.logger import logger, set_log_filepath
 
 
 def main(GUI_config_json=None):

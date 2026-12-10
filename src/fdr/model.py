@@ -30,7 +30,7 @@ from sklearn.neural_network import MLPClassifier
 
 from src import config
 from src.fdr.report import IMPORTANCE_COLUMN, IMPORTANCE_SPREAD_COLUMN
-from src.logger import logger
+from src.utils.logger import logger
 from src.utils.errors import JModError
 
 

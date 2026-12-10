@@ -21,7 +21,7 @@ import polars as pl
 
 from src.fdr.fdr_channel import per_channel_qvalues
 from src.fdr.model import target_decoy_qvalues
-from src.logger import logger
+from src.utils.logger import logger
 
 
 def compute_protein_FDR(df, target_decoy_ratio):

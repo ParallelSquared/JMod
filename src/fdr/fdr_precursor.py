@@ -21,7 +21,7 @@ import numpy as np
 import polars as pl
 
 from src.fdr.model import CV_FOLDS, MIN_DECOYS, fit_semi_supervised
-from src.logger import logger
+from src.utils.logger import logger
 from src.utils.errors import JModError
 
 

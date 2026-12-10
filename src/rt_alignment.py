@@ -51,7 +51,7 @@ from src.utils.misc_functions import within_tol,moving_average, \
 from src.rt_predictor import JmodRTPredictor
 from src.utils.io.read_output import names, dtypes
 
-from src.logger import logger
+from src.utils.logger import logger
 
 
 class _OwnIRT:

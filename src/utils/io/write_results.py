@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from src import config
-from src.logger import logger
+from src.utils.logger import logger
 
 
 # The ID counts' FDR, in the log and Summary.txt

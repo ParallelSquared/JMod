@@ -32,7 +32,7 @@ from pathlib import Path
 import subprocess
 from src.utils.chem import mass
 import re
-from src.logger import logger, ElapsedFormatter
+from src.utils.logger import logger, ElapsedFormatter
 import logging
 import threading
 import tempfile
@@ -2086,7 +2086,7 @@ def run_main_process(tmp_filename, log_queue, experiment_idx, n_experiments):
     """
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
     # from src.run_jmod import main
-    from src.logger import logger
+    from src.utils.logger import logger
 
     logger = logging.getLogger("appLogger")
     # logger.handlers.clear()

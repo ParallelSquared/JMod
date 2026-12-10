@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 
-from src.logger import logger
+from src.utils.logger import logger
 
 FOLDER = "scoring"
 FEATURE_IMPORTANCE_FILE = "feature_importance.csv"

@@ -21,7 +21,7 @@ import os
 import matplotlib.pyplot as plt
 import re
 import pickle
-from src.logger import logger
+from src.utils.logger import logger
 import peppy_sage as ps
 
 # Peak-array dtypes for Spectrum, all float32. m/z at f32 carries 0.06 ppm
