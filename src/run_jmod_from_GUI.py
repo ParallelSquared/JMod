@@ -1026,6 +1026,7 @@ class JModGUI(ThemedTk):
         except Exception as e:
             tk.messagebox.showerror("JSON Read Error", f"Unknown Error loading JSON configuration: \n\n {e}")
             return False
+        self.refresh_tag_dropdown()
         self.update_masstag(config_data.get("channels"))
         return True
 
@@ -1081,11 +1082,16 @@ class JModGUI(ThemedTk):
     ####         Multiplex Funcs      #######
 
     def get_tag_list(self):
-        """Update the mass_tags dropdown with the list of available tags"""
-        from src.mass_tags import available_tags
-        tag_list = ['None'] + list(available_tags.keys())
+        """Re-read the MassTags folder and return the tags for the dropdown (also the tag values that pass validation)"""
+        from src.mass_tags import refresh_tags
+        tag_list = ['None'] + list(refresh_tags().keys())
         default_dict["tag"]["values"] = tag_list
         return tag_list
+
+    def refresh_tag_dropdown(self):
+        """Pick up tags saved since the GUI opened (Create New Tag, or a file added to MassTags)"""
+        self.tag_list = self.get_tag_list()
+        self.tag_dropdown['values'] = self.tag_list
 
     def create_new_tag(self): 
         """
@@ -1267,7 +1273,7 @@ class JModGUI(ThemedTk):
         From the second masstag window, save the masstag to a JSON and update the massTag in the dropdown
         Button: Save Mass Tag Button in second create mass tag popup
         """
-        from src.mass_tags import refresh_tags, tag_rules_error
+        from src.mass_tags import tag_rules_error
         rules = self.tag_rules_entry.get().strip()
         rules_error = tag_rules_error(rules)
         if rules_error:
@@ -1340,11 +1346,9 @@ class JModGUI(ThemedTk):
         with open(filename, 'w') as f:
             json.dump(mass_tag_dict, f, indent=4)
         tk.messagebox.showinfo("Tag Saved", f"{name} has been saved")
+        self.refresh_tag_dropdown()
         default_dict['tag']['tk_handle'].set(name)
         self.update_masstag()
-        refresh_tags()
-        self.tag_list = self.get_tag_list()
-        self.tag_dropdown['values'] = self.tag_list
 
 
     def update_masstag(self, channels=None):
@@ -1886,8 +1890,6 @@ class JModGUI(ThemedTk):
                             return None
 
             if data['values'] == 'any':  ##while we know data are the right type, now make sure they are valid given specific parameters for each command
-                continue
-            if key == "tag": ##TODO not the cleanest bugfix, ideally the tag list would update proprely
                 continue
             elif type(data['values']) == list:
                 if config_args_dict[key] not in data['values']:
