@@ -24,7 +24,7 @@ import src.ms1_cor_channels as ms1_mod
 from src import config
 from src.utils.logger import logger
 from src.mass_tags import massTag
-from src.ms1_cor_channels import MS1_LIST_COLUMNS
+from src.ms1_cor_channels import MS1_LIST_COLUMNS, MS1_SCALAR_COLUMNS
 from src.utils.chem import mass
 from src.utils.io.write_results import filtered_ids
 
@@ -172,34 +172,36 @@ def fill_ms1_quant_gaps(dat):
     return dat
 
 
-def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,timeplex=False,vote_sigma=1.0):
+def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,timeplex=False,vote_sigma=1.0,
+              with_decoy_channel=False):
     # X = fdc.iloc[:,6:-5]
-   
+    # with_decoy_channel: fit the decoy channel too, as a channel like the rest,
+    # for the channel FDR's MS1 evidence (ms1_fit_with_decoy_channel) -- never
+    # the run's quant
+
     logger.info("")
-    logger.info("Performing MS1 Quantitation") 
-    
-    # Targets only, and not the decoy channel: it is a null draw for the channel
-    # FDR, not a sample, and fitted with the real channels it would share rows
-    # with the last of them and change their quant.  Its rows come back with no
-    # MS1 quant (process_ms1_quant's left merge, then fill_ms1_quant_gaps).
-    # TODO: the channel FDR reads its MS1 evidence (the plex-fit traces,
-    # plexfitMS1_p, gauss_r2_joint, ...) from this quant, so with the decoy
-    # channel left out it has none for the null and leaves those features out
-    # (fdr_channel._MS1_FIT_FEATURES).  The channel FDR should compute its own MS1
-    # evidence for every channel, decoy included, instead of reusing the quant's.
+    logger.info("Performing MS1 Quantitation" + (" with the decoy channel fitted" if with_decoy_channel else ""))
+
+    # Targets only, and (for the quant) not the decoy channel: it is a null draw
+    # for the channel FDR, not a sample, and fitted with the real channels it
+    # would share rows with the last of them and change their quant.  Its rows
+    # come back with no MS1 quant (process_ms1_quant's left merge, then
+    # fill_ms1_quant_gaps).  The channel FDR needs MS1 evidence for the null as
+    # well, so it gets its own pass with the decoy channel in the fit
     real = ~dat["is_decoy"]
-    if "is_decoy_channel" in dat.columns:
+    if "is_decoy_channel" in dat.columns and not with_decoy_channel:
         real &= ~dat["is_decoy_channel"].astype(bool)
     fdc = dat[real].copy().reset_index(drop=True)
-    
+
     #only quantify confident precs
     if config.args.unfiltered_quant: #this will not execute if you specificy --unfiltered_quant (inherently stored as false)
         fdc = fdc[fdc["Qvalue"] < 0.01].reset_index(drop=True)
 
     if mass_tag:
         # The fit builds each set's channels from the tag, which carries the decoy
-        # channel (run_jmod resolves it into config.tag): the real channels only
-        tag_to_use = (mass_tag if mass_tag.decoy_channel is None else
+        # channel (run_jmod resolves it into config.tag): the real channels only,
+        # unless the decoy channel is fitted too
+        tag_to_use = (mass_tag if mass_tag.decoy_channel is None or with_decoy_channel else
                       mass_tag.select_channels([c for c in mass_tag.channel_names if c != mass_tag.decoy_channel]))
     else:
         tag_to_use = massTag(rules="nK",
@@ -238,11 +240,38 @@ def process_ms1_quant(dat, fdc, quant):
     return fill_ms1_quant_gaps(dat)
 
 
+# Every column ms1_quant writes
+MS1_QUANT_COLUMNS = MS1_SCALAR_COLUMNS + MS1_LIST_COLUMNS
+
+
+def ms1_fit_with_decoy_channel(ids, with_decoy, dc, timeplex=False):
+    """*ids* (the run's IDs after the quant) with every MS1 quant column taken
+    from *with_decoy* instead -- ms1_quant(..., with_decoy_channel=True) on the
+    same rows, so the decoy channel has the same MS1 evidence as the real ones
+    -- and gauss_r2_joint recomputed from it.  For the channel FDR only: the
+    run's quant and its outputs keep the real channels' own fit.
+
+    Both frames are ms1_quant on the same IDs, a left merge on a unique key,
+    so their rows are the same, in the same order; checked on the keys."""
+    keys = ["untag_prec", "channel", "silac_channel"]
+    if len(ids) != len(with_decoy) or not ids[keys].reset_index(drop=True).equals(
+            with_decoy[keys].reset_index(drop=True)):
+        raise ValueError("MS1 quant with the decoy channel: its rows are not the quant's")
+    out = ids.copy()
+    for c in MS1_QUANT_COLUMNS:
+        if c in with_decoy.columns:
+            out[c] = with_decoy[c].to_numpy()
+    out["gauss_r2_joint"] = gauss_r2_joint(out, dc, timeplex)
+    return out
+
+
 def quantify_ms1(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, timeplex, vote_sigma=1.0):
     """*fdx* (the scored IDs) with the MS1 quant (ms1_quant) and gauss_r2_joint
-    added, and the main-search scans they read (*dc*, get_large_prec's
-    MainSearchRows, read for the quantified rows): (IDs, scans).  The channel
-    FDR reads both."""
+    added, the main-search scans they read (*dc*, get_large_prec's
+    MainSearchRows, read for the quantified rows), and the channel FDR's IDs:
+    (IDs, scans, channel IDs).  With a decoy channel the channel IDs are the
+    IDs with a second quant's MS1 columns, the decoy channel fitted like the
+    rest (ms1_fit_with_decoy_channel); without one, the IDs themselves."""
     # The main-search scans MS1 quant reads, for the rows it quantifies only (the
     # same selection ms1_quant makes), not every PSM of the run.  gauss_r2_joint
     # below reads a subset of these.
@@ -259,4 +288,15 @@ def quantify_ms1(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, 
     # traces, seq/z and dc, so it is the same here as after the list-column
     # merge below (a left join on a unique key: same rows, same order)
     fdx_quant["gauss_r2_joint"] = gauss_r2_joint(fdx_quant, dc, timeplex)
-    return fdx_quant, dc
+
+    # The channel FDR's MS1 evidence: a second MS1 quant with the decoy channel
+    # fitted like the rest, so the null has the plex-fit features the real
+    # channels have (the quant above leaves it out).  Its outputs go to the
+    # channel FDR only; the run's quant stays the real channels' own fit
+    channel_ids = fdx_quant
+    if mass_tag is not None and mass_tag.decoy_channel is not None:
+        with_decoy = ms1_quant(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, timeplex,
+                               vote_sigma=vote_sigma, with_decoy_channel=True)
+        channel_ids = ms1_fit_with_decoy_channel(fdx_quant, with_decoy, dc, timeplex)
+        del with_decoy
+    return fdx_quant, dc, channel_ids

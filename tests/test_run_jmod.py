@@ -24,6 +24,7 @@ def experiment(monkeypatch, tmp_path, combined):
     monkeypatch.setattr(config.args, "mzml", ["a.mzML", "b.mzML"])
     monkeypatch.setattr(config.args, "speclib", "lib.tsv")
     monkeypatch.setattr(config.args, "output_folder", str(tmp_path / "experiment"))   # made by main()
+    monkeypatch.setattr(config.args, "temp_dir", str(tmp_path / "temp"))
     monkeypatch.setattr(config.args, "config_json", None)
     monkeypatch.setattr(run_jmod, "set_log_filepath", lambda path: None)
     monkeypatch.setattr(run_jmod, "_log_jmod_version", lambda experiment_dir: None)
@@ -111,7 +112,8 @@ class TestErrorHandling:
         runState = run_jmod.RunState()
         runState.file_name = str(tmp_path / "missing.mzML")
         with pytest.raises(JModError, match="Data file not found"):
-            run_jmod.process_run(runState, None, None, None, None, str(tmp_path / "experiment"))
+            run_jmod.process_run(runState, None, None, None, None, str(tmp_path / "experiment"),
+                                 str(tmp_path / "temp"))
         assert list(tmp_path.iterdir()) == []  # fails before any results folder is made
 
     def test_error_outside_the_runs_stops_the_experiment(self, experiment, monkeypatch, app_log):
@@ -131,7 +133,7 @@ class TestExperimentFolder:
         parents = []
 
         def process_run(runState, *rest):
-            parents.append(rest[-1])
+            parents.append(rest[-2])
             _finish(runState)
 
         monkeypatch.setattr(experiment, "process_run", process_run)
@@ -309,7 +311,7 @@ class TestMatchBetweenRuns:
         runs, mbr_inputs = [], []
 
         def process_run(runState, *rest):
-            runs.append((runState.file_name, rest[-1], config.args.use_emp_rt))
+            runs.append((runState.file_name, rest[-2], config.args.use_emp_rt))
             _finish(runState)
 
         def build_mbr_library(combined_ids, *rest):
@@ -347,7 +349,7 @@ class TestMatchBetweenRuns:
                             lambda combined_ids, mbr_dir, mass_tag, *rest: (seen.append(mass_tag)
                                                                             or (None, False, None)))
         monkeypatch.setattr(experiment, "prepare_library", lambda *args: SimpleNamespace())
-        _, mbr_tag = experiment.build_mbr_library("ids", "dir", None, None)
+        _, mbr_tag = experiment.build_mbr_library("ids", "dir", None, None, "memmap_dir")
 
         assert seen[0].decoy_channel is None                    # fresh for the library read
         assert seen[0].channel_names == ["0", "4", "8", "12"]
@@ -558,23 +560,30 @@ class TestHitsToArrow:
 
 
 def test_merge_main_search_concatenates_batches_in_order_and_deletes_them(tmp_path):
+    """The batches, in the run's temp folder, end up merged in the results
+    folder, and nothing is left behind in the temp folder."""
     import polars as pl
     import pyarrow.parquet as pq
+    temp = tmp_path / "temp"
+    outputs = tmp_path / "results" / "outputs"
+    temp.mkdir()
+    outputs.mkdir(parents=True)
     batches = []
     for b in range(3):
-        f = tmp_path / f"decoylibsearch_coeffs_batch{b}.parquet"
+        f = temp / f"decoylibsearch_coeffs_batch{b}.parquet"
         # an empty batch (no hits), and batches of several row groups
         df = pl.DataFrame({"spec_id": list(range(10 * b, 10 * b + 4 * b)),
                            "frag_mz": [[1.0, 2.0]] * (4 * b)},
                           schema={"spec_id": pl.Int64, "frag_mz": pl.List(pl.Float64)})
         df.write_parquet(f, row_group_size=3)
         batches.append(str(f))
-    merged = tmp_path / "decoylibsearch_coeffs.parquet"
+    merged = outputs / "decoylibsearch_coeffs.parquet"
     run_jmod.merge_main_search(batches, str(merged))
     out = pl.read_parquet(merged)
     assert out["spec_id"].to_list() == [10, 11, 12, 13, 20, 21, 22, 23, 24, 25, 26, 27]
     assert out["frag_mz"].to_list()[0] == [1.0, 2.0]
-    assert not any(os.path.exists(f) for f in batches)
+    assert pq.ParquetFile(merged).metadata.num_row_groups == 5  # 3+1 and 3+3+2, as written
+    assert list(temp.iterdir()) == []
     assert not os.path.exists(str(merged) + ".partial")
 
 
@@ -749,6 +758,61 @@ def test_score_and_report_flags_and_filters_the_decoy_channel(tmp_path, monkeypa
     filtered = pd.read_parquet(tmp_path.parent / "filtered_IDs.parquet")
     assert filtered["channel"].tolist() == [0, 0]
     assert "is_decoy_channel" in pd.read_parquet(tmp_path.parent / "outputs/all_IDs_filtered.parquet").columns
+
+
+def test_score_and_report_gives_the_channel_fdr_the_decoy_channel_fit(tmp_path, monkeypatch):
+    """With a decoy channel, MS1 quant runs twice: the run's quant (real channels
+    only) into the outputs, and a pass with the decoy channel fitted into the
+    channel FDR's IDs, so the decoy channel has MS1 evidence there."""
+    from src.mass_tags import available_tags
+    mass_tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
+    seqs = [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)]
+    dummy_file = tmp_path / "input.mzML"
+    dummy_file.write_text("dummy")
+    (tmp_path.parent / "outputs").mkdir(exist_ok=True)
+    fdc = pd.DataFrame({
+        "seq": seqs, "z": [2.0] * 3, "rt": [10.0] * 3, "mz": [500.0, 502.0, 504.0], "rt_error": [0.1] * 3,
+        "mz_error": [5] * 3, "gof_stats": [0.1] * 3, "scribe_scores": [1] * 3, "max_matched_residuals": [0.5] * 3,
+        "manhattan_distances": [5] * 3, "frac_lib_int": [1] * 3, "file_name": ["f"] * 3, "time_channel": [0] * 3,
+        "silac_channel": [np.nan] * 3, "is_decoy": [False] * 3, "stripped_seq": ["AAAA"] * 3, "__fdc_idx": [0, 1, 2],
+    })
+    fdc_list_cols = pl.DataFrame({"__fdc_idx": [0, 1, 2], "frag_errors": [[1.0, 2.0]] * 3,
+                                  "frag_mz": [[200.0, 300.0]] * 3, "frag_int": [[1.0, 2.0]] * 3})
+    batch = tmp_path / "decoylibsearch_coeffs_batch0.parquet"
+    pl.DataFrame({"seq": seqs, "z": [2.0] * 3, "coeff": [1.0] * 3, "rt": [10.0] * 3,
+                  "Ms1_spec_id": [1] * 3, "spec_id": [1] * 3}).write_parquet(batch)
+    dc = MainSearchRows(MainSearchFiles([str(batch)]), ["seq", "z", "coeff", "rt", "Ms1_spec_id", "spec_id"],
+                        ["seq", "z"])
+    monkeypatch.setattr("src.run_jmod.get_large_prec", lambda *args, **kwargs: (None, fdc, dc, fdc_list_cols))
+    monkeypatch.setattr("src.fdr.score_run._plex_set_scores",
+                        lambda rows, *args, **kwargs: (pd.Series(0.9, index=rows.index),
+                                                       pd.Series(0.001, index=rows.index)))
+    calls = []
+
+    def quant(dat, *args, with_decoy_channel=False, **kwargs):
+        calls.append(with_decoy_channel)
+        # the decoy channel has a fit only in the pass that fits it
+        p = [0.9, 0.8, 0.4 if with_decoy_channel else 0.0]
+        return dat.assign(plex_Area=100.0, plex_bg=5.0, plex_snr=20.0, plexfitMS1=1.0, plexfitMS1_p=p,
+                          plexfittrace_spec_all=None, plexfittrace_all=None, ms1_apex_scan=0)
+
+    seen = {}
+
+    def run_channel_fdr(ids, *args, **kwargs):
+        seen["ids"] = ids.copy()
+
+    monkeypatch.setattr("src.ms1_quant.ms1_quant", quant)
+    monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", run_channel_fdr)
+    monkeypatch.setattr("src.fdr.fdr_protein.compute_protein_FDR",
+                        lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0, protein="P12345"))
+
+    _score_and_report(monkeypatch, dummy_file, None, None, mass_tag=mass_tag)
+
+    assert calls == [False, True]
+    by_channel = dict(zip(seen["ids"]["channel"], seen["ids"]["plexfitMS1_p"]))
+    assert by_channel == {0: 0.9, 4: 0.8, 8: 0.4}
+    written = pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet")
+    assert dict(zip(written["channel"], written["plexfitMS1_p"])) == {0: 0.9, 4: 0.8, 8: 0.0}
 
 
 def test_score_and_report_plexset_scoring_reads_the_main_search_rows(tmp_path, monkeypatch):

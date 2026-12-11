@@ -403,6 +403,21 @@ class TestResolveModEdits:
         store, *_ = loadSpecLib(path, parse_mod_edits(None, ["dimethyl-lys,28.0313"]))
         assert list(store.mod_seq) == ["PEPCK"]
 
+    def test_a_cut_off_cache_is_parsed_again_and_replaced(self, tmp_path):
+        path = str(tmp_path / "lib.parquet")
+        pl.DataFrame({"ModifiedPeptide": ["PEPCK"], "StrippedPeptide": ["PEPCK"],
+                      "PrecursorCharge": [2], "PrecursorMz": [300.0], "Tr_recalibrated": [10.0],
+                      "FragmentType": ["y"], "FragmentNumber": [2], "FragmentCharge": [1],
+                      "FragmentLossType": ["noloss"], "FragmentMz": [250.0],
+                      "RelativeIntensity": [1.0]}).write_parquet(path)
+        store_file = path + "_store.npz"
+        SpectrumLibraryStore.from_parquet(path).save(store_file, path)
+        with open(store_file, "r+b") as f:
+            f.truncate(os.path.getsize(store_file) // 2)
+        store, *_ = loadSpecLib(path)
+        assert list(store.mod_seq) == ["PEPCK"]
+        assert list(SpectrumLibraryStore.load(store_file, path).mod_seq) == ["PEPCK"]
+
     def test_none_is_no_edits(self, restore_mods):
         assert not resolve_mod_edits(None, None)
 
@@ -485,10 +500,15 @@ class TestInspectLibrary:
         assert rows[("tag", "N-term")].status.startswith("tag")
 
     def test_the_binary_cache_gives_the_same_report(self, edgecases):
-        SpectrumLibraryStore.from_tsv(edgecases).save(edgecases + "_store.npz")
+        SpectrumLibraryStore.from_tsv(edgecases).save(edgecases + "_store.npz", edgecases)
         cached = inspect_library(edgecases)
         assert cached.source == "binary cache"
         assert cached.mods == inspect_library_from_file(edgecases).mods
+
+    def test_an_unreadable_cache_is_passed_over(self, edgecases):
+        with open(edgecases + "_store.npz", "wb") as f:
+            f.write(b"not a zip")
+        assert inspect_library(edgecases).source == "file"
 
     def test_no_tag_selected_is_a_problem(self, edgecases):
         assert any("no tag is selected" in p for p in inspect_library(edgecases).problems)

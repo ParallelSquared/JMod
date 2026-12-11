@@ -290,6 +290,19 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
+    # Local folder for files written and read back mid-run (src/utils/temp_dir.py).
+    # None: the system temporary folder
+    'temp_dir': {
+        'flags': ('--temp_dir',),
+        'default': None,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     'ms2_align': {
         'flags': ('--ms2_align',),
         'default': False,

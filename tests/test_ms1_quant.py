@@ -144,6 +144,38 @@ def test_ms1_quant_leaves_the_decoy_channel_out_of_the_fit(monkeypatch):
     assert seen["tag"].channel_names == ["0", "4"]
 
 
+def test_ms1_quant_with_the_decoy_channel_fits_it_like_the_rest(monkeypatch):
+    """The channel FDR's pass: the decoy channel's rows and channel both go into
+    the fit, so the null gets MS1 evidence of its own."""
+    from src import ms1_quant as quant
+    from src.mass_tags import available_tags
+    mass_tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
+    dat = pd.DataFrame({"seq": [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)], "z": 2.0,
+                        "channel": [0, 4, 8], "is_decoy": False, "is_decoy_channel": [False, False, True],
+                        "Qvalue": 0.001})
+    seen = {}
+
+    def fake_fit(spectra, fdc, dc, **kwargs):
+        seen["channels"], seen["tag"] = fdc["channel"].tolist(), kwargs["tag"]
+        return pd.DataFrame(index=fdc.index)
+
+    monkeypatch.setattr(quant.ms1_mod, "ms1_cor_channels", fake_fit)
+    monkeypatch.setattr(quant, "process_ms1_quant", lambda dat, *args, **kwargs: dat)
+    quant.ms1_quant(dat, None, None, mass_tag, None, None, 10e-6, 1.0, 0.01, with_decoy_channel=True)
+    assert seen["channels"] == [0, 4, 8]
+    assert seen["tag"].channel_names == ["0", "4", "8"]
+
+
+def test_the_decoy_channel_fit_must_be_on_the_quants_rows():
+    """ms1_fit_with_decoy_channel copies the second pass's MS1 columns row by
+    row, so the two quants have to be on the same rows in the same order."""
+    import pytest
+    from src.ms1_quant import ms1_fit_with_decoy_channel
+    ids = pd.DataFrame({"untag_prec": ["A_2", "A_2"], "channel": [0, 8], "silac_channel": np.nan})
+    with pytest.raises(ValueError, match="not the quant's"):
+        ms1_fit_with_decoy_channel(ids, ids.iloc[::-1], None)
+
+
 def test_the_quant_is_merged_by_precursor_channel_and_its_gaps_filled():
     """process_ms1_quant: each quantified row's values go to its own (untag_prec,
     channel, silac_channel), whatever order the quant came back in; a row not

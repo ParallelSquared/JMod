@@ -909,19 +909,22 @@ def _library_precursors(lib_file):
     (np.load reads only the members asked for); otherwise the file's precursor
     columns, read the way the parser reads them."""
     from src.models.spec_lib.library_store import (
-        STORE_VERSION, _LIBRARY_COLUMN_ALIASES, _LIBRARY_READERS, _STANDARD_RESIDUES,
+        check_store_cache, _LIBRARY_COLUMN_ALIASES, _LIBRARY_READERS, _STANDARD_RESIDUES,
     )
     store_file = lib_file + "_store.npz"
     if os.path.exists(store_file):
-        cache = np.load(store_file, allow_pickle=True)
-        if "store_version" in cache and int(cache["store_version"]) == STORE_VERSION:
-            frame = pl.DataFrame({
-                "mod_seq": pl.Series(cache["mod_seq"], dtype=pl.String),
-                "prec_z": cache["prec_z"].astype(np.float64),
-                "prec_mz": cache["prec_mz"].astype(np.float64),
-                "ion_mob": cache["ion_mob"].astype(np.float64),
-            })
+        try:
+            with np.load(store_file, allow_pickle=True) as cache:
+                check_store_cache(cache, store_file, lib_file)
+                frame = pl.DataFrame({
+                    "mod_seq": pl.Series(cache["mod_seq"], dtype=pl.String),
+                    "prec_z": cache["prec_z"].astype(np.float64),
+                    "prec_mz": cache["prec_mz"].astype(np.float64),
+                    "ion_mob": cache["ion_mob"].astype(np.float64),
+                })
             return frame, "binary cache"
+        except Exception:  # stale or unreadable (StaleStoreCacheError, BadZipFile, ...): read the file
+            pass
 
     reader = _LIBRARY_READERS.get(lib_file.rsplit(".")[-1].lower())
     if reader is None:
@@ -1070,7 +1073,7 @@ def loadSpecLib(lib_file, mod_edits=None):
     if os.path.exists(store_file):
         try:
             logger.info("Loading Library... from binary cache")
-            spec_lib = SpectrumLibraryStore.load(store_file)
+            spec_lib = SpectrumLibraryStore.load(store_file, lib_file)
         except StaleStoreCacheError as e:
             logger.info(f"Binary cache is stale, re-parsing library ({e})")
 
@@ -1084,7 +1087,10 @@ def loadSpecLib(lib_file, mod_edits=None):
             spec_lib = SpectrumLibraryStore.from_parquet(lib_file)
         else:
             raise ValueError(f"Unsupported spectral library format: .{lib_ext}")
-        spec_lib.save(store_file)
+        try:
+            spec_lib.save(store_file, lib_file)
+        except OSError as e:  # read-only folder, full disk: the cache only saves time
+            logger.info(f"Binary cache not written ({e})")
 
     if mod_edits is not None and mod_edits.named:
         # Also registers the masses under the library's spelling (--define_mod too)
