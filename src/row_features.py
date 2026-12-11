@@ -15,8 +15,8 @@
 """The per-row columns of a run's IDs (add_row_features), added to
 get_large_prec's kept rows before anything is scored: the sequence and
 precursor keys, the channel columns, and the features the scoring reads
-(the cross-channel medians, frac_shared_intensity, med_frag_error and the
-fragment-ion correlations)."""
+(the cross-channel medians and frac_shared_intensity, on runs with more
+than one channel; med_frag_error and the fragment-ion correlations)."""
 
 import re
 
@@ -26,6 +26,7 @@ import polars as pl
 from numba import njit
 
 from src import config
+from src.mass_tags import plex_channels
 from src.utils.parse_peptides import untag_sequences
 
 
@@ -179,14 +180,18 @@ def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, time
     channel_matches_counts_dict = {i:j for i,j in zip(channel_matches_counts.index,channel_matches_counts)}
     fdc["channels_matched"] = [channel_matches_counts_dict[i] for i in fdc["untag_prec"]]
 
-    # Use the helper function to add median-based features
-    metrics_to_process = ["gof_stats", "scribe_scores", "max_matched_residuals", "manhattan_distances"]
-    fdc = add_median_based_features(fdc, metrics_to_process)
-
-    # Compute frac_shared_intensity: fraction of library intensity from fragments shared across channels
-    fdc["frac_shared_intensity"] = _compute_frac_shared_intensity_from_polars(
-        fdc, fdc_list_cols, mz_tol=(config.args.ppm * 1e-6)
-    )
+    # Comparisons between a precursor's channels: its set medians (and each
+    # channel's difference from them) and frac_shared_intensity, the share of
+    # its library intensity in fragments shared across them.  With one channel
+    # (label-free, not timeplex, whose time channels count here) there is
+    # nothing to compare: the medians would be null and frac_shared_intensity
+    # its -1 placeholder on every row, so neither is computed
+    if plex_channels(mass_tag, SILAC) >= 2 or timeplex:
+        metrics_to_process = ["gof_stats", "scribe_scores", "max_matched_residuals", "manhattan_distances"]
+        fdc = add_median_based_features(fdc, metrics_to_process)
+        fdc["frac_shared_intensity"] = _compute_frac_shared_intensity_from_polars(
+            fdc, fdc_list_cols, mz_tol=(config.args.ppm * 1e-6)
+        )
 
     if timeplex:
         if mass_tag:

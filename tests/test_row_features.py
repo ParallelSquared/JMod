@@ -81,6 +81,22 @@ def test_a_label_free_timeplex_channel_is_the_time_channel(no_fragment_correlati
     assert not out["is_decoy_channel"].any() and out["silac_channel"].isna().all()
 
 
+def test_a_single_channel_run_has_no_channel_comparisons(no_fragment_correlations):
+    """Label-free: every precursor has one channel, so its set medians and
+    frac_shared_intensity would say nothing; not computed.  A multiplexed run
+    and a label-free timeplex one (its time channels) have them."""
+    from src.mass_tags import available_tags
+    compared = {"median_gof_stats", "diff_gof_stats_from_median", "frac_shared_intensity"}
+    fdc, list_cols = _kept_rows(["AAAAK", "CCCCK"])
+    out = add_row_features(fdc, list_cols, None, None, None, None, False, None, 0.01)
+    assert not compared & set(out.columns)
+    fdc, list_cols = _kept_rows(["AAAAK", "AAAAK"], [0.0, 1.0])
+    assert compared <= set(add_row_features(fdc, list_cols, None, None, None, None, True, None, 0.01).columns)
+    tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"])
+    fdc, list_cols = _kept_rows([f"(PSMtag_5plex-{c})AAAAK" for c in (0, 4)])
+    assert compared <= set(add_row_features(fdc, list_cols, None, None, tag, None, False, None, 0.01).columns)
+
+
 def test_the_silac_channel_is_read_off_the_label(no_fragment_correlations):
     from src.mass_tags import available_tags
     fdc, list_cols = _kept_rows(["AAAAK(K_6C13-0)", "AAAAK(K_6C13-6)"])
