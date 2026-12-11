@@ -1314,7 +1314,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                                                        rt_sigma=rt_sigma, im_scale=im_scale)
     ids = add_row_features(ids, list_cols, DIAspectra, spectrumLibrary, mass_tag, SILAC, timeplex,
                            elution_fwhm, im_tol)
-    ids = score_ids(ids, DIAspectra, scans, list_cols, mass_tag, SILAC, ratio, results_folder)
+    ids = score_ids(ids, DIAspectra, scans, mass_tag, SILAC, ratio, results_folder)
     ids, scans = quantify_ms1(ids, large_prec, scans, mass_tag, SILAC, DIAspectra, runState.opt_ms1_tol,
                               rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
     ids = channel_and_protein_fdr(ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, ratio,

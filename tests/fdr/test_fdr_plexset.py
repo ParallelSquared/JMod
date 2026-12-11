@@ -11,7 +11,6 @@ from src.fdr.fdr_plexset import (FEATURE_FILE, FIRST_MODEL_OUTPUTS, fit_plex_sco
 from src.fdr.model import MIN_DECOYS
 from src.fdr.report import (ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, SCORE_PLOT,
                                 plot_feature_distributions)
-from src.utils.frag_encoding import encode_frag_names
 
 
 def _rows(**columns):
@@ -272,85 +271,6 @@ class TestElutionFeatures:
         assert features["elution_height_at_set_apex_min"].to_list() == pytest.approx([2 / 9])
         assert features["elution_height_at_set_apex_max"].to_list() == pytest.approx([1.0])
 
-
-def _fragments(channels, library=None, errors=None, decoy_channel=None):
-    """One set A_2, N-terminally tagged ("(TAG-<n>)PEPTIDER": every b ion
-    carries the tag, no y ion does), and its apex fragments: {seq: (hyperscore,
-    {fragment name: observed intensity})}, the library's intensity of each
-    from *library* ({fragment name: intensity}; 1 by default), every
-    fragment's mass error from *errors* ({seq: error}; 0 by default), and
-    *decoy_channel* the seq of the decoy channel's row."""
-    library, errors = library or {}, errors or {}
-    seqs = list(channels)
-    rows = _rows(untag_prec=["A_2"] * len(seqs), seq=seqs, z=[2] * len(seqs),
-                 hyperscore=[h for h, _ in channels.values()], __fdc_idx=list(range(len(seqs))),
-                 is_decoy_channel=[seq == decoy_channel for seq in seqs])
-    list_cols = pl.DataFrame({
-        "__fdc_idx": list(range(len(seqs))),
-        "frag_names": [list(encode_frag_names(list(f))) for _, f in channels.values()],
-        "obs_int": [[float(v) for v in f.values()] for _, f in channels.values()],
-        "frag_int": [[float(library.get(name, 1.0)) for name in f] for _, f in channels.values()],
-        "frag_errors": [[float(errors.get(seq, 0.0))] * len(f) for seq, (_, f) in channels.items()],
-    }, schema={"__fdc_idx": pl.Int64, "frag_names": pl.List(pl.Int32), "obs_int": pl.List(pl.Float64),
-               "frag_int": pl.List(pl.Float64), "frag_errors": pl.List(pl.Float64)})
-    return set_features(rows, list_cols=list_cols, label_name="TAG")
-
-
-@pytest.mark.usefixtures("rank_arrays")
-class TestFragmentFeatures:
-    """Each channel's channel-specific fragments at its apex, against the others'."""
-
-    def test_channels_that_fragment_alike_correlate(self):
-        # the b ions scale together; the y ions (shared: the same peak in every
-        # channel) disagree, and are not counted
-        features = _fragments({
-            "(TAG-0)PEPTIDER": (9.0, {"b2_1": 10, "b3_1": 100, "b4_1": 1000, "y3_1": 5, "y4_1": 5}),
-            "(TAG-4)PEPTIDER": (5.0, {"b2_1": 20, "b3_1": 200, "b4_1": 2000, "y3_1": 50, "y4_1": 1}),
-        })
-        assert features["frag_corr_median"].to_list() == pytest.approx([1.0])
-        assert features["frag_corr_to_best_rank2"].to_list() == pytest.approx([1.0])
-        assert features["frag_overlap_median"].to_list() == [1.0]
-        assert features["frag_n_specific_min"].to_list() == [3.0]
-
-    def test_the_library_pattern_alone_is_not_agreement(self):
-        # both follow the library's 10x steps, so the raw intensities correlate;
-        # their departures from it are opposite
-        library = {"b2_1": 10, "b3_1": 100, "b4_1": 1000, "b5_1": 10000}
-        features = _fragments({
-            "(TAG-0)PEPTIDER": (9.0, {n: v * f for (n, v), f in zip(library.items(), [1, 2, 1, 2])}),
-            "(TAG-4)PEPTIDER": (5.0, {n: v * f for (n, v), f in zip(library.items(), [2, 1, 2, 1])}),
-        }, library)
-        assert features["frag_corr_median"].to_list()[0] > 0.95
-        assert features["frag_resid_corr_median"].to_list() == pytest.approx([-1.0])
-        assert features["frag_resid_corr_to_best_rank2"].to_list() == pytest.approx([-1.0])
-
-    def test_mass_errors_agree_across_channels(self):
-        fragments = {"b2_1": 10, "b3_1": 100, "b4_1": 1000, "y3_1": 5}
-        features = _fragments({"(TAG-0)PEPTIDER": (9.0, fragments), "(TAG-4)PEPTIDER": (5.0, fragments),
-                               "(TAG-8)PEPTIDER": (2.0, fragments)},
-                              errors={"(TAG-0)PEPTIDER": 2e-6, "(TAG-4)PEPTIDER": 5e-6, "(TAG-8)PEPTIDER": 3e-6})
-        assert features["frag_error_range"].to_list() == pytest.approx([3e-6])
-        assert features["frag_error_from_best_max"].to_list() == pytest.approx([3e-6])
-        assert features["frag_error_from_best_min"].to_list() == pytest.approx([1e-6])
-
-    def test_the_decoy_channel_is_not_compared(self):
-        fragments = {"b2_1": 10, "b3_1": 100, "b4_1": 1000}
-        features = _fragments({"(TAG-0)PEPTIDER": (9.0, fragments), "(TAG-4)PEPTIDER": (5.0, fragments),
-                               "(TAG-8)PEPTIDER": (7.0, {"b2_1": 1000, "b3_1": 100, "b4_1": 10})},
-                              errors={"(TAG-8)PEPTIDER": 4e-6}, decoy_channel="(TAG-8)PEPTIDER")
-        # the real channels agree, untouched by it
-        assert features["frag_corr_median"].to_list() == pytest.approx([1.0])
-        assert features["frag_n_specific_max"].to_list() == [3.0]
-        assert features["frag_error_range"].to_list() == [0.0]
-        assert not [c for c in features.columns if c.startswith("decoy_channel")]
-
-    def test_too_few_shared_fragments_to_correlate_still_overlap(self):
-        features = _fragments({
-            "(TAG-0)PEPTIDER": (9.0, {"b2_1": 10, "b3_1": 100, "b4_1": 1000}),
-            "(TAG-4)PEPTIDER": (5.0, {"b2_1": 20, "b3_1": 200, "b5_1": 7}),
-        })
-        assert features["frag_corr_median"].to_list() == [None]
-        assert features["frag_overlap_to_best_rank2"].to_list() == pytest.approx([0.5])
 
 def _separable_sets(n_targets=300, n_decoys=200, seed=0):
     """Three-channel sets: targets whose channels agree (one RT) and match

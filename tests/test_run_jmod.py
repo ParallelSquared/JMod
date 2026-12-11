@@ -795,7 +795,7 @@ def test_score_and_report_plexset_scoring_reads_the_main_search_rows(tmp_path, m
     seen = {}
 
     def scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, scan_coeffs=None,
-                scan_cycles=None, list_cols=None, label_name=None):
+                scan_cycles=None):
         seen["scan_coeffs"] = scan_coeffs
         seen["features"] = fdr_plexset.set_features(rows, scan_coeffs, scan_cycles)
         return pd.Series(0.9, index=rows.index), pd.Series(0.001, index=rows.index)

@@ -24,27 +24,23 @@ from src.utils.logger import logger
 from src.mass_tags import plex_channels
 
 
-def _plex_set_scores(fdx, spectra, dc, fdc_list_cols, mass_tag, SILAC, target_decoy_ratio, results_folder):
+def _plex_set_scores(fdx, spectra, dc, target_decoy_ratio, results_folder):
     """(PredVal, Qvalue) of every row of *fdx*, its plex set's, by the plex-set
-    model (fdr_plexset.run_plex_scoring), with its elution and fragment
-    features: the run's per-scan coefficients (*dc*, get_large_prec's
-    MainSearchRows, read here for fdx's precursors) on its DIA cycles, and the
-    apex scans' fragments (*fdc_list_cols*), tagged by the mass tag or SILAC."""
+    model (fdr_plexset.run_plex_scoring), with its elution features: the
+    run's per-scan coefficients (*dc*, get_large_prec's MainSearchRows, read
+    here for fdx's precursors) on its DIA cycles."""
     from src.fdr.fdr_channel import ms2_cycles
     from src.fdr.fdr_plexset import run_plex_scoring
     scan_cycles = ms2_cycles([spectrum.scan_num for spectrum in spectra.ms2scans],
                              [spectrum.ms1window for spectrum in spectra.ms2scans])
-    # the label whose sites make a fragment channel-specific
-    label = mass_tag if mass_tag is not None else SILAC
     # dc is a reader, not a frame: every scan of every scored precursor --
     # targets, decoys and the decoy channel, which the model compares
     scan_coeffs = dc.frame_for(fdx)
     return run_plex_scoring(fdx, target_decoy_ratio, results_folder, config.fdr_threshold,
-                            scan_coeffs=scan_coeffs, scan_cycles=scan_cycles, list_cols=fdc_list_cols,
-                            label_name=label.name if label is not None else None)
+                            scan_coeffs=scan_coeffs, scan_cycles=scan_cycles)
 
 
-def score_ids(fdc, spectra, dc, fdc_list_cols, mass_tag, SILAC, target_decoy_ratio, results_folder):
+def score_ids(fdc, spectra, dc, mass_tag, SILAC, target_decoy_ratio, results_folder):
     """*fdc* (the run's IDs, add_row_features') with PredVal and Qvalue."""
     # The run's score and q-value, PredVal and Qvalue, which everything
     # downstream reads.  Multiplexed (2 or more channels: plex_channels) each
@@ -55,7 +51,7 @@ def score_ids(fdc, spectra, dc, fdc_list_cols, mass_tag, SILAC, target_decoy_rat
         logger.info(f"Scoring plex sets ({n_channels} channels)")
         fdx = fdc.reset_index(drop=True)
         fdx["PredVal"], fdx["Qvalue"] = _plex_set_scores(
-            fdx, spectra, dc, fdc_list_cols, mass_tag, SILAC, target_decoy_ratio, results_folder)
+            fdx, spectra, dc, target_decoy_ratio, results_folder)
     else:
         logger.info("Scoring precursors (1 channel)")
         fdx = score_precursors(fdc.reset_index(drop=True), target_decoy_ratio, config.score_model,

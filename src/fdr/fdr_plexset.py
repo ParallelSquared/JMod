@@ -100,7 +100,7 @@ SET_CONSTANTS = ["z", "pep_len", "mz", "predicted_rt", "predicted_im"]
 # itself, and hundreds of sparse rank columns give it more noise to fit.  No
 # mean: with a set's channels agreeing it is the median, and with one near
 # empty the median is the steadier of the two; the channels' agreement is in
-# min and max (and the elution and fragment comparisons), not a second centre
+# min and max (and the elution comparisons), not a second centre
 SUMMARIES = ["median", "min", "max"]
 # Which end of each measurement is the better match, by its definition (not
 # measured on a run): "max" for similarities, correlations, counts, matched
@@ -149,13 +149,9 @@ RANK_ARRAYS = False
 # the channels of a false set are independent draws.  A correlation needs at
 # least this many cycles in the set's traces, and two traces that vary
 ELUTION_MIN_CYCLES = 3
-# Summaries over the set's channels, or pairs of them, of the elution and
-# fragment comparisons (no mean, as SUMMARIES)
+# Summaries over the set's channels, or pairs of them, of the elution
+# comparisons (no mean, as SUMMARIES)
 ELUTION_SUMMARIES = ["median", "min", "max"]
-# Cross-channel fragments (fragment_features): a correlation between two
-# channels' channel-specific fragment intensities needs this many fragments
-# both matched
-FRAGMENT_MIN_COMMON = 3
 
 # The model's XGBoost, shallower than the precursor scoring's (depth 10).  At
 # 500 rounds, depths 6, 8 and 10 gave the same IDs at matched entrapment FDP on
@@ -207,7 +203,7 @@ def summaries_of(measurement):
     return [s for s in SUMMARIES if s not in ("min", "max") or s == better]
 
 
-def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label_name=None):
+def set_features(rows, scan_coeffs=None, scan_cycles=None):
     """One row per plex set of *rows* (pandas, one row per precursor-channel),
     sorted by "__set" (the set's number, from its set_keys): its
     _ID_COLUMNS, n_channels, n_channels_ms1 (those with an MS1 peak: an
@@ -215,9 +211,7 @@ def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label
     and (RANK_ARRAYS) its value in each channel by rank (RANK_BY), but the
     SET_CONSTANTS, once each, and the AGREEMENT features.  With *scan_coeffs* (the
     search's per-scan coefficients) and *scan_cycles* (fdr_channel.ms2_cycles'
-    table), the elution_features; with *list_cols* (the apex scans' matched
-    fragments, by __fdc_idx) and *label_name* (the mass tag or SILAC label on
-    the sequences), the fragment_features.
+    table), the elution_features.
 
     The decoy channel's rows are left out (a set seen only in it has no
     row)."""
@@ -272,9 +266,6 @@ def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label
     )
     if scan_coeffs is not None:
         features = features.join(elution_features(df, scan_coeffs, scan_cycles, n_ranks),
-                                 on="__set", how="left")
-    if list_cols is not None and label_name is not None:
-        features = features.join(fragment_features(df, list_cols, label_name, n_ranks),
                                  on="__set", how="left")
     if RANK_ARRAYS:
         # each measurement channel by channel, side by side
@@ -466,113 +457,6 @@ def elution_features(ranked, scan_coeffs, scan_cycles, n_ranks):
     return _frame(sets[starts], out, ranked)
 
 
-def fragment_features(ranked, list_cols, label_name, n_ranks):
-    """Cross-channel fragment agreement at the apex, one row per set (__set).
-    *ranked* holds the real channels, ranks 1 to *n_ranks*.
-
-    Each channel's matched fragments at its apex scan (list_cols: frag_names,
-    obs_int, frag_int, frag_errors), only the channel-specific ones: those
-    that span a tag site, so their m/z moves from channel to channel
-    (fdr_channel.channel_specific_mask, sites read off the searched sequence,
-    fdr_channel.tag_sites).  The rest have the same m/z in every channel, so
-    every channel matches the same peak and agrees with the others trivially.
-    A fragment of one channel stands for the same fragment of another when its
-    identity (ion type, index, charge, loss, isotope: the frag code) is the
-    same.
-
-      - frag_corr_<summary>: the ELUTION_SUMMARIES, over every pair of
-        channels, of the Pearson r of the log intensities of the fragments both
-        matched (at least FRAGMENT_MIN_COMMON).  Corresponding fragments sit at
-        nearly the same m/z, and intensity depends on where in the spectrum a
-        peak is, so even a false set's channels correlate (a median of 0.83 on
-        a 5-plex run, against 0.90 for real sets)
-      - frag_resid_corr_<summary>: the same r of log(observed / library
-        intensity).  It runs the other way (0.88 for false sets, 0.81 for real
-        ones): where the observed intensities do not follow the library, the
-        residuals are the library's pattern turned over, and every channel
-        shares it
-      - frag_overlap_<summary>: the same of the share of the channel-specific
-        fragments either matched that both did
-      - frag_error_range: the spread over the channels of their signed median
-        fragment mass error.  Real channels of one peptide share the run's
-        calibration; a false match's errors are anywhere within the tolerance
-      - per channel against the first-ranked one: frag_corr_to_best,
-        frag_resid_corr_to_best, frag_overlap_to_best and frag_error_from_best
-        (the difference in median error), as their ELUTION_SUMMARIES and, with
-        RANK_ARRAYS, by rank
-      - frag_n_specific_<summary>: each channel's channel-specific fragments
-        matched
-    """
-    from src.fdr.fdr_channel import channel_specific_mask, first_of_each, tag_sites
-    frags = (ranked.select("__set", "_rank", "seq", "__fdc_idx")
-             .join(list_cols.select("__fdc_idx", "frag_names", "obs_int", "frag_int", "frag_errors"),
-                   on="__fdc_idx", how="left", maintain_order="left")
-             .sort("__set", "_rank"))
-    sets = frags["__set"].to_numpy()
-    starts, ends = _blocks(sets)
-    n_sets = starts.size
-    ranks = frags["_rank"].to_numpy().astype(np.int64) - 1
-
-    # each row's channel-specific fragments: {code: (log observed, log
-    # library)}, and their median mass error
-    specific, median_error = [], []
-    for seq, codes, obs, lib, err in zip(frags["seq"], frags["frag_names"], frags["obs_int"],
-                                         frags["frag_int"], frags["frag_errors"]):
-        sites, n_tags, n_residues = tag_sites(seq, label_name)
-        if codes is None or n_tags == 0 or len(codes) == 0:
-            specific.append({})
-            median_error.append(np.nan)
-            continue
-        codes, values, _ = first_of_each(np.asarray(codes, dtype=np.int32),
-                                         np.column_stack([np.asarray(obs, dtype=float), np.asarray(lib, dtype=float),
-                                                          np.asarray(err, dtype=float)]))
-        keep = (channel_specific_mask(codes, n_residues, sites[0], sites[-1])
-                & (values[:, 0] > 0) & (values[:, 1] > 0))
-        specific.append(dict(zip(codes[keep].tolist(), np.log(values[keep, :2]).tolist())))
-        median_error.append(float(np.median(values[keep, 2])) if keep.any() else np.nan)
-
-    def compare(a, b):
-        """(r of the log intensities, r of their residuals from the library,
-        the overlap) of two channels' fragments."""
-        common = sorted(a.keys() & b.keys())
-        either = len(a.keys() | b.keys())
-        overlap = len(common) / either if either else np.nan
-        if len(common) < FRAGMENT_MIN_COMMON:
-            return np.nan, np.nan, overlap
-        x, y = np.array([a[c] for c in common]), np.array([b[c] for c in common])
-        return _correlation(x[:, 0], y[:, 0]), _correlation(x[:, 0] - x[:, 1], y[:, 0] - y[:, 1]), overlap
-
-    compared = ("corr_to_best", "resid_corr_to_best", "overlap_to_best", "error_from_best")
-    out = {**{f"frag_{name}_{stat}": np.full(n_sets, np.nan)
-              for name in ("corr", "resid_corr", "overlap") for stat in ELUTION_SUMMARIES},
-           "frag_error_range": np.full(n_sets, np.nan)}
-    per_channel = {name: np.full((n_sets, n_ranks), np.nan) for name in (*compared, "n_specific")}
-    for k, (start, end) in enumerate(zip(starts, ends)):
-        channel = {ranks[i]: specific[i] for i in range(start, end)}
-        error = {ranks[i]: median_error[i] for i in range(start, end)}
-        order = sorted(channel)
-        for r in order:
-            per_channel["n_specific"][k, r] = len(channel[r])
-        errors = np.array([error[r] for r in order], dtype=float)
-        if np.isfinite(errors).sum() > 1:
-            out["frag_error_range"][k] = np.nanmax(errors) - np.nanmin(errors)
-        pairs = [compare(channel[a], channel[b]) for n, a in enumerate(order) for b in order[n + 1:]]
-        if pairs:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)
-                for name, values in zip(("corr", "resid_corr", "overlap"), np.array(pairs, dtype=float).T):
-                    for stat in ELUTION_SUMMARIES:
-                        out[f"frag_{name}_{stat}"][k] = getattr(np, f"nan{stat}")(values)
-        if 0 not in channel:
-            continue
-        for r in order[1:]:
-            values = (*compare(channel[0], channel[r]), abs(error[r] - error[0]))
-            for name, value in zip(compared, values):
-                per_channel[name][k, r] = value
-    for name, values in per_channel.items():
-        _summarise(out, f"frag_{name}", values, 2 if name.endswith("best") else 1)
-    return _frame(sets[starts], out, ranked)
-
 def model_columns(features):
     """The columns of the plex-set feature table the model is fitted on."""
     return [c for c in features.columns if c not in ["__set", *_ID_COLUMNS, *SCORE_COLUMNS]]
@@ -610,14 +494,13 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None):
 
 
 def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, scan_coeffs=None,
-                     scan_cycles=None, list_cols=None, label_name=None):
+                     scan_cycles=None):
     """The plex-set scoring for one run, into <results_folder>/scoring/:
     FEATURE_FILE (the feature table, with PredVal and Qvalue) and the scoring
     report (report.write_scoring_report).
 
     *rows* is the run's precursor-channels (pandas); *scan_coeffs* and *scan_cycles*, when
-    given, add the elution features, and *list_cols* and *label_name* the
-    fragment features (set_features).  Returns (PredVal, Qvalue), two
+    given, add the elution features (set_features).  Returns (PredVal, Qvalue), two
     Series aligned with *rows*: every row gets its set's, the decoy channel's
     rows too; NaN for a set seen only in the decoy channel, and everywhere when
     nothing was fitted.
@@ -625,7 +508,7 @@ def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, sc
     logger.info("")
     logger.info("Plex-Set Scoring")
     group = rows.groupby(set_keys(rows.columns), sort=False).ngroup().to_numpy()
-    features = set_features(rows, scan_coeffs, scan_cycles, list_cols, label_name)
+    features = set_features(rows, scan_coeffs, scan_cycles)
     from src.fdr.report import FOLDER, write_scoring_report
     folder = os.path.join(results_folder, FOLDER)
     os.makedirs(folder, exist_ok=True)
