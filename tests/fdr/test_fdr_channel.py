@@ -13,7 +13,6 @@ from src.fdr.fdr_channel import (FEATURE_FILE, FEATURE_FOLDER, FEATURE_IMPORTANC
                              read_feature_importance, run_channel_fdr, tag_sites, write_feature_importance, _CARRIED_FEATURES,
                              _row_features)
 from src.fdr.model import MIN_DECOYS, N_ITERATIONS, estimate_pep, model_matrix, target_decoy_qvalues
-from src.fdr.fdr_protein import protein_channel_qvalues
 from src.mass_tags import available_tags
 from src.models.spec_lib.library_store import SpectrumLibraryStore
 from src.utils.frag_encoding import encode_frag_names
@@ -860,39 +859,6 @@ class TestFit:
         features = _fit_run().filter(~pl.col("is_decoy_channel"))
         assert fit_channel_fdr(features, ["signal", "noise"]) is None
         assert any("No Channel_Qvalue" in r.getMessage() for r in app_log)
-
-
-class TestProteinChannelQvalues:
-    """Whether a protein is in a channel: its best precursor in the channel,
-    each real channel ranked against the decoy channel."""
-
-    @staticmethod
-    def _features():
-        # P1 has two precursors in channel 0: its best, 0.9, counts
-        return pl.DataFrame({
-            "protein": ["P1", "P1", "P1", "P1", "P2", "P2", "P2"],
-            "channel": [0.0, 0.0, 4.0, 20.0, 0.0, 4.0, 20.0],
-            "is_decoy_channel": [False, False, False, True, False, False, True],
-            "ChannelScore": [0.2, 0.9, 0.1, 0.5, 0.8, 0.7, 0.3]})
-
-    def _ids(self):
-        return pd.DataFrame({"protein": ["P1", "P1", "P2", "P1", "P1", "P3"],
-                             "channel": [0, 4, 4, 20, 0, 0],
-                             "is_decoy": [False, False, False, False, True, False]},
-                            index=[10, 11, 12, 13, 14, 15])
-
-    def test_each_channel_against_the_decoy_channel(self):
-        q = protein_channel_qvalues(self._ids(), self._features())
-        assert list(q.index) == [10, 11, 12, 13, 14, 15]
-        # channel 0: P1 0.9 T, P2 0.8 T, then the decoy channel's 0.5, 0.3: 1/2 for both
-        # channel 4: P2 0.7 T, 0.5 D, 0.3 D, P1 0.1 T: 1/1, 2/1, 3/1, 3/2, the lowest from below
-        assert q.iloc[:3].tolist() == pytest.approx([0.5, 1.5, 1.0])
-        # the decoy channel, a library decoy (its target's protein name), a protein not scored
-        assert np.isnan(q.iloc[3]) and np.isnan(q.iloc[4]) and np.isnan(q.iloc[5])
-
-    def test_nothing_fitted(self):
-        assert protein_channel_qvalues(self._ids(), None).isna().all()
-        assert protein_channel_qvalues(self._ids(), self._features().drop("ChannelScore")).isna().all()
 
 
 class TestChannelQvalues:

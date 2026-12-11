@@ -650,7 +650,7 @@ def test_score_and_report_creates_output_files(tmp_path, monkeypatch):
                                                                plexfittrace_spec_all=[None, None],
                                                                plexfittrace_all=[None, None], ms1_apex_scan=[0, 0]))
 
-    monkeypatch.setattr("src.fdr.score_run.compute_protein_FDR",
+    monkeypatch.setattr("src.fdr.fdr_protein.compute_protein_FDR",
                         lambda df, results_folder=None, **kwargs: df.assign(
                             Protein_Qvalue=1.0,
                             protein="P12345"
@@ -738,7 +738,7 @@ def test_score_and_report_flags_and_filters_the_decoy_channel(tmp_path, monkeypa
                                                                plexfittrace_all=None, ms1_apex_scan=0))
     # The channel FDR needs spectra; not what this tests
     monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", lambda *args, **kwargs: None)
-    monkeypatch.setattr("src.fdr.score_run.compute_protein_FDR",
+    monkeypatch.setattr("src.fdr.fdr_protein.compute_protein_FDR",
                         lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0,
                                                                             protein="P12345"))
 
@@ -806,7 +806,7 @@ def test_score_and_report_plexset_scoring_reads_the_main_search_rows(tmp_path, m
                                                                plexfitMS1_p=0.9, plexfittrace_spec_all=None,
                                                                plexfittrace_all=None, ms1_apex_scan=0))
     monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", lambda *args, **kwargs: None)
-    monkeypatch.setattr("src.fdr.score_run.compute_protein_FDR",
+    monkeypatch.setattr("src.fdr.fdr_protein.compute_protein_FDR",
                         lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0, protein="P12345"))
 
     _score_and_report(monkeypatch, dummy_file, spectra, None, mass_tag=mass_tag)

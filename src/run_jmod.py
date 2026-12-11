@@ -44,7 +44,8 @@ from src.utils.io.write_results import report_id_counts, write_results
 from src import iso_functions as iso_f
 from src.mass_tags import tag_library, available_tags, set_config_tag, resolve_decoy_channel
 from src.row_features import add_row_features
-from src.fdr.score_run import channel_and_protein_fdr, score_ids
+from src.fdr.fdr_protein import protein_fdr
+from src.fdr.score_run import channel_fdr, score_ids
 from src.ms1_quant import add_ms1_quality, quantify_ms1
 from src.utils.gui_utils import load_settings, save_settings
 from src.models.run_state import RunState
@@ -1300,8 +1301,8 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     *runState*.  Each step is its own module's: the apex scans
     (get_large_prec), the per-row columns (row_features), the run-level score
     and q-value (fdr.score_run.score_ids), the MS1 quant (ms1_quant), the
-    channel and protein FDR (fdr.score_run.channel_and_protein_fdr), the
-    filtered IDs' MS1_quality (ms1_quant), the ID counts and the ID tables
+    channel FDR (fdr.score_run.channel_fdr), the protein FDR
+    (fdr.fdr_protein.protein_fdr), the filtered IDs' MS1_quality (ms1_quant), the ID counts and the ID tables
     (utils.io.write_results).
     """
     logger.info("")
@@ -1317,8 +1318,8 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     ids = score_ids(ids, DIAspectra, scans, mass_tag, SILAC, ratio, results_folder)
     ids, scans = quantify_ms1(ids, large_prec, scans, mass_tag, SILAC, DIAspectra, runState.opt_ms1_tol,
                               rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
-    ids = channel_and_protein_fdr(ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, ratio,
-                                  results_folder)
+    ids = channel_fdr(ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
+    ids = protein_fdr(ids, ratio)
     ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
     write_results(ids, list_cols, results_folder)

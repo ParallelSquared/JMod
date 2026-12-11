@@ -14,12 +14,11 @@
 
 """A run's scores and q-values, in the two steps around the MS1 quant:
 score_ids (PredVal and Qvalue, of each plex set or each precursor) before it,
-channel_and_protein_fdr (the channel FDR and the protein q-values) after, as
-the channel FDR reads the quant."""
+channel_fdr (Channel_Qvalue and ChannelScore) after, as the channel FDR reads
+the quant.  The protein q-values follow it (fdr_protein.protein_fdr)."""
 
 from src import config
 from src.fdr.fdr_precursor import score_precursors
-from src.fdr.fdr_protein import compute_protein_FDR
 from src.utils.logger import logger
 from src.mass_tags import plex_channels
 
@@ -61,28 +60,20 @@ def score_ids(fdc, spectra, dc, mass_tag, SILAC, target_decoy_ratio, results_fol
     return fdx
 
 
-def channel_and_protein_fdr(fdx_quant, fdc_list_cols, dc, spectra, library, mass_tag, target_decoy_ratio,
-                            results_folder):
-    """*fdx_quant* (the quantified IDs) with Channel_Qvalue and ChannelScore
-    (with a decoy channel), Protein_Qvalue, and Protein_Channel_Qvalue (with
-    a decoy channel).  *dc* is the main-search scans quantify_ms1 read."""
-    # Channel-level evidence, before the list columns are merged back: it reads
-    # the apex scan's fragments straight from polars, and needs ms1_quant's
-    # outputs, so it sits between the two
+def channel_fdr(fdx_quant, fdc_list_cols, dc, spectra, library, mass_tag, results_folder):
+    """*fdx_quant* (the quantified IDs) with Channel_Qvalue and ChannelScore, with
+    a decoy channel (fdr_channel.run_channel_fdr; otherwise unchanged): each
+    precursor-channel it scored gets its own, the decoy channel's a
+    ChannelScore and no Channel_Qvalue, every other row null.  Into every
+    output; nothing is filtered by it.  *dc* is the main-search scans
+    quantify_ms1 read."""
+    # Before the list columns are merged back: the channel features read the
+    # apex scan's fragments straight from polars, and ms1_quant's outputs
     from src.fdr.fdr_channel import channel_qvalues, run_channel_fdr
-    from src.fdr.fdr_protein import protein_channel_qvalues
     channel_features = run_channel_fdr(fdx_quant, fdc_list_cols, dc, spectra, library, mass_tag,
                                        results_folder, config.fdr_threshold,
                                        plots=config.args.channel_fdr_plots, workers=config.args.threads)
-    # Into every output; nothing is filtered by it.  Only with a decoy channel
     if channel_features is not None:
         fdx_quant["Channel_Qvalue"] = channel_qvalues(fdx_quant, channel_features)
         fdx_quant["ChannelScore"] = channel_qvalues(fdx_quant, channel_features, "ChannelScore")
-
-    # The proteins: in the run, then (with the channel FDR) in each channel.
-    # compute_protein_FDR's merge keeps the rows and their order
-    fdx_quant = compute_protein_FDR(fdx_quant, target_decoy_ratio=target_decoy_ratio)
-    if channel_features is not None:
-        logger.info("Computing Protein Channel FDR")
-        fdx_quant["Protein_Channel_Qvalue"] = protein_channel_qvalues(fdx_quant, channel_features)
     return fdx_quant
