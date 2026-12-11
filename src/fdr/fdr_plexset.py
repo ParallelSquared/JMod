@@ -102,6 +102,46 @@ SET_CONSTANTS = ["z", "pep_len", "mz", "predicted_rt", "predicted_im"]
 # empty the median is the steadier of the two; the channels' agreement is in
 # min and max (and the elution and fragment comparisons), not a second centre
 SUMMARIES = ["median", "min", "max"]
+# Which end of each measurement is the better match, by its definition (not
+# measured on a run): "max" for similarities, correlations, counts, matched
+# fractions and scores; "min" for residuals, distances, error sizes, angles
+# and roughness; None where neither end is (a signed error, or a property of
+# the spectrum or peptide rather than of the match).  Of min and max, a
+# measurement keeps only its better end, and with None neither: the set's best
+# channel and its centre, not its worst.  On a 5-plex entrapment run (422k
+# sets) that found as many original peptides at 1% entrapment FDP as all of
+# median, min and max (paired 50,464 against 50,295, combined 48,941 against
+# 48,990) with 211 features rather than 291, and on a 9-plex nPOP run (56k
+# sets) 6,971 sets at 1% FDR against 6,861; the worse ends had held under 2% of
+# the model's gain.  A measurement not here keeps all of SUMMARIES.  Its own
+# list, apart from the channel FDR's (fdr_channel._FROM_EXTREME)
+_CORRELATIONS = ["mean_frag_corr", "median_frag_corr", "max_frag_corr", "min_frag_corr",
+                 "mean_top3_frag_corr", "frac_corr_above_0p5", "mean_frag_mean_corr",
+                 *[f"top{i}_{kind}" for kind in ("frag_mean_corr", "frag_sum_corr", "pair_corr")
+                   for i in range(1, 11)]]
+BETTER_END = {
+    **dict.fromkeys(["hyperscore", "coeff", "apex_pc1", "num_lib", "b_counts", "y_counts", "longest_y_ions",
+                     "n_scans", "n_corr_frags", "frac_lib_int", "frac_dia_int", "frac_int_matched",
+                     "frac_int_matched_pred", "frac_int_matched_pred_sigcoeff", "frac_int_pred",
+                     "frac_int_uniq", "frac_int_uniq_pred", "spec_r2", "prec_r2", "prec_r2_uniq",
+                     # -log2 of the normalized distance: higher is the closer fit
+                     "manhattan_distances", "manhattan_distances_nearby_max",
+                     "fitted_spectral_contrasts",
+                     *_CORRELATIONS, *[f"im_{c}" for c in _CORRELATIONS],
+                     "mean_prec_frag_corr", "max_prec_frag_corr", "im_prec_frag_mean", "im_prec_frag_max",
+                     "cons_sum_frag_corr", "gau_sum_frag_corr"], "max"),
+    **dict.fromkeys(["scribe_scores", "scribe_scores_nearby_min", "gof_stats", "gof_stats_nearby_min",
+                     "max_matched_residuals", "max_matched_residuals_nearby_min", "max_unmatched_residuals",
+                     "med_frag_error", "mz_error", "sq_mz_error", "sq_rt_error", "ent_norm_angle",
+                     "resp_ent_norm_angle",
+                     # the squared second derivative of the elution: lower is smoother
+                     "smoothness"], "min"),
+    **dict.fromkeys(["rt_error", "im_error",                  # signed
+                     "tic",                                   # the spectrum's
+                     "frac_shared_intensity",                 # the peptide's fragments shared across channels
+                     "std_frag_corr", "im_std_frag_corr",     # a spread
+                     "n_corr_scans"], None),                  # the correlation window's size
+}
 RANK_ARRAYS = False
 # Cross-channel elution (elution_features): each channel's MS2 coefficient
 # trace over the DIA cycles, from the search's per-scan coefficients.  Real
@@ -157,11 +197,21 @@ def placeholder_rules(columns):
             if c in columns and set(mask.meta.root_names()) <= set(columns)}
 
 
+def summaries_of(measurement):
+    """The SUMMARIES *measurement* is summarised by over a set: of min and max,
+    only its BETTER_END, and neither where it has none; all of them for a
+    measurement not in BETTER_END."""
+    if measurement not in BETTER_END:
+        return SUMMARIES
+    better = BETTER_END[measurement]
+    return [s for s in SUMMARIES if s not in ("min", "max") or s == better]
+
+
 def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label_name=None):
     """One row per plex set of *rows* (pandas, one row per precursor-channel),
     sorted by "__set" (the set's number, from its set_keys): its
     _ID_COLUMNS, n_channels, n_channels_ms1 (those with an MS1 peak: an
-    mz_error), for every channel_columns measurement its SUMMARIES over the set
+    mz_error), for every channel_columns measurement its summaries_of over the set
     and (RANK_ARRAYS) its value in each channel by rank (RANK_BY), but the
     SET_CONSTANTS, once each, and the AGREEMENT features.  With *scan_coeffs* (the
     search's per-scan coefficients) and *scan_cycles* (fdr_channel.ms2_cycles'
@@ -214,7 +264,8 @@ def set_features(rows, scan_coeffs=None, scan_cycles=None, list_cols=None, label
         pl.len().alias("n_channels"),
         *([pl.col("mz_error").is_not_null().sum().alias("n_channels_ms1")] if "mz_error" in df.columns else []),
         *[pl.col(c).median() for c in constants],
-        *[getattr(pl.col(c), stat)().alias(f"{c}_{stat}") for stat in SUMMARIES for c in summarised],
+        *[getattr(pl.col(c), stat)().alias(f"{c}_{stat}") for stat in SUMMARIES for c in summarised
+          if stat in summaries_of(c)],
         *[pl.when(many).then(pl.col(c).max() - pl.col(c).min()).alias(f"{c}_range") for c in agreement],
         *[getattr(pl.col(f"{c}_from_best").filter(others), stat)().alias(f"{c}_from_best_{stat}")
           for stat in SUMMARIES for c in agreement],

@@ -59,28 +59,48 @@ class TestSetFeatures:
         assert features["hyperscore_max"].to_list() == [4.0]
 
     def test_the_decoy_channel_is_in_no_feature(self):
-        # A's decoy channel (hyperscore 1) is below both real channels: in the
-        # summaries it would be the minimum
-        rows = _rows(untag_prec=["A_2"] * 3, hyperscore=[9.0, 5.0, 1.0],
+        # A's decoy channel (gof_stats 0.1) fits better than both real channels:
+        # in the summaries it would be the minimum
+        rows = _rows(untag_prec=["A_2"] * 3, hyperscore=[9.0, 5.0, 1.0], gof_stats=[0.5, 0.9, 0.1],
                      is_decoy_channel=[False, False, True])
         features = set_features(rows)
         assert features["n_channels"].to_list() == [2]
-        assert features["hyperscore_min"].to_list() == [5.0]
+        assert features["gof_stats_min"].to_list() == [0.5]
         assert not [c for c in features.columns if c.startswith("decoy_channel")]
 
     def test_summaries_over_the_channels_and_no_rank_arrays_by_default(self):
         rows = _rows(untag_prec=["A_2"] * 3, hyperscore=[2.0, 9.0, 5.0], gof_stats=[0.2, 0.9, 0.4],
                      rt=[10.4, 10.0, 10.1])
         features = set_features(rows)
-        assert "gof_stats_mean" not in features.columns                       # median, min and max only
+        assert "gof_stats_mean" not in features.columns                       # no mean
         assert features["gof_stats_median"].to_list() == pytest.approx([0.4])
         assert features["gof_stats_min"].to_list() == pytest.approx([0.2])
-        assert features["gof_stats_max"].to_list() == pytest.approx([0.9])
         # the other channels' elution against the first-ranked one's (hyperscore 9)
         assert features["rt_from_best_max"].to_list() == pytest.approx([0.4])
         assert features["rt_from_best_min"].to_list() == pytest.approx([0.1])
         assert features["rt_range"].to_list() == pytest.approx([0.4])
         assert not [c for c in features.columns if "_rank" in c]
+
+    def test_the_median_and_the_better_end_only(self):
+        # hyperscore: higher is better; gof_stats: lower is better; rt_error:
+        # signed, neither end better; new_score: not in BETTER_END
+        rows = _rows(untag_prec=["A_2"] * 3, hyperscore=[2.0, 9.0, 5.0], gof_stats=[0.2, 0.9, 0.4],
+                     rt_error=[-0.2, 0.1, 0.3], new_score=[1.0, 3.0, 2.0])
+        columns = set(set_features(rows).columns)
+        assert {"hyperscore_median", "hyperscore_max"} <= columns and "hyperscore_min" not in columns
+        assert {"gof_stats_median", "gof_stats_min"} <= columns and "gof_stats_max" not in columns
+        assert "rt_error_median" in columns and not {"rt_error_min", "rt_error_max"} & columns
+        assert {"new_score_median", "new_score_min", "new_score_max"} <= columns
+
+    def test_every_measurement_jmod_writes_has_a_better_end_or_none(self):
+        """A new measurement left out of BETTER_END keeps both ends: say which
+        end of it is better, or that neither is."""
+        from src.fdr.fdr_precursor import NOT_FEATURES
+        from src.fragment_correlation import FEATURE_COLUMNS
+        from src.utils.io.read_output import _SCHEMA_SPEC
+        written = [name for name, dtype, _ in _SCHEMA_SPEC if dtype.is_numeric()] + list(FEATURE_COLUMNS)
+        not_summarised = set(NOT_FEATURES) | set(fdr_plexset.SET_CONSTANTS) | {"rt", "prec_im"}
+        assert [c for c in written if c not in not_summarised and c not in fdr_plexset.BETTER_END] == []
 
     @pytest.mark.usefixtures("rank_arrays")
     def test_rank_arrays_side_by_side_padded_with_null(self):
