@@ -124,6 +124,17 @@ class TestGaussian:
         assert np.allclose(y2, 2 * y1, rtol=1e-5)
 
 
+def test_fit_gaussian_narrow_peak_with_wide_outliers():
+    """A library made from this run: RT errors ~0.005 min, a few IDs minutes off.
+    Over the full range nearly everything lands in one bin, so it refits over the bulk."""
+    from src.rt_alignment import fit_gaussian
+    rng = np.random.default_rng(0)
+    data = np.concatenate([rng.normal(0, 0.005, 14000), rng.uniform(-15, 15, 150)])
+    _, mean, sd = fit_gaussian(data)
+    assert abs(mean) < 0.002
+    assert 0.003 < abs(sd) < 0.008
+
+
 class DummyLogger:
     """Simple no-op logger for testing."""
     def info(self, msg): 

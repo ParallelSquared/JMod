@@ -327,7 +327,7 @@ def gaussian(x, amplitude, mean, stddev):
 ## if there is a background uniform distribution, it will not fit the gaussian well
 # therefore we can subtract the min val in all bins fram all bins and then fit
 ### This seems to work for some data but need to robustly test
-def fit_gaussian(data,init_std=None,bin_n=50):
+def fit_gaussian(data,init_std=None,bin_n=50,hist_range=None):
     """
     Given a distribution of data points, try to fit a gaussian, then return the parameters that define it
 
@@ -339,6 +339,8 @@ def fit_gaussian(data,init_std=None,bin_n=50):
         Initial guess at the standard deviation of the gaussian. The default is None.
     bin_n : int, optional
         Number of bins used to fit the distribution. The default is 50.
+    hist_range : (float, float), optional
+        Range the bins span. The default is None, the data's full range.
 
     Returns
     -------
@@ -349,8 +351,23 @@ def fit_gaussian(data,init_std=None,bin_n=50):
     data = np.array(data)
     data = data[~np.isnan(data)]
     # Create a histogram
-    hist, bin_edges = np.histogram(data, bins=bin_n, density=True)
-    
+    hist, bin_edges = np.histogram(data, bins=bin_n, range=hist_range, density=True)
+
+    # Outliers can stretch the bins until nearly all the data falls in one (e.g. a library
+    # made from this run, so lib RT ~= RT): the fit then fails or lands anywhere. Bin the
+    # bulk of the data instead, median +- 10 robust SDs.
+    def refit_over_bulk():
+        median = np.median(data)
+        robust_sd = 1.4826 * np.median(np.abs(data - median))
+        if hist_range is not None or robust_sd == 0:
+            return None
+        return fit_gaussian(data, bin_n=bin_n, hist_range=(median - 10*robust_sd, median + 10*robust_sd))
+
+    if (hist * np.diff(bin_edges)).max() > 0.9:
+        fit_params = refit_over_bulk()
+        if fit_params is not None:
+            return fit_params
+
     ### Need to test
     # background = np.min(hist)
     # hist-=background
@@ -373,8 +390,13 @@ def fit_gaussian(data,init_std=None,bin_n=50):
         init_std = 2*np.subtract(*bin_edges[1::-1])
 
     # Use single-threaded execution for reproducibility
-    with threadpool_limits(limits=1):
-        fit_params, _ = curve_fit(gaussian, x_data, y_data, p0=[highest_peak_height, highest_peak_x, init_std])
+    try:
+        with threadpool_limits(limits=1):
+            fit_params, _ = curve_fit(gaussian, x_data, y_data, p0=[highest_peak_height, highest_peak_x, init_std])
+    except RuntimeError:
+        fit_params = refit_over_bulk()
+        if fit_params is None:
+            raise
 
     return fit_params#, background
 
