@@ -599,7 +599,8 @@ def _score_and_report(monkeypatch, search_file, spectra, library, mass_tag=None)
     monkeypatch.setattr(run_jmod, "merge_main_search", lambda *args: None)
     run_state = types.SimpleNamespace(results_folder=os.path.dirname(os.path.dirname(str(search_file))),
                                       opt_ms1_tol=20e-6, opt_rt_tol=1.0, opt_im_precision=0.01,
-                                      opt_im_accuracy=None, target_decoy_ratio=1.0)
+                                      opt_im_accuracy=None, target_decoy_ratio=1.0,
+                                      protein_target_decoy_ratio=1.0)
     run_jmod.score_and_report([str(search_file)], spectra, library, mass_tag, None, None, 1.0, run_state)
 
 
@@ -659,11 +660,10 @@ def test_score_and_report_creates_output_files(tmp_path, monkeypatch):
                                                                plexfittrace_spec_all=[None, None],
                                                                plexfittrace_all=[None, None], ms1_apex_scan=[0, 0]))
 
-    monkeypatch.setattr("src.fdr.fdr_protein.compute_protein_FDR",
-                        lambda df, results_folder=None, **kwargs: df.assign(
-                            Protein_Qvalue=1.0,
-                            protein="P12345"
-                        ))
+    monkeypatch.setattr("src.fdr.fdr_protein.assign_protein_groups",
+                        lambda df, *args: df.assign(protein="P12345", protein_group="P12345"))
+    monkeypatch.setattr("src.fdr.fdr_protein.protein_run_qvalues",
+                        lambda df, *args: pd.Series(1.0, index=df.index))
 
     _score_and_report(monkeypatch, dummy_file, spectra, library)
 
@@ -747,9 +747,10 @@ def test_score_and_report_flags_and_filters_the_decoy_channel(tmp_path, monkeypa
                                                                plexfittrace_all=None, ms1_apex_scan=0))
     # The channel FDR needs spectra; not what this tests
     monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", lambda *args, **kwargs: None)
-    monkeypatch.setattr("src.fdr.fdr_protein.compute_protein_FDR",
-                        lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0,
-                                                                            protein="P12345"))
+    monkeypatch.setattr("src.fdr.fdr_protein.assign_protein_groups",
+                        lambda df, *args: df.assign(protein="P12345", protein_group="P12345"))
+    monkeypatch.setattr("src.fdr.fdr_protein.protein_run_qvalues",
+                        lambda df, *args: pd.Series(1.0, index=df.index))
 
     _score_and_report(monkeypatch, dummy_file, None, None, mass_tag=mass_tag)
 
@@ -803,8 +804,10 @@ def test_score_and_report_gives_the_channel_fdr_the_decoy_channel_fit(tmp_path, 
 
     monkeypatch.setattr("src.ms1_quant.ms1_quant", quant)
     monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", run_channel_fdr)
-    monkeypatch.setattr("src.fdr.fdr_protein.compute_protein_FDR",
-                        lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0, protein="P12345"))
+    monkeypatch.setattr("src.fdr.fdr_protein.assign_protein_groups",
+                        lambda df, *args: df.assign(protein="P12345", protein_group="P12345"))
+    monkeypatch.setattr("src.fdr.fdr_protein.protein_run_qvalues",
+                        lambda df, *args: pd.Series(1.0, index=df.index))
 
     _score_and_report(monkeypatch, dummy_file, None, None, mass_tag=mass_tag)
 
@@ -870,8 +873,10 @@ def test_score_and_report_plexset_scoring_reads_the_main_search_rows(tmp_path, m
                                                                plexfitMS1_p=0.9, plexfittrace_spec_all=None,
                                                                plexfittrace_all=None, ms1_apex_scan=0))
     monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", lambda *args, **kwargs: None)
-    monkeypatch.setattr("src.fdr.fdr_protein.compute_protein_FDR",
-                        lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0, protein="P12345"))
+    monkeypatch.setattr("src.fdr.fdr_protein.assign_protein_groups",
+                        lambda df, *args: df.assign(protein="P12345", protein_group="P12345"))
+    monkeypatch.setattr("src.fdr.fdr_protein.protein_run_qvalues",
+                        lambda df, *args: pd.Series(1.0, index=df.index))
 
     _score_and_report(monkeypatch, dummy_file, spectra, None, mass_tag=mass_tag)
 
@@ -884,3 +889,34 @@ def test_score_and_report_plexset_scoring_reads_the_main_search_rows(tmp_path, m
     # the plex set's PredVal and Qvalue, in every channel; nothing else at the set level
     assert filtered["PredVal"].tolist() == [0.9, 0.9] and filtered["Qvalue"].tolist() == [0.001, 0.001]
     assert not {"PlexSetScore", "PlexSet_Qvalue", "untag_prec_Qvalue"} & set(filtered.columns)
+
+
+class TestCheckLibraryProteins:
+    """Protein inference needs the library's Protein.Ids; its protein groups
+    are a fallback, with a warning; neither fails."""
+
+    @staticmethod
+    def _store(**proteins):
+        from src.models.spec_lib.library_store import SpectrumLibraryStore
+        from src.utils.misc_functions import frag_to_peak
+        frags = {"y3_1": [350.2, 1.0], "b2_1": [200.1, 0.5]}
+        spectrum, ordered_frags = frag_to_peak(frags, return_frags=True)
+        return SpectrumLibraryStore.from_dict({("PEPK", 2.0): {
+            "mod_seq": "PEPK", "seq": "PEPK", "prec_mz": 300.0, "prec_z": 2.0, "iRT": 10.0,
+            "frags": frags, "spectrum": spectrum, "ordered_frags": ordered_frags, **proteins}})
+
+    def test_protein_ids(self, app_log):
+        from src import run_jmod
+        run_jmod.check_library_proteins(self._store(UniprotID="P1;P2", protein_group="P1"))
+        assert not [r for r in app_log if r.levelname == "WARNING"]
+
+    def test_protein_groups_with_a_warning(self, app_log):
+        from src import run_jmod
+        run_jmod.check_library_proteins(self._store(protein_group="P1"))
+        assert any("protein groups" in r.getMessage() for r in app_log if r.levelname == "WARNING")
+
+    def test_neither_fails(self):
+        from src import run_jmod
+        from src.utils.errors import JModError
+        with pytest.raises(JModError):
+            run_jmod.check_library_proteins(self._store())

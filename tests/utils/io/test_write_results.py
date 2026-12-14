@@ -15,7 +15,7 @@
 import numpy as np
 import pandas as pd
 
-from src.fdr.fdr_protein import compute_protein_FDR
+from src.fdr.fdr_protein import protein_fdr
 from src.utils.io.write_results import id_counts, id_table_lines, report_id_counts
 
 
@@ -82,7 +82,7 @@ def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
         "is_decoy": [False] * 4, "is_decoy_channel": [False, False, True, True],
         "protein": ["P1", "P2", "P1", "P2"], "untag_prec": ["p1", "p2", "p1", "p2"],
     })
-    report_id_counts(compute_protein_FDR(df, target_decoy_ratio=1.0), str(tmp_path))
+    report_id_counts(protein_fdr(df, target_decoy_ratio=1.0, fdr_threshold=0.01), str(tmp_path))
     # the precursors at Qvalue; too few proteins for a protein FDR
     assert [line.split() for line in (tmp_path / "Summary.txt").read_text().splitlines()] == [
         ["IDs", "at", "1%", "FDR,", "A"],
@@ -93,7 +93,7 @@ def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
 
 def test_the_log_has_the_run_level_ids_and_summary_the_channel_ones_too(tmp_path, app_log):
     df = pd.DataFrame({"file_name": "A", "channel": [0, 4], "silac_channel": np.nan, "is_decoy": False,
-                       "untag_prec": ["p0", "p1"], "protein": ["P0", "P1"],
+                       "untag_prec": ["p0", "p1"], "protein_group": ["P0", "P1"],
                        "Qvalue": [0.001, 0.001], "Channel_Qvalue": [0.001, 0.5],
                        "Protein_Qvalue": [0.001, 0.001], "Protein_Channel_Qvalue": [0.001, 0.5]})
     report_id_counts(df, str(tmp_path))
@@ -112,7 +112,7 @@ def _counted(file_name, channels, silac_channels=None):
                        "silac_channel": silac_channels if silac_channels is not None else [np.nan] * n,
                        "is_decoy": False, "Qvalue": 0.001,
                        "Protein_Qvalue": 0.001, "untag_prec": [f"p{i}" for i in range(n)],
-                       "protein": [f"P{i}" for i in range(n)]})
+                       "protein_group": [f"P{i}" for i in range(n)]})
     return df
 
 
@@ -137,7 +137,7 @@ def test_id_counts_run_and_channel_fdr_levels():
     # and the channel, P1 in the run but not the channel, P2 in the channel but
     # not the run
     df = pd.DataFrame({"file_name": "f", "channel": 0, "silac_channel": np.nan, "is_decoy": False,
-                       "untag_prec": ["p0", "p1", "p2"], "protein": ["P0", "P1", "P2"],
+                       "untag_prec": ["p0", "p1", "p2"], "protein_group": ["P0", "P1", "P2"],
                        "Qvalue": [0.001, 0.001, 0.001], "Channel_Qvalue": [0.001, 0.001, 0.5],
                        "Protein_Qvalue": [0.001, 0.001, 0.5], "Protein_Channel_Qvalue": [0.001, 0.5, 0.001]})
     table = id_counts(df)

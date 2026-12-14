@@ -138,8 +138,15 @@ rt_percentile = .95
 max_num_prelim_search = 1e5
 
 
-# protein_column = 'protein_name'
-protein_column = 'protein_group'
+# Each ID's protein: the library's Protein.Ids (UniprotID: from ProteinID,
+# UniprotID, Protein.Ids or ProteinId), every accession the precursor matches.
+# JMod always infers its own protein groups from it (fdr.fdr_protein.protein_groups);
+# a library's protein groups (ProteinGroup/Protein.Group) may already be
+# inferred, as a DIA-NN empirical library's are, and are only a fallback
+# (spectral_fitting.protein_column).
+# TODO: an option to skip inference and take the library's protein groups as
+# they are (as DIA-NN's --no-prot-inf), for libraries whose groups are wanted.
+protein_column = 'UniprotID'
 
 
 ### minimum ms1 tolerance; set to 0 to ignore

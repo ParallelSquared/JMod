@@ -46,7 +46,7 @@ from src.utils.io.write_results import report_id_counts, write_results
 from src import iso_functions as iso_f
 from src.mass_tags import tag_library, available_tags, set_config_tag, resolve_decoy_channel
 from src.row_features import add_row_features
-from src.fdr.fdr_protein import protein_fdr
+from src.fdr.fdr_protein import protein_fdr, protein_target_decoy_ratio
 from src.fdr.score_run import channel_fdr, score_ids
 from src.ms1_quant import add_ms1_quality, quantify_ms1
 from src.utils.gui_utils import load_settings, save_settings
@@ -878,6 +878,17 @@ def load_library(lib_file, mass_tag, mod_edits):
     return spectrumLibrary, library_tag_bool, source_channel
 
 
+def check_library_proteins(spectrumLibrary):
+    """Protein inference needs each entry's proteins: the library's
+    Protein.Ids, or else its protein groups, with a warning
+    (spectral_fitting.protein_column).  Raises when it has neither."""
+    proteins = protein_column(spectrumLibrary)
+    if proteins is None:
+        raise JModError("The library has no Protein.Ids or protein groups: protein inference needs one")
+    if proteins is spectrumLibrary.protein_group and config.protein_column != "protein_group":
+        logger.warning("No Protein.Ids in the library: using its protein groups, which look already inferred")
+
+
 def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel):
     """Build the frozen target + decoy search library from load_library's targets.
 
@@ -888,6 +899,8 @@ def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bo
     calibrate_library's return values.  Large non-iso libraries are
     memory-mapped in *memmap_dir*, in the local temp folder.
     """
+    check_library_proteins(spectrumLibrary)
+
     ######################################################
     #### Generate decoys (before tagging/isotopes so they apply to both)
     logger.info("Creating Decoy Library")
@@ -1020,6 +1033,8 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal
     - in_window: the entries some isolation window of this run can select;
       main_search leaves the rest out of the fragment index.
     - runState.target_decoy_ratio: targets over decoys among those entries.
+    - runState.protein_target_decoy_ratio: the protein FDR's, target over
+      decoy accessions among those entries' proteins.
 
     Timeplex searches the library once per time channel, so on that path the
     returned library is a new per-channel store, not the one passed in.
@@ -1113,6 +1128,15 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal
     runState.target_decoy_ratio = n_t / n_d if n_d else float('inf')
     logger.info(f"Searchable: {n_t} targets, {n_d} decoys "
                 f"(ratio={runState.target_decoy_ratio:.4f})")
+
+    # The protein FDR's ratio, over the same entries: the accessions of their
+    # proteins
+    proteins = protein_column(spectrumLibrary)
+    codes = proteins.codes[:n_entries]
+    target_proteins = [proteins.pool[c] for c in np.unique(codes[:n_targets][_in[:n_targets]])]
+    decoy_proteins = [proteins.pool[c] for c in np.unique(codes[n_targets:][_in[n_targets:]])]
+    runState.protein_target_decoy_ratio = protein_target_decoy_ratio(target_proteins, decoy_proteins)
+    logger.info(f"Searchable proteins: target/decoy ratio={runState.protein_target_decoy_ratio:.4f}")
 
     return search_library, rt_mz, in_window
 
@@ -1323,8 +1347,8 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     """Select apex scans, score and FDR-filter, quantify, and write the reports.
 
     *decoylib_search_path* is the main search's batch parquets, read as one
-    table; the run's fitted tolerances and target/decoy ratio come from
-    *runState*.  Each step is its own module's: the apex scans
+    table; the run's fitted tolerances and target/decoy ratios (precursor and
+    protein) come from *runState*.  Each step is its own module's: the apex scans
     (get_large_prec), the per-row columns (row_features), the run-level score
     and q-value (fdr.score_run.score_ids), the MS1 quant (ms1_quant), the
     channel FDR (fdr.score_run.channel_fdr), the protein FDR
@@ -1346,7 +1370,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
     del channel_ids
-    ids = protein_fdr(ids, ratio)
+    ids = protein_fdr(ids, runState.protein_target_decoy_ratio, config.fdr_threshold)
     ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
     write_results(ids, list_cols, results_folder)

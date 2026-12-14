@@ -214,7 +214,7 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
 
     untag_prec_global_qs = global_qvalues(df, "untag_prec", target_decoy_ratio, "Global_Qvalue")
     # Each protein by its best precursor; rows without a protein are left out, as
-    # the run-level protein q-value leaves them out (fdr_protein.compute_protein_FDR)
+    # the run-level protein q-value leaves them out (fdr_protein.protein_run_qvalues)
     protein_global_qs = global_qvalues(df.filter(pl.col("protein").is_not_null()), "protein",
                                        target_decoy_ratio, "Protein_Global_Qvalue")
 

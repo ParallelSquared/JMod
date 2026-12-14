@@ -20,8 +20,9 @@ class RunState:
     ``results_folder`` is where its output goes, set once that exists.  The
     ``opt_`` fields are fitted from the run's data by the first search,
     starting from the defaults in config (e.g. ``opt_rt_tol`` from
-    ``config.rt_tol``).  ``target_decoy_ratio`` is counted when the library is
-    calibrated to the run.
+    ``config.rt_tol``).  ``target_decoy_ratio`` and
+    ``protein_target_decoy_ratio`` are counted when the library is calibrated
+    to the run.
 
     Every field starts unset.  Reading one before it has been set raises, and
     so does assigning a name that is not a field, so a path that forgets to set
@@ -37,6 +38,7 @@ class RunState:
         "opt_im_precision",
         "opt_im_accuracy",
         "target_decoy_ratio",
+        "protein_target_decoy_ratio",
     )
 
     def __getattr__(self, name):

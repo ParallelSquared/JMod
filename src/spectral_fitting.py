@@ -2709,13 +2709,24 @@ def hits_to_arrow(hits, pa_schema):
         schema=pa_schema)
 
 
+# TODO: which column is each entry's protein is a property of the library,
+# not of spectral fitting: move this to the library (SpectrumLibraryStore),
+# decided once when it is loaded (run_jmod.check_library_proteins), not
+# re-judged by each caller from the first entry alone.  fit_to_lib2's "NA"
+# branch is then dead (the check raises first) and goes.
 def protein_column(library):
-    """The library's config.protein_column, or None when it is not filled in
-    (judged by the first entry): fit_to_lib2 then writes "NA"."""
+    """Each library entry's protein: config.protein_column (the library's
+    Protein.Ids, which protein inference needs), or, in a library without it,
+    its protein groups; None when neither is filled in (judged by the first
+    entry): fit_to_lib2 then writes "NA"."""
     first = library.key_to_idx[next(iter(library.key_to_idx))]
-    column = {'protein_group': library.protein_group, 'protein_name': library.protein_name,
-              'genes': library.genes, 'UniprotID': library.uniprot_id}.get(config.protein_column)
-    return column if column is not None and column[first] not in (None, '') else None
+    columns = {'protein_group': library.protein_group, 'protein_name': library.protein_name,
+               'genes': library.genes, 'UniprotID': library.uniprot_id}
+    for name in (config.protein_column, 'protein_group'):
+        column = columns.get(name)
+        if column is not None and column[first] not in (None, ''):
+            return column
+    return None
 
 
 def fit_to_lib2(dia_spec,
