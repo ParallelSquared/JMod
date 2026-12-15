@@ -327,7 +327,7 @@ def gaussian(x, amplitude, mean, stddev):
 ## if there is a background uniform distribution, it will not fit the gaussian well
 # therefore we can subtract the min val in all bins fram all bins and then fit
 ### This seems to work for some data but need to robustly test
-def fit_gaussian(data,init_std=None,bin_n=50,hist_range=None):
+def fit_gaussian(data,init_std=None,bin_n=50):
     """
     Given a distribution of data points, try to fit a gaussian, then return the parameters that define it
 
@@ -339,8 +339,6 @@ def fit_gaussian(data,init_std=None,bin_n=50,hist_range=None):
         Initial guess at the standard deviation of the gaussian. The default is None.
     bin_n : int, optional
         Number of bins used to fit the distribution. The default is 50.
-    hist_range : (float, float), optional
-        Range the bins span. The default is None, the data's full range.
 
     Returns
     -------
@@ -350,23 +348,15 @@ def fit_gaussian(data,init_std=None,bin_n=50,hist_range=None):
     """
     data = np.array(data)
     data = data[~np.isnan(data)]
+    # Bin the bulk of the data, median +- 10 robust SDs, not its full range: a few
+    # outliers would otherwise set the bin width, and with a library made from this
+    # run (lib RT ~= RT) nearly all the data fell in one bin and the fit failed.
+    # Full range only when over half the values are identical (robust SD of 0).
+    median = np.median(data)
+    robust_sd = 1.4826 * np.median(np.abs(data - median))
+    hist_range = (median - 10*robust_sd, median + 10*robust_sd) if robust_sd > 0 else None
     # Create a histogram
     hist, bin_edges = np.histogram(data, bins=bin_n, range=hist_range, density=True)
-
-    # Outliers can stretch the bins until nearly all the data falls in one (e.g. a library
-    # made from this run, so lib RT ~= RT): the fit then fails or lands anywhere. Bin the
-    # bulk of the data instead, median +- 10 robust SDs.
-    def refit_over_bulk():
-        median = np.median(data)
-        robust_sd = 1.4826 * np.median(np.abs(data - median))
-        if hist_range is not None or robust_sd == 0:
-            return None
-        return fit_gaussian(data, bin_n=bin_n, hist_range=(median - 10*robust_sd, median + 10*robust_sd))
-
-    if (hist * np.diff(bin_edges)).max() > 0.9:
-        fit_params = refit_over_bulk()
-        if fit_params is not None:
-            return fit_params
 
     ### Need to test
     # background = np.min(hist)
@@ -390,13 +380,8 @@ def fit_gaussian(data,init_std=None,bin_n=50,hist_range=None):
         init_std = 2*np.subtract(*bin_edges[1::-1])
 
     # Use single-threaded execution for reproducibility
-    try:
-        with threadpool_limits(limits=1):
-            fit_params, _ = curve_fit(gaussian, x_data, y_data, p0=[highest_peak_height, highest_peak_x, init_std])
-    except RuntimeError:
-        fit_params = refit_over_bulk()
-        if fit_params is None:
-            raise
+    with threadpool_limits(limits=1):
+        fit_params, _ = curve_fit(gaussian, x_data, y_data, p0=[highest_peak_height, highest_peak_x, init_std])
 
     return fit_params#, background
 
@@ -973,16 +958,17 @@ def _im_error_model(im_error):
 
 def fit_im_tolerance(im_error):
     """ #TODO what is this function even for?
-    Derive an ion-mobility (1/K0) tolerance from per-PSM IM errors.
+    Derive an ion-mobility (1/K0) tolerance from IM errors.
 
-    Follows the RT/MS1 tolerance pattern: Gaussian 4-sigma outlier removal, then a
-    zero-centered Laplace + uniform mixture on the cleaned core, returning
-    4*SD of the Laplace core (SD = b*sqrt(2)) as the tolerance.
+    Gaussian 4-sigma outlier removal, then a zero-centered Laplace + uniform mixture
+    on the cleaned core (_im_error_model), returning b*ln(100): 99% central coverage
+    of the Laplace core, not the 4*SD (4*b*sqrt(2)) the RT/MS1 tolerances use.
 
     Parameters
     ----------
     im_error : array
-        Per-PSM IM error (median matched-fragment 1/K0 minus precursor 1/K0).
+        IM errors.  MZRTfit passes each matched fragment's 1/K0 minus its PSM's
+        median fragment 1/K0 (the fragment spread, for opt_im_precision).
 
     Returns
     -------

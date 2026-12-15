@@ -126,7 +126,7 @@ class TestGaussian:
 
 def test_fit_gaussian_narrow_peak_with_wide_outliers():
     """A library made from this run: RT errors ~0.005 min, a few IDs minutes off.
-    Over the full range nearly everything lands in one bin, so it refits over the bulk."""
+    Binned over the full range nearly everything would land in one bin; over the bulk it fits."""
     from src.rt_alignment import fit_gaussian
     rng = np.random.default_rng(0)
     data = np.concatenate([rng.normal(0, 0.005, 14000), rng.uniform(-15, 15, 150)])
@@ -726,20 +726,19 @@ def test_laplace_uniform_recovers_scale():
     assert 0.5 < weight < 1.0
 
 
-def test_tolerance_matches_laplace_4sd():
+def test_tolerance_matches_laplace_99pct_coverage():
     rng = np.random.default_rng(1)
     b_true = 0.0026
     errors = _synthetic_im_errors(rng, b=b_true)
 
     tol = fit_im_tolerance(errors)
-    expected = 4.0 * b_true * np.sqrt(2.0)  # 4*SD of the Laplace core
+    expected = b_true * np.log(100.0)  # 99% central coverage of the Laplace core
 
     assert tol is not None
-    # Within ~25% of the injected core's 4*SD. The fit lands consistently ~21%
-    # below it (ratio 0.77-0.80 across seeds) because the uniform background
-    # pulls the recovered Laplace scale down, so a 20% bound sat right on the
-    # bias and passed or failed depending on the seed.
-    assert abs(tol - expected) / expected < 0.25
+    # Lands 17-20% below on seeds 0-19, with 0, 6000 or 12000 outliers: the 4-sigma
+    # trim confines the uniform background to +-cut, where it takes part of the
+    # Laplace tails and pulls the fitted scale down.
+    assert 0.75 < tol / expected < 1.0
 
 
 def test_outliers_do_not_inflate_tolerance():
