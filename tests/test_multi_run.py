@@ -7,6 +7,7 @@ import pytest
 
 from src.mass_tags import available_tags
 from src.models.spec_lib.library_store import SpectrumLibraryStore
+from src.utils.errors import JModError
 from src.multi_run import (_PRECURSOR_LEVEL, _PROTEIN_LEVEL, _Units, _id_panels, collect_results, combine_runs,
                            mbr_library_rts, mbr_targets, plot_intensity_per_run, plot_lost_to_global_q,
                            plot_run_correlation, precursors_per_protein, precursors_per_run, proteins_per_run)
@@ -132,7 +133,7 @@ class TestProteinsLostToGlobalQ:
         rows = ([(1, "P1", "A_2"), (2, "P1", "A_2")] + [(1, "P2", f"B{i}_2") for i in range(5)]
                 + [(1, "P3", "C_2")])
         run_idx, protein, untag_prec = zip(*rows)
-        df = pl.DataFrame({"run_idx": run_idx, "channel": [0] * len(rows), "protein": protein,
+        df = pl.DataFrame({"run_idx": run_idx, "channel": [0] * len(rows), "protein_group": protein,
                            "untag_prec": untag_prec, "Qvalue": [0.001] * len(rows),
                            "Protein_Qvalue": [0.001] * len(rows),
                            "Protein_Global_Qvalue": [0.5 if p != "P3" else 0.001 for p in protein]})
@@ -365,3 +366,95 @@ class TestDecoyChannel:
                          channels=[0, 16], decoy_channels=[False, True])
         ids, _, _ = collect_results({1: run}, target_decoy_ratio=1.0, fdr_threshold=0.01)
         assert sorted(ids["untag_prec"].unique()) == ["AAA_2"]
+
+
+class TestExperimentProteinGroups:
+    """The experiment's protein groups (fdr_protein.experiment_protein_fdr):
+    one set for every run, and every protein q-value on it."""
+
+    def test_every_run_gets_the_same_groups(self, tmp_path):
+        # Each run alone gives the shared precursor S to its own protein; over
+        # both, P1 and P2 explain two each, and P1's best precursor is better
+        runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001), ("SSS", False, 0.8, 0.002)],
+                              proteins=["P1", "P1;P2"]),
+                2: _write_run(tmp_path, "b", [("BBB", False, 0.9, 0.005), ("SSS", False, 0.8, 0.002)],
+                              proteins=["P2", "P1;P2"])}
+        ids, _, maps = collect_results(runs, target_decoy_ratio=1.0, fdr_threshold=0.01)
+        shared = ids.filter(pl.col("untag_prec") == "SSS_2")
+        assert shared["protein_group"].to_list() == ["P1", "P1"]
+        assert maps[False]["P1;P2"] == "P1"
+
+    def test_the_runs_protein_qvalues_are_replaced(self, tmp_path):
+        # The run wrote Protein_Qvalue 0.001 (_write_run); a lone target group is 1 / 1
+        runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001)])}
+        ids, _, _ = collect_results(runs, target_decoy_ratio=1.0, fdr_threshold=0.01)
+        assert ids["Protein_Qvalue"].to_list() == pytest.approx([1.0])
+        assert ids["Protein_Global_Qvalue"].to_list() == pytest.approx([1.0])
+
+    def test_the_channel_qvalues_count_the_decoy_channel_then_drop_it(self, tmp_path):
+        # Channel 0: P1 at 0.9, P2 at 0.3; the decoy channel's P1 at 0.5 sits
+        # between them, so both are (1 + 1) / 2.  Without it they would be 0.5
+        rows = [("AAA", False, 0.9, 0.001), ("BBB", False, 0.9, 0.001), ("AAA", False, 0.9, 0.001)]
+        runs = {1: _write_run(tmp_path, "a", rows, proteins=["P1", "P2", "P1"], channels=[0, 0, 8],
+                              decoy_channels=[False, False, True],
+                              extra={"ChannelScore": [0.9, 0.3, 0.5], "Channel_Qvalue": [0.001, 0.001, None]})}
+        ids, _, _ = collect_results(runs, target_decoy_ratio=1.0, fdr_threshold=0.01)
+        assert ids["channel"].to_list() == [0, 0]
+        assert ids["Protein_Channel_Qvalue"].to_list() == pytest.approx([1.0, 1.0])
+
+    def test_an_earlier_pass_groups_are_used(self, tmp_path):
+        runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001), ("SSS", False, 0.8, 0.001)],
+                              proteins=["P1", "P1;P2"])}
+        ids, _, maps = collect_results(runs, 1.0, 0.01, protein_maps={False: {"P1": "P1", "P1;P2": "P2"},
+                                                                       True: {}})
+        assert dict(ids.select("untag_prec", "protein_group").iter_rows()) == {"AAA_2": "P1", "SSS_2": "P2"}
+
+    def test_the_groups_are_written_and_read_back(self, tmp_path):
+        from src.multi_run import read_protein_groups, write_protein_groups
+        maps = {False: {"P1": "P1", "P1;P2": "P1"}, True: {"P9": "P9"}}
+        write_protein_groups(maps, str(tmp_path / "protein_groups.parquet"))
+        assert read_protein_groups(str(tmp_path / "protein_groups.parquet")) == maps
+
+    def test_combine_runs_writes_the_groups(self, tmp_path):
+        runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001)])}
+        with patch("src.multi_run._save"):
+            combine_runs(runs, str(tmp_path), target_decoy_ratio=1.0, fdr_threshold=0.01)
+        assert (tmp_path / "protein_groups.parquet").exists()
+
+
+class TestReusedProteinGroups:
+    """combine_runs with an earlier pass's groups (protein_groups_from): its
+    target groups, for targets and decoys both."""
+
+    def _first_pass(self, tmp_path, targets):
+        from src.multi_run import write_protein_groups
+        path = str(tmp_path / "protein_groups.parquet")
+        write_protein_groups({False: targets, True: {"KRAS": "KRAS"}}, path)
+        return path
+
+    def test_decoys_take_their_targets_groups(self, tmp_path):
+        from src.multi_run import read_protein_groups
+        groups = self._first_pass(tmp_path, {"KRAS;NRAS": "KRAS", "KRAS": "KRAS"})
+        runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001), ("SSS", True, 0.8, 0.001)],
+                              proteins=["KRAS", "KRAS;NRAS"])}
+        out_dir = tmp_path / "out"
+        out_dir.mkdir()
+        with patch("src.multi_run._save"):
+            combine_runs(runs, str(out_dir), 1.0, 0.01, protein_groups_from=groups)
+        written = read_protein_groups(str(out_dir / "protein_groups.parquet"))
+        assert written[True]["KRAS;NRAS"] == "KRAS"   # the decoy, through the targets' groups
+
+    def test_a_string_in_no_group_fails(self, tmp_path):
+        groups = self._first_pass(tmp_path, {"KRAS": "KRAS"})
+        runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001)], proteins=["HRAS"])}
+        with patch("src.multi_run._save"), pytest.raises(JModError):
+            combine_runs(runs, str(tmp_path), 1.0, 0.01, protein_groups_from=groups)
+
+    def test_picked_reaches_the_global_qvalue(self, tmp_path):
+        # The KRAS target loses to its decoy: no q-value under picked
+        rows = [("AAA", False, 0.4, 0.001), ("BBB", True, 0.5, 0.001), ("CCC", False, 0.9, 0.001)]
+        runs = {1: _write_run(tmp_path, "a", rows, proteins=["KRAS", "KRAS", "NRAS"])}
+        ids, _, _ = collect_results(runs, 1.0, 0.01, protein_method="picked")
+        q = dict(ids.select("protein_group", "Protein_Global_Qvalue").iter_rows())
+        assert q["KRAS"] is None or np.isnan(q["KRAS"])
+        assert q["NRAS"] == pytest.approx(1.0)

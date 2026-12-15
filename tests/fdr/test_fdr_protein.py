@@ -233,3 +233,39 @@ class TestRestrictedProteinGroups:
         out = protein_fdr(self._ids(rows), 0.01, mode="restricted")
         assert out["protein_group"].tolist() == ["P01111", "P01111;P01112", "P01111;P01112;P01116",
                                                  "P01112;P01116"]
+
+
+class TestPickedGroups:
+    """Picked protein group FDR (fdr_protein.picked_groups): a group drops when
+    a better kept group of the other side has one of its proteins."""
+
+    @staticmethod
+    def _scores(*rows):
+        return pd.DataFrame(rows, columns=["is_decoy", "protein_group", "PredVal"])
+
+    def test_each_protein_keeps_the_better_of_target_and_decoy(self):
+        scores = self._scores((False, "KRAS", 0.9), (True, "KRAS", 0.5), (True, "NRAS", 0.8), (False, "NRAS", 0.4))
+        assert fdr_protein.picked_groups(scores).tolist() == [True, False, True, False]
+
+    def test_groups_compete_through_any_shared_protein(self):
+        scores = self._scores((False, "HRAS;KRAS", 0.9), (True, "KRAS", 0.5), (True, "NRAS", 0.4))
+        assert fdr_protein.picked_groups(scores).tolist() == [True, False, True]
+
+    def test_a_dropped_group_drops_nothing(self):
+        # The target HRAS;KRAS is dropped by the better decoy KRAS, so it does
+        # not drop the decoy HRAS below it
+        scores = self._scores((True, "KRAS", 0.9), (False, "HRAS;KRAS", 0.8), (True, "HRAS", 0.7))
+        assert fdr_protein.picked_groups(scores).tolist() == [True, False, True]
+
+    def test_on_a_tie_the_decoy_is_kept(self):
+        scores = self._scores((False, "KRAS", 0.5), (True, "KRAS", 0.5))
+        assert fdr_protein.picked_groups(scores).tolist() == [False, True]
+
+    def test_a_target_group_that_lost_has_no_qvalue(self):
+        df = pd.DataFrame({"is_decoy": [False, True, False], "protein_group": ["KRAS", "KRAS", "NRAS"],
+                           "PredVal": [0.4, 0.5, 0.9], "Qvalue": [0.001] * 3})
+        q = fdr_protein.protein_run_qvalues(df, 0.01, method="picked")
+        assert np.isnan(q[0]) and np.isnan(q[1])
+        assert q[2] == pytest.approx(1.0)     # (1 + 0) / 1: the losing KRAS target is not counted
+        separate = fdr_protein.protein_run_qvalues(df, 0.01)
+        assert separate[0] == pytest.approx(1.0)   # (1 + 1) / 2

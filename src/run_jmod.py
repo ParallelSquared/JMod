@@ -53,7 +53,7 @@ from src.utils.gui_utils import load_settings, save_settings
 from src.models.run_state import RunState
 from src.default_dict import default_dict
 from src.utils.errors import JModError, report_error, mark_run_failed
-from src.multi_run import combine_runs, mbr_library_rts, mbr_targets
+from src.multi_run import combine_runs, latest_protein_groups, mbr_library_rts, mbr_targets
 
 from src.utils.logger import logger, set_log_filepath
 
@@ -174,12 +174,29 @@ def search_runs(run_files, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, re
     return completed_run_folders
 
 
-def _combine(completed_run_folders, parent_dir, target_decoy_ratio):
-    """combine_runs over the completed runs, in *parent_dir*.  Returns the
-    combined table, or None when no run completed."""
+def _combine(completed_run_folders, parent_dir, target_decoy_ratio, mbr_pass=False):
+    """combine_runs over the completed runs, in *parent_dir* (the experiment
+    folder for the *mbr_pass*).  Returns the combined table, or None when no
+    run completed."""
     if len(completed_run_folders) >= 1:
-        return combine_runs(completed_run_folders, parent_dir, target_decoy_ratio, config.fdr_threshold)
+        return combine_runs(completed_run_folders, parent_dir, target_decoy_ratio, config.fdr_threshold,
+                            **_protein_options(parent_dir, mbr_pass))
     return None
+
+
+def _protein_options(experiment_dir, mbr_pass):
+    """combine_runs' protein options: --protein_groups, and --protein_fdr, or
+    for the match-between-runs pass --mbr_protein_fdr when set, with
+    --mbr_reuse_protein_groups the first pass's groups (first_pass/ in
+    *experiment_dir*).  Raises when they are to be reused but are not there."""
+    method = (config.args.mbr_protein_fdr or config.args.protein_fdr) if mbr_pass else config.args.protein_fdr
+    groups_from = None
+    if mbr_pass and config.args.mbr_reuse_protein_groups:
+        first_pass_dir = os.path.join(experiment_dir, "first_pass")
+        groups_from = latest_protein_groups(first_pass_dir)
+        if groups_from is None:
+            raise JModError(f"--mbr_reuse_protein_groups: no protein_groups.parquet in {first_pass_dir}")
+    return dict(protein_mode=config.args.protein_groups, protein_method=method, protein_groups_from=groups_from)
 
 
 def _use_mbr(run_files):
@@ -211,13 +228,14 @@ def _match_between_runs(combined_ids, run_files, experiment_dir, mass_tag, SILAC
 
     # The library's RTs are now empirical: RT prediction has nothing to add
     config.args.use_emp_rt = True
+    config.args.protein_fdr = config.args.mbr_protein_fdr or config.args.protein_fdr
     logger.info("")
     logger.info("Final pass, against the MBR library (use_emp_rt set)", extra={"highlight": True})
     completed_run_folders = search_runs(run_files, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path,
                                         experiment_dir, temp_folder)
     del spectrumLibrary
     gc.collect()
-    _combine(completed_run_folders, experiment_dir, target_decoy_ratio)
+    _combine(completed_run_folders, experiment_dir, target_decoy_ratio, mbr_pass=True)
 
 
 def run_make_library(experiment_dir):
@@ -293,7 +311,8 @@ def run_combine_results(experiment_dir):
     set_log_filepath(datestamped(os.path.join(experiment_dir, "JMod_log.log")))
     logger.info(f"Combining the results of {os.path.abspath(experiment_dir)}", extra={"highlight": True})
     logger.info(f"{len(run_folders)} completed run(s)")
-    combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders), config.fdr_threshold)
+    combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders), config.fdr_threshold,
+                 **_protein_options(experiment_dir, _is_mbr_experiment(experiment_dir)))
     logger.info("")
     logger.info(f"Output at {os.path.abspath(experiment_dir)}", extra={"highlight": True})
 
@@ -356,7 +375,13 @@ def _experiment_ids(experiment_dir, run_folders):
         return pl.read_parquet(combined_path)
     logger.info("No combined IDs yet: combining the runs first")
     return combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders),
-                        config.fdr_threshold)
+                        config.fdr_threshold, **_protein_options(experiment_dir, _is_mbr_experiment(experiment_dir)))
+
+
+def _is_mbr_experiment(experiment_dir):
+    """Whether the experiment matched between runs: its runs are then the
+    final pass's, beside first_pass/."""
+    return os.path.isdir(os.path.join(experiment_dir, "first_pass"))
 
 
 def _library_target_decoy_ratio(run_folders):
@@ -883,12 +908,14 @@ def check_library_proteins(spectrumLibrary):
     """Protein inference needs each entry's proteins: the library's
     Protein.Ids, or else its protein groups, with a warning
     (spectral_fitting.protein_column).  With --protein_groups library, its
-    protein groups.  Raises when it has none, or on an unknown --protein_groups."""
+    protein groups.  Raises when it has none, or on an unknown --protein_groups,
+    --protein_fdr or --mbr_protein_fdr."""
     # TODO: remove once config validates every option against default_dict's
-    # 'values' (the TODO in config.py), which covers --protein_groups
-    modes = default_dict["protein_groups"]["values"]
-    if config.args.protein_groups not in modes:
-        raise JModError(f"--protein_groups {config.args.protein_groups}: must be one of {', '.join(modes)}")
+    # 'values' (the TODO in config.py), which covers these
+    for option in ("protein_groups", "protein_fdr", "mbr_protein_fdr"):
+        value, allowed = getattr(config.args, option), default_dict[option]["values"]
+        if value is not None and value not in allowed:
+            raise JModError(f"--{option} {value}: must be one of {', '.join(allowed)}")
     proteins = protein_column(spectrumLibrary)
     if config.args.protein_groups == "library":
         # TODO: log what the library's protein groups actually are, so the run
@@ -1386,7 +1413,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
     del channel_ids
-    ids = protein_fdr(ids, config.fdr_threshold, mode=config.args.protein_groups)
+    ids = protein_fdr(ids, config.fdr_threshold, mode=config.args.protein_groups, method=config.args.protein_fdr)
     ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
     write_results(ids, list_cols, results_folder)

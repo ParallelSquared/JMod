@@ -27,6 +27,7 @@ import polars as pl
 
 from statsmodels.nonparametric.smoothers_lowess import lowess
 
+from src.fdr.fdr_protein import experiment_protein_fdr
 from src.fdr.model import target_decoy_qvalues
 from src.utils.logger import logger
 from src.utils.parse_peptides import untag_sequences
@@ -76,7 +77,7 @@ class _Level(NamedTuple):
 _PRECURSOR_LEVEL = _Level("untag_prec", "precursor", "Global_Qvalue", "Channel_Qvalue", "Qvalue",
                           "01_precursors_per_run.png", "07_precursors_lost_to_global_q.png",
                           "11_precursor_best_score_run.png", "03_precursor_data_completeness.png")
-_PROTEIN_LEVEL = _Level("protein", "protein", "Protein_Global_Qvalue", "Protein_Channel_Qvalue", "Protein_Qvalue",
+_PROTEIN_LEVEL = _Level("protein_group", "protein", "Protein_Global_Qvalue", "Protein_Channel_Qvalue", "Protein_Qvalue",
                         "02_proteins_per_run.png", "08_proteins_lost_to_global_q.png",
                         "12_protein_best_score_run.png", "04_protein_data_completeness.png")
 
@@ -106,26 +107,39 @@ _ID_LEVELS = [("qvalue_pass", "dark"), ("retained", "full"), (None, "light")]
 _PRECURSOR_STACK_COLORS = [_BLUE_RAMP[1], _BLUE_RAMP[2], _BLUE_RAMP[4], _BLUE_RAMP[6]]
 
 
-def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_threshold):
+def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_threshold,
+                 protein_mode="parsimony", protein_method="separate", protein_groups_from=None):
     """Combine the completed runs into one table, and plot it.
 
     *completed_run_folders* maps each completed run's index to its results
     folder.  Writes combined_filtered_IDs.parquet in *experiment_dir*: every
     run's IDs that pass the run-level FDR, with a global q-value per untagged
-    precursor and per protein.  Nothing is filtered on the global q-values;
-    that is left to the user.  The plots and run_index.txt go in an
+    precursor and, on the experiment's protein groups (collect_results), per
+    protein group.  Nothing is filtered on the global q-values; that is left
+    to the user.  The protein groups go in protein_groups.parquet beside it
+    (write_protein_groups): made with *protein_mode* (--protein_groups), or
+    the target groups of *protein_groups_from*, an earlier pass's such file,
+    for targets and decoys both (a decoy's protein string is its target's).
+    *protein_method* is --protein_fdr (fdr_protein.protein_run_qvalues).  The plots and run_index.txt go in an
     experiment_results folder beside it; those that compare runs only when
     there are enough runs to compare.  Each is datestamped if its name is
     taken.  Returns the combined table.
     """
     logger.info("")
     logger.info(f"Combining the results of {len(completed_run_folders)} run(s)")
-    df, untag_prec_global_qs, protein_global_qs = collect_results(completed_run_folders, target_decoy_ratio,
-                                                                  fdr_threshold)
+    protein_maps = None
+    if protein_groups_from:
+        logger.info(f"Protein groups from {os.path.abspath(protein_groups_from)}")
+        targets = read_protein_groups(protein_groups_from)[False]
+        protein_maps = {False: targets, True: targets}
+    df, untag_prec_global_qs, protein_maps = collect_results(completed_run_folders, target_decoy_ratio,
+                                                             fdr_threshold, protein_mode, protein_maps,
+                                                             protein_method)
 
     combined_path = datestamped(os.path.join(experiment_dir, "combined_filtered_IDs.parquet"))
     df.write_parquet(combined_path)
     logger.info(f"Combined IDs written to {os.path.abspath(combined_path)}")
+    write_protein_groups(protein_maps, datestamped(os.path.join(experiment_dir, "protein_groups.parquet")))
     results_dir = datestamped(os.path.join(experiment_dir, "experiment_results"))
     os.makedirs(results_dir)
     write_run_index(df, completed_run_folders, results_dir)
@@ -157,7 +171,6 @@ def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_
     # plot_summed_intensity_per_run(precursors, units, results_dir)
     # if units.n_units >= 2:
     #     plot_best_score_run(untag_prec_global_qs, _PRECURSOR_LEVEL, units, results_dir)
-    #     plot_best_score_run(protein_global_qs, _PROTEIN_LEVEL, units, results_dir)
     return df
 
 
@@ -171,19 +184,38 @@ def write_run_index(df, completed_run_folders, results_dir):
             f.write(f"{run_idx}\t{data_files.get(run_idx, '')}\t{completed_run_folders[run_idx]}\n")
 
 
-def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
-    """Every run's IDs, with a global q-value for each untagged precursor and
-    for each protein (global_qvalues).
+def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein_mode="parsimony",
+                    protein_maps=None, protein_method="separate"):
+    """Every run's IDs, with a global q-value for each untagged precursor
+    (global_qvalues), and on the experiment's protein groups
+    (fdr_protein.experiment_protein_fdr: made with *protein_mode*, or
+    *protein_maps*, an earlier pass's; q-values by *protein_method*) each run's
+    protein q-values and the groups' global one.  Each run's own groups and protein q-values are
+    replaced.
 
     Returns (the run-level IDs that pass *fdr_threshold*, sorted by precursor,
     with both global q-values; global_qvalues' table for untagged precursors;
-    and for proteins).
+    the protein groups' maps).
     """
     df = pl.concat([
         pl.scan_parquet(os.path.join(folder_path, "outputs", "all_IDs_filtered.parquet"))
         .with_columns(pl.lit(run_idx).alias("run_idx"))
         for run_idx, folder_path in folder_path_dict.items()
     ], how="vertical_relaxed")  # a column's type can differ between runs (e.g. channel int vs float)
+    available = df.collect_schema().names()
+
+    # The protein groups and q-values, before the library decoys and the decoy
+    # channel are dropped: they are the nulls
+    protein_inputs = ["run_idx", "protein", "untag_prec", "Qvalue", "PredVal", "is_decoy", "channel",
+                      *(c for c in ("is_decoy_channel", "ChannelScore") if c in available)]
+    df = df.drop([c for c in ("protein_group", "Protein_Qvalue", "Protein_Channel_Qvalue") if c in available]
+                 ).with_row_index("_row")
+    proteins, protein_maps = experiment_protein_fdr(df.select("_row", *protein_inputs).collect().to_pandas(),
+                                                    fdr_threshold, protein_mode, protein_maps,
+                                                    protein_method)
+    protein_columns = [c for c in ("protein_group", "Protein_Qvalue", "Protein_Channel_Qvalue",
+                                   "Protein_Global_Qvalue") if c in proteins.columns]
+    df = df.join(pl.from_pandas(proteins[["_row", *protein_columns]]).lazy(), on="_row", how="left")
 
     # Kept when the runs' results carry them: timeplex runs have each ID's time
     # channel, the channel FDR's columns are there with a decoy channel, and
@@ -200,11 +232,11 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
                   "ChannelScore"))
     df = (
         df
-        .select(["run_idx", "file_name", "protein", "seq", "z", "channel", "silac_channel",
+        .select(["run_idx", "file_name", "protein", "protein_group", "seq", "z", "channel", "silac_channel",
                  *time_channel,
                  "PredVal", *channel_score, "Qvalue", *channel_q,
                  "Protein_Qvalue",
-                 *protein_channel_q,
+                 *protein_channel_q, "Protein_Global_Qvalue",
                  "plex_Area", *coeff, *ms1_quality, "stripped_seq", "untag_seq", "untag_prec",
                  "mz", "rt", *prec_im, "is_decoy"])
         .with_columns(
@@ -213,13 +245,7 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
     )
 
     untag_prec_global_qs = global_qvalues(df, "untag_prec", target_decoy_ratio, "Global_Qvalue")
-    # Each protein by its best precursor; rows without a protein are left out, as
-    # the run-level protein q-value leaves them out (fdr_protein.protein_run_qvalues)
-    protein_global_qs = global_qvalues(df.filter(pl.col("protein").is_not_null()), "protein",
-                                       target_decoy_ratio, "Protein_Global_Qvalue")
 
-    # Only targets are kept, so only the target proteins' q-values are joined
-    # (a decoy shares its target's protein name)
     df = (
         df
         .filter(pl.col("Qvalue") < fdr_threshold)
@@ -229,16 +255,35 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
             on="untag_prec",
             how="left",
         )
-        .join(
-            protein_global_qs.lazy().filter(~pl.col("is_decoy")).select(["protein", "Protein_Global_Qvalue"]),
-            on="protein",
-            how="left",
-        )
         .sort(["untag_prec", "Prec", "run_idx"])
         .collect()
     )
 
-    return df, untag_prec_global_qs, protein_global_qs
+    return df, untag_prec_global_qs, protein_maps
+
+
+def write_protein_groups(maps, path):
+    """The experiment's protein groups (fdr_protein.protein_group_maps) to
+    *path*: one row per protein string and side (is_decoy), with its group."""
+    pl.DataFrame(
+        [(string, decoy, group) for decoy, mapping in maps.items() for string, group in mapping.items()],
+        schema={"protein": pl.String, "is_decoy": pl.Boolean, "protein_group": pl.String}, orient="row",
+    ).write_parquet(path)
+
+
+def latest_protein_groups(directory):
+    """The newest protein_groups*.parquet (write_protein_groups, datestamped
+    when written again) in *directory*, or None."""
+    paths = [os.path.join(directory, f) for f in os.listdir(directory)
+             if f.startswith("protein_groups") and f.endswith(".parquet")] if os.path.isdir(directory) else []
+    return max(paths, key=os.path.getmtime) if paths else None
+
+
+def read_protein_groups(path):
+    """write_protein_groups' maps, from *path*."""
+    table = pl.read_parquet(path)
+    return {decoy: dict(table.filter(pl.col("is_decoy") == decoy).select("protein", "protein_group").iter_rows())
+            for decoy in (False, True)}
 
 
 def global_qvalues(df, key, target_decoy_ratio, qvalue_name):
@@ -316,7 +361,7 @@ def precursors_per_run(df, units, fdr_threshold):
 
 
 def proteins_per_run(df, units, fdr_threshold):
-    """One row per (run, channel) unit and protein it identifies at the
+    """One row per (run, channel) unit and protein group it identifies at the
     run-level protein q-value, among its run-level precursor IDs, for the
     plots, with the unit's index in *units* (``unit``).
 
@@ -327,19 +372,19 @@ def proteins_per_run(df, units, fdr_threshold):
     """
     return units.index(
         df.filter(pl.col("Protein_Qvalue") < fdr_threshold)
-        .group_by("run_idx", *units.columns, "protein")
+        .group_by("run_idx", *units.columns, "protein_group")
         .agg((pl.col("Protein_Global_Qvalue").first() < fdr_threshold).alias("retained"),
              _passes_channel_q(df, fdr_threshold, "Protein_Channel_Qvalue").any().alias("qvalue_pass"))
     )
 
 
 def precursors_per_protein(df, fdr_threshold):
-    """Each protein at the run-level protein q-value in some run, with how many
-    untagged precursors identify it (``n_precursors``): those that are run-level
-    IDs (Qvalue) in some run."""
+    """Each protein group at the run-level protein q-value in some run, with
+    how many untagged precursors identify it (``n_precursors``): those that are
+    run-level IDs (Qvalue) in some run."""
     return (
         df.filter(pl.col("Protein_Qvalue") < fdr_threshold)
-        .group_by("protein")
+        .group_by("protein_group")
         .agg(pl.col("untag_prec").filter(pl.col("Qvalue") < fdr_threshold)
              .n_unique().alias("n_precursors"))
     )
