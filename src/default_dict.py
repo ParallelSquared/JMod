@@ -126,19 +126,6 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
-    # TODO: -d/--diaPASEF does nothing: nothing reads config.args.diaPASEF.
-    # timsTOF/diaPASEF handling keys off .d input instead.  Remove it.
-    'diaPASEF': {
-        'flags': ('-d', '--diaPASEF'),
-        'default': False,
-        'takes_value': False,
-        'in_GUI': False,
-        'type': '',
-        'widget': '',
-        'tk_handle': None,
-        'special_upload': False,  #diaPASEF is special, but hard coded specially in GUI because it relies on mzml
-        'values': 'any'
-    },
     'speclib': {  #hard coded a little because it is required to run JMod
         'flags': ('-l', '--speclib'),
         'default': None,

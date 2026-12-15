@@ -1,6 +1,5 @@
 {
     "mzml": null,
-    "diaPASEF": false,
     "speclib": "",
     "atleast_m": 3,
     "max_candidates": 100,

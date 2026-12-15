@@ -1,6 +1,6 @@
 {
     "mzml": "data/test_mode_filtered.mzML",
-    "speclib": "data/filtered_library.tsv","diaPASEF": false,
+    "speclib": "data/filtered_library.tsv",
     "atleast_m": 3,
     "max_candidates": 100,
     "threads": 10,

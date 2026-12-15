@@ -53,7 +53,7 @@ from src.utils.gui_utils import load_settings, save_settings
 # loading such a JSON ignores them without a warning.
 REMOVED_OPTIONS = {"use_rt", "use_features", "mTRAQ", "pp_file", "timspeak_file",
                    "initial_percentile", "user_percentile", "dummy_value",
-                   "scoring", "plexDIA"}
+                   "scoring", "plexDIA", "diaPASEF"}
 
 
 
@@ -972,7 +972,7 @@ class JModGUI(ThemedTk):
             # Update args with values from JSON
             for key, value in config_data.items():
                 if key in default_dict.keys():
-                    if key in ["mzml", "i", "timeplex", "diaPASEF", "rawfilereader_path", "bruker_sdk_path", "config_json", "channels"]: ##does not allow file input from JSON (mzml is offered separately, _offer_json_data_files). timeplex and diaPASEF are not explicit lines in the GUI because we are inferring them from other objects. config_json is where the JSON's own run was loaded from, not a setting. channels are the tag's checkboxes (update_masstag)
+                    if key in ["mzml", "i", "timeplex", "rawfilereader_path", "bruker_sdk_path", "config_json", "channels"]: ##does not allow file input from JSON (mzml is offered separately, _offer_json_data_files). timeplex is not an explicit line in the GUI because we are inferring it from other objects. config_json is where the JSON's own run was loaded from, not a setting. channels are the tag's checkboxes (update_masstag)
                         continue
                     if key == "speclib" or key == "output_folder":
                         if value is None or value == "":
@@ -1544,8 +1544,8 @@ class JModGUI(ThemedTk):
                 if default_dict[key]['in_GUI']:
                     if any(flag in args_list for flag in default_dict[key]['flags']):
                         tk.messagebox.showwarning("Additional Commands Warning", f"Argument {key}/{'/'.join(default_dict[key]['flags'])} is already set in the GUI and will be ignored.")
-            for key in args_dict.keys():  ##No explicit setting of timeplex, diaPASEF
-                if key in ["timeplex", "diaPASEF"]:
+            for key in args_dict.keys():  ##No explicit setting of timeplex
+                if key in ["timeplex"]:
                     if any(flag in args_list for flag in default_dict[key]['flags']):
                         tk.messagebox.showwarning("Additional Commands Warning", f"Argument {key}/{'/'.join(default_dict[key]['flags'])} is not explicitly settable in GUI and will be ignored.")
             filtered_args = {k: v for k, v in args_dict.items() if default_dict[k]['in_GUI'] is False and default_dict[k]['default'] != v}
@@ -1811,12 +1811,6 @@ class JModGUI(ThemedTk):
                     config_args_dict[key] = [str(mzml_path) for mzml_path in mzml_paths]
                 else:
                     config_args_dict[key] = None
-            elif key == 'diaPASEF':  ##Hardcoded diaPASEF because it relies on the data files
-                if mzml_paths:
-                    config_args_dict[key] = any(os.path.splitext(mzml_path)[1].lower() == ".d"
-                                                for mzml_path in mzml_paths)
-                else:
-                    config_args_dict[key] = False
             elif key in ('rawfilereader_path', 'bruker_sdk_path'):
                 settings = load_settings()
                 config_args_dict[key] = settings[key]
