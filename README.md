@@ -16,7 +16,6 @@ Kevin McDonnell, Daniel J. Geiszler, Nathan Wamsley, Jason Derks, Sarah Sipe, Za
   - [Windows Setup](#windows-setup)
   - [Linux/MacOS Setup](#linuxmacos-setup)
   - [Thermo Raw File Support](#thermo-raw-file-support)
-  - [Unimod](#unimod)
 - [Running a Search](#running-a-search)
   - [File Conversion](#file-conversion)
   - [Library Structure](#library-structure)
@@ -29,17 +28,16 @@ Kevin McDonnell, Daniel J. Geiszler, Nathan Wamsley, Jason Derks, Sarah Sipe, Za
 
 ### Windows Setup
 
-<!-- TODO: Windows-specific section on launching the GUI directly from the .bat; the file is launch_JMod.bat, not launch.bat (step 2) -->
-
 <details>
 <summary><strong> Setup Steps </strong>
 </summary>
+
 
 JMod has a `.bat` executable that is only compatible with Windows computers. Follow the instructions below to launch the JMod GUI via the `.bat`.
 
 1. Download the JMod repository. The most recent release of JMod can be downloaded [here.](https://github.com/ParallelSquared/JMod/releases/tag/v2.0.0)
 
-2. Navigate to the JMod directory. Inside that directory is a `launch.bat` file. Double-click on the file to open the JMod GUI.
+2. Navigate to the JMod directory. Inside that directory is a `launch_JMod.bat` file. Double-click on the file to open the JMod GUI.
     - If this is the first time the computer is setting up a UV environment, it might take a few minutes to download all dependencies and packages.
 3. The JMod GUI should open in a new window.
 
@@ -50,11 +48,11 @@ If you would like to set up the UV environment with the command line, please fol
 
 ### Linux/MacOS Setup
 
-<!-- TODO: a Linux/macOS launcher like launch_JMod.bat (install/update UV, uv sync, open the GUI). The executable bit gets lost on download, so document it as 'bash launch_JMod.sh' (needs only read permission), with chmod +x as the optional step for double-clicking -->
-
 <details>
 <summary><strong> Setup Steps </strong>
 </summary>
+
+Setup steps to download JMod for MacOS/Linux can be found below.
 
 1. Download the JMod repository. The most recent release of JMod can be downloaded [here.](https://github.com/ParallelSquared/JMod/releases/tag/v2.0.0)
 
@@ -63,13 +61,8 @@ If you would like to set up the UV environment with the command line, please fol
 
     ```pip install uv``` 
  
-    or [via wget/curl](https://docs.astral.sh/uv/getting-started/installation/#standalone-installer) if it is not already installed. JMod needs UV 0.13 or newer. To update an existing UV, run
+    or [via wget/curl](https://docs.astral.sh/uv/getting-started/installation/#standalone-installer) if it is not already installed. 
 
-    ```uv self update```
-
-    or, if UV was installed with pip, ```pip install -U uv```.
-
-<!-- TODO: add a separate step for navigating to the JMod directory (cd path/to/JMod), and run uv self update right before uv sync -->
 3. Open a new terminal and navigate to the JMod directory. The directory contains a `pyproject.toml` that lists all required packages and dependencies. Run the following command to install the environment: 
 
     ```uv sync```
@@ -77,10 +70,6 @@ If you would like to set up the UV environment with the command line, please fol
 4. You can now launch the JMod GUI with ```uv run python run_jmod_from_GUI.py``` or run a search using the command line with ```uv run python run_jmod.py <args>```.
 
 </details>
-
-<!-- TODO: review this -->
-
-<!-- TODO: a macOS section on reading .d data: it runs Bruker's Windows timsdata library under Wine, so users need wine on PATH and a Windows Python installed in their Wine prefix (WINEPREFIX, default ~/.wine) and on its PATH, so that 'wine python --version' works (see _MAC_WINE_REQUIREMENTS in src/utils/io/bruker_d.py) -->
 
 ### Thermo Raw File Support
 
@@ -94,34 +83,60 @@ To enable `.raw` file support, please download the latest RawFileReader release,
 
 When using the JMod GUI, you will be prompted to point to the `netstandard2.0` directory. If running JMod with the command line, use `--rawfilereader_path path/netstandard2.0`. Both of these options will save this path to `data/settings.json` which will be used in future runs unless `--rawfilereader_path` is specified.
 
-If running JMod on Linux/MacOS, `mono` will need to be downloaded. This can be done with the following command:
-
-`brew install mono`
-
-If homebrew is not installed, it can be installed with the following command:
-
-`/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-
-
 Thermo RawFileReader is developed and distributed by Pacific Northwest National Laboratory (PNNL) and Thermo Fisher Scientific and is licensed and distributed separately from JMod.
+
+<details>
+<summary><strong> Common Troubleshooting Issues </strong>
+</summary>
+
+#### Mono installation
+
+- If running JMod on Linux/MacOS, `mono` will need to be downloaded. This can be done with the following command:
+
+  `brew install mono`
+  
+  If homebrew is not installed, it can be installed with the following command:
+  
+  `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
+
+#### Unblocking Files
+
+- JMod may still throw an error after successfully downloading the Thermo RawFileReader. This may be due to unblocked files inside Thermo RawFileReader. Please make sure the files 
+`ThermoFisher.CommonCore.Data.dll` and `ThermoFisher.CommonCore.RawFileReader.dll` have been unblocked after downloading "
 
 </details>
 
-### Unimod
+</details>
 
-JMod ships a copy of the [Unimod](https://www.unimod.org) modification database, `data/unimod.xml`. Unimod is copyright 2002-2006 Unimod and distributed under the Design Science License, in `data/unimod.xml.LICENSE`. To update the copy to the latest from unimod.org, run `uv run python scripts/update_unimod.py`.
+
+### Bruker  Support
+
+<details>
+<summary><strong> Setup Steps </strong>
+</summary>
+
+<details>
+<summary><strong> Common Troubleshooting Issues </strong>
+</summary> 
+</details>
+
+</details>
 
 ###
 ## Running a Search
 
-To run a JMod search, both a spectrum file (either `.raw` or `.mzML`) and a .tsv spectral library are required. If you would like to convert `.raw` files to `.mzML` to run with JMod, please follow the instructions below.
+<!-- TODO: move .d up here `.d` -->
 
-### File Conversion 
-
-JMod currently supports `.mzML` and `.raw` files. Direct support for `.d` files will be added in future releases. To convert `.raw` files to `.mzML` files, please make sure the data is centroided. This can be done with MSConvert with the command `--filter peakPicking true 1-`
+To run a JMod search, both a spectrum file (either `.raw` or `.mzML`) and a spectral library are required (either `.tsv` or `.parquet`). If you would like to convert `.raw` files to `.mzML` to run with JMod, please follow the instructions below.
 
 ###
 ### Library Structure  
+
+<!-- TODO: DIANN tidbit added here (don't mention DIANN?) -->
+
+JMod requires libraries to be in a specific format. A list of required columns and their column names can be found below. An example library with the required columns can also be found [here](/data/filtered_library.tsv). 
+
+JMod supports libs outputted by DIANN + fragpipe
 
 <details>
 <summary><strong> Description of Library Columns </strong></summary>
@@ -148,8 +163,7 @@ JMod currently supports `.mzML` and `.raw` files. Direct support for `.d` files 
 
 </details>
 
- An example library with the required columns can also be found [here](/data/filtered_library.tsv).
-
+--------
 ###
 ### Running JMod with the Graphical User Interface (GUI)
 
@@ -163,10 +177,10 @@ If not on a Windows computer, the GUI can be launched with the following command
 uv run python path/to/run_jmod_from_GUI.py 
 ```
 
-More detailed instructions on how to run JMod from the GUI can be found
+More detailed instructions on how to run JMod from the GUI can be found at the tutorial
 [here.](/Help/JMod_Tutorial.pdf)
 
-
+-----
 ###
 ### Running JMod with the Command Line Interface (CLI) 
 
@@ -186,6 +200,8 @@ uv run python path/to/run_jmod.py -l path/to/library.tsv --mzml_folder path/to/d
 
 Some commonly used search parameters are listed below. A more extensive list of commands can be found [here](/Help/commands.pdf).
 
+<!-- TODO: review search params, ones to add, edit, remove + review SILAC, tags + unlinking to mass_tags.py (because it doesn't exist (?)) pause for the moment -->
+
 <details>
 <summary><strong> Search Parameters </strong></summary>
 
@@ -197,12 +213,6 @@ Some commonly used search parameters are listed below. A more extensive list of 
 -o, --output_folder
   Specify an output folder to send search results
   default = location of files being searched
---temp_dir
-  Local folder for files written and read back during a run (the main search
-  output, library memory maps). JMod works in a jmod_temp folder it makes
-  inside it, clears leftovers there at startup, and deletes each run's files
-  when the run ends. Keep it on local disk, not a network share
-  default = the system temporary folder
 -l, --speclib
   Spectrum library in DIANN output format (must be .tsv or .parquet)
 -t, --threads
@@ -220,14 +230,14 @@ Some commonly used search parameters are listed below. A more extensive list of 
   Number of MS2 isotopes to consider if using them
   default = 2
 --iso_workers
-  Number of threads used to generate isotopes.
+  Number of processes used to generate isotopes.
   default = 3
 -m --atleast_m
   Required number of fragments matched from top N fragments (N=10)
   default = 3
---require_ms1
-  Require observation of an MS1 peak for consideration in the search.
-  default = False
+--no_ms1_req
+  Don't require observation of an MS1 peak for consideration in the search.
+  default = True
 --apex_jitter
   Allow center scan for MS1 quant to slide this many scans if intensity is monotonically increasing.
   default = 0
@@ -237,9 +247,6 @@ Some commonly used search parameters are listed below. A more extensive list of 
 --additional_scans
   If free-apex; Each channel apex is selected within this number of scans from the plex group center. 
   default = 0
---plex_area_scan_radius
-  Number of MS1 scans on either side of the apex summed for plex_Area.
-  default = 1
 --timeplex
   Use timePlex mode for search
   default = False
@@ -247,18 +254,14 @@ Some commonly used search parameters are listed below. A more extensive list of 
   Number of time offset injections for timePlex search
   default = 0
 --tag
-  Tag used in the experiment, if any. See mass_tags.py for details.
+  Tag used in the experiment, if any
   default = None
 --channels
   Comma-separated channels of --tag to search (e.g. --tag dimethyl --channels 0,4). 
   default = None (all channels)
---decoy_channel
-  Decoy channel used as the null for the channel-level FDR. 
-  default = auto (one channel past the last, if more than 1 channel, else none)
-  other options: none (do not perform channel level FDR), int (the channel to be used as the decoy)
 --SILAC
   Adds stable isotope label
-  default = False
+  default = None
 --use_emp_rt
   Force use of library retention time for alignment.
   default = False
@@ -278,48 +281,6 @@ Some commonly used search parameters are listed below. A more extensive list of 
 
 </details>
 
-<details>
-<summary><strong> Library Modifications </strong></summary>
-
-Modifications can be added to, or removed from, precursors in the library when it is loaded. The library file itself is not changed. When --tag is given, the library may have one modification JMod does not know, and it is read as the tag. Any other library modification must be in UniMod, built into JMod, or given its mass with --define_mod. To check a library before searching, run --inspect_library with the same --tag and modification options, or use the ‘i’ button next to the library loader in the GUI.
-
-```
---add_fixed_mod NAME,SITES  or  NAME,MASS,SITES
-  Add a modification at every one of SITES: n for the peptide N-terminus, plus any residues, e.g. nK.
-  MASS is required if the mod is not in UniMod.
-  Sites that already carry this mod are left as they are.
-  Sites that carry a different mod are skipped, with a warning.
-  End with ,stack to add it on top of the other mod (e.g. a SILAC label on a dimethylated K).
---add_variable_mod NAME,SITES  or  NAME,MASS,SITES
-  Add copies of each precursor with the mod at every combination of SITES.
-  Copies keep their parent's retention time, ion mobility and fragment intensities.
-  ,stack works as for --add_fixed_mod.
---max_variable_mods
-  Most variable mods added to one precursor.
-  default = 1
---strip_mod NAME  or  NAME,MASS  or  NAME,SITES  or  NAME,MASS,SITES
-  Remove a modification from every site, or only from SITES.
-  MASS is required if the mod is not in UniMod.
---define_mod NAME,MASS
-  Give the mass of a modification the library already has but JMod does not know, e.g. MyTag,42.0106.
-  The library is not changed.
-```
-
-- Use UniMod names (e.g. `UniMod:4`) whenever the modification is in UniMod. JMod then looks up its mass and its isotopic composition. Give MASS for a modification UniMod does not have.
-- Each option can be repeated. Strips are applied first, then fixed modifications, then variable copies.
-- A name has one mass: giving the same name two different masses, in one option or across them, is an error.
-- Check what the options will do before searching with `--inspect_library` or the 'i' button in the GUI next to the library loader.
-- In the GUI, add these options in the Additional Commands box.
-
-For example, to remove carbamidomethylation from cysteines, add heavy lysine (SILAC Lys8, single channel) to every lysine, and allow oxidation of methionine as a variable modification:
-
-```
---strip_mod UniMod:4,C --add_fixed_mod UniMod:259,K,stack --add_variable_mod UniMod:35,M
-```
-
-</details>
-
-
 ####
 JMod can also be run using a configuration file. Each JMod search produces its own configuration file which can be used to initialize other searches. An example configuration can be found in ```data/default_config.json```, and a sample command can be found here:
 
@@ -329,6 +290,7 @@ uv run python path/to/run_jmod.py --config_json path/to/config.json
 
 Options given on the command line override those in the configuration file.
 
+JMod can also be run with sample demo data provided in the repository. Details on how to do so can be found below.
 
 <details>
 <summary><strong> Running JMod with Sample Demo Data </strong></summary>
@@ -343,16 +305,16 @@ uv run python run_jmod.py -i data/test_mode_filtered.mzML -l data/filtered_libra
 
 </details>
 
+###
+There are also various standalone commands that run on their own without a search. These commmands serve to control libraries, outputs, and output structure.
 
 <details>
 <summary><strong> Standalone Commands </strong></summary>
 
-These commands run on their own, without a search.
 
 ```
 --inspect_library path/to/library
-  Report the library's modifications, what any --strip_mod, --add_fixed_mod, --add_variable_mod
-  and --define_mod given would do to them, and whether JMod can load it (with the --tag given, if any).
+  Report the library's modifications, what any --strip_mod and --add_fixed_mod and --add_variable_mod given would do to them, and whether JMod can load it (with the --tag given, if any).
   The "i" button next to the spectral library in the GUI shows the same report.
 --make_library path/to/experiment_folder
   Build the match between runs library from a finished search's experiment folder.
@@ -368,26 +330,101 @@ uv run python path/to/run_jmod.py --inspect_library path/to/library.parquet --ta
 
 </details>
 
+####
+
+
+---
+
+###
+### Running JMod with Modifications
+<!-- TODO: review + clarify the meaning of STACK -->
+<!-- plexDIA section + PTM section (with the variable mods)
+library that contains the tag /// library that doesn't contain tag (like a label free one) // library that already contains the tag // two library modifications for STACK // SILAC + metabolic labeling -->
+
+JMod can be searched with both fixed and variable modifications that are present in the sample. Modifications can be added to, or removed from, precursors in the library when it is loaded. The original library file itself is not changed. 
+
+<details>
+<summary><strong> Searching with a Library with Modifications </strong></summary>
+
+
+If the precursors in the library already have the modifications on them, the modifications can simply be declared with the following commands:
+
+`--add_fixed_mod NAME,MASS,SITES`
+
+It is required that the name and mass match exactly the name and mass of the modification in the library, otherwise JMod will add the modification again as it registers is as an unrecognized modification. If the modification is in UNIMOD format, the mass does not need to be added.
+
+An example of this use case can be found below:
+
+`--add_fixed_mod Dimethyl,28.0313,nK` OR `--add_fixed_mod UniMod:330,nK`
+
+The above can be replicated with the command `--add_variable_mod NAME,MASS,SITES`, which will add a copy of the modified precursor rather than applying the modification to the precursor directly. The max # of variable mods can be set with the command `--max_variable_mods` (default = 1)
+
+</details>
+
+
+<details>
+<summary><strong> Searching with a Label-Free (Unmodified) Library  </strong></summary>
+
+
+If the precursors in the library do not have the modifications on them (meaning this is a label-free library), the modification will need to be added onto the library. That can be done with the following command which will tag all SITES (n for the peptide N-terminus, plus any residues, e.g. nK.) with the given name and mass. If the modification is in UNIMOD format, the mass does not need to be added. 
+
+`--add_fixed_mod NAME,MASS,SITES`
+
+An example of this use case can be found below:
+
+`--add_fixed_mod Dimethyl,28.0313,nK` OR `--add_fixed_mod UniMod:330,nK`
+
+The above can be replicated with the command `--add_variable_mod NAME,MASS,SITES`, which will add a copy of the modified precursor rather than applying the modification to the precursor directly. The max # of variable mods can be set with the command `--max_variable_mods` (default = 1)
+
+</details>
+
+<!-- TODO: behavior difference between add fixed mod and add variable mod? is the above correct? // not double, can be more than one copy -->
+
+<details>
+<summary><strong> Removing Modifications/Tags </strong></summary>
+
+In a scenario where a library needs to be replaced, the modification needs to be renamed, or the mass or sites of the modification needs to be altered:
+
+1. Strip the modification using the command:
+
+    `--strip_mod NAME  or  NAME,MASS  or  NAME,SITES  or  NAME,MASS,SITES`
+
+    This will strip the modification name and adjust the masses accordingly (subtract mass of the modification from the precursor & fragment m/z values). Similarly, if the modification is not in UNIMOD, MASS is required.
+
+2. Re-add the modification with the command:
+
+    `--add_fixed_mod NAME,MASS,SITES`
+
+For example, to remove carbamidomethylation from cysteines, add heavy lysine (SILAC Lys8, single channel) to every lysine, and allow oxidation of methionine as a variable modification:
+
+```
+--strip_mod UniMod:4,C --add_fixed_mod UniMod:259,K,stack --add_variable_mod UniMod:35,M
+```
+
+</details>
+
+
+### UniMod
+
+It is generally recommend to use UniMod names (e.g. `UniMod:4`) whenever possible. JMod then looks up its mass and its isotopic composition.
+
+JMod ships a copy of the [Unimod](https://www.unimod.org) modification database, `data/unimod.xml`. Unimod is copyright 2002-2006 Unimod and distributed under the Design Science License, in `data/unimod.xml.LICENSE`. To update the copy to the latest from unimod.org, run `uv run python scripts/update_unimod.py`.
 
 ###
 ## Output Files
 
 
-JMod produces multiple output files. Each search writes them to a folder determined by -o or 'Output Folder' in the GUI, with one results folder per searched file. Below is a brief description of the main outputs alongside an example directory structure. A more comprehensive description of each output file can be found [here.](/Help/outputs.pdf)
+JMod produces multiple output files. Each search writes them to a folder determined by `-o` or `Output Folder` in the GUI, with one results folder per searched file. Below is a brief description of the main outputs alongside an example directory structure. A more comprehensive description of each output file can be found [here.](/Help/outputs.pdf)
 
 - ```combined_filtered_IDs.parquet```: IDs from all searched files filtered at 1% FDR, with global q-values
 - ```experiment_results/```: Plots comparing the searched files
 - ```JMod_config.json```: Configuration file for this current search
 - ```JMod_log.log```: Log of the search
 - ```filtered_IDs.parquet```: IDs filtered at 1% FDR with select columns
-- ```filtered_precursors.parquet```: IDs filtered at 1% FDR with every column
+- ```filtered_IDs.csv```: IDs filtered at 1% FDR with extended columns
 - ```Summary.txt```: Summary of precursor & protein identifications
 
 With `--mbr`, the first search of each file is in `first_pass/` and the match between runs library is in `mbr_library/`.
-
-#### Channel-level FDR
-
-With a tag searching two or more channels, JMod also searches a decoy channel (`--decoy_channel`). Its IDs are the null for a model that scores each channel of a plex set (`ChannelScore`) and gives it a q-value of its own against the decoy channel (`Channel_Qvalue`).
 
 
 A comprehensive list of all output columns and descriptions for each one can be found below:
@@ -442,8 +479,8 @@ A comprehensive list of all output columns and descriptions for each one can be 
 | `smoothness` | The smoothness of coeffs for that precursor |
 | `stripped_seq` | Amino acid sequence without tags or mods |
 | `pep_len` | Peptide sequence length |
-| `sq_rt_error` | Square root of the rt_error |
-| `sq_mz_error` | Square root of the mz_error |
+| `sq_rt_error` | Square of the rt_error |
+| `sq_mz_error` | Square of the mz_error |
 | `untag_seq` | Peptide sequence without the tag (contains mods) |
 | `untag_prec` | Untag_seq and charge combined |
 | `channels_matched` | Number of channels from the plex set matched |
@@ -468,32 +505,25 @@ A comprehensive list of all output columns and descriptions for each one can be 
 | `top_[n]_pair_corr` | Top [n] correlations between fragments |
 | `mean_prec_frag_corr` | Mean precursor to fragment correlation |
 | `max_prec_frag_corr` | Maximum precursor to fragment correlation |
-| `PredVal` | Score from the target-decoy classifier (1 is target): of the plex set with two or more channels, of the precursor label-free |
-| `Qvalue` | Run-level q-value, from PredVal: of the plex set with two or more channels, of the precursor label-free |
-| `is_decoy_channel` | Is this precursor in the decoy channel (`--decoy_channel`) |
-| `ChannelScore` | Channel FDR model score for this channel of the plex set |
-| `Channel_Qvalue` | Channel-level q-value: this channel against the decoy channel (none for the decoy channel itself) |
-| `Protein_Channel_Qvalue` | Channel-level protein q-value: the protein in this channel against the decoy channel |
-| `gauss_r2_joint` | Fit of one Gaussian elution peak to the MS1 and MS2 traces together (mean R^2 of the two) |
-| `MS1_quality` | How far to trust the MS1 quant (plex_Area): percentile of ChannelScore (without a channel-level FDR, PredVal) and gauss_r2_joint; x 0.01 without an MS1 quant |
-| `Global_Qvalue` | (combined_filtered_IDs) Q-value of the precursor over every run |
-| `Protein_Global_Qvalue` | (combined_filtered_IDs) Q-value of the protein over every run |
+| `PredVal` | Raw score from the target-decoy classifier (1 is target) |
+| `Qvalue` | Q-value of the precursor |
+| `BestChannel_Qvalue` | Best q-value of the precursor plex set |
 | `plexfitMS1` | Fitted MS1 coefficient at max |
 | `plexfitMS1_p` | Correlation of theoretical MS1 isotope distribution with observed peaks |
-| `plexfittrace` | Fitted MS1 coefficients of elution trace (list, one per MS1 scan of the fit window) |
-| `plexfit_ps` | Correlation of theoretical MS1 isotope distribution with observed peaks for each fit in elution trace (list; 0 where nothing was fitted) |
-| `plexfittrace_spec_all` | All MS1 spectra used for MS1 fitting (list of scan numbers) |
-| `plexfittrace_all` | All fitted MS1 coefficients (list) |
-| `plexfittrace_ps_all` | Correlation of theoretical MS1 isotope distribution with observed peaks for each fit (list; NaN where nothing was fitted) |
+| `plexfittrace` | Fitted MS1 coefficients of elution trace |
+| `plexfit_ps` | Correlation of theoretical MS1 isotope distribution with observed peaks for each fit in elution trace |
+| `plexfittrace_spec_all` | All MS1 spectra used for MS1 fitting |
+| `plexfittrace_all` | All fitted MS1 coefficients |
+| `plexfittrace_ps_all` | Correlation of theoretical MS1 isotope distribution with observed peaks for each fit |
 | `plex_Area` | Area under fitted MS1 coefficients |
 | `ms1_apex_scan` | MS1 apex scan selected for MS quantitation |
 | `ms1_cor` | Correlation between MS2 coefficients and monoisotopic trace |
 | `traceproduct` | Product of MS1xMS1 correlations |
 | `iso_cor` | Correlation between theoretical and observed MS1 isotopes |
 | `MS1_Int` | Observed intensity of MS1 monoisotopic peak at max |
-| `all_ms1_specs` | MS1 spectra searched for monoisotopic peak (list of scan numbers) |
+| `all_ms1_specs` | MS1 spectra searched for monoisotopic peak |
 | `MS1_Area` | Area under elution trace of MS1 monoisotopic trace |
-| `all_ms1_iso[n]vals` | Observed MS1 intensities for the [n]th isotopic peak (0 being the monoisotopic peak): its fit row's summed intensity at each scan (list) |
+| `all_ms1_iso[n]vals` | Observed MS1 intensities for the [n]th isotopic peak (0 being the monoisotopic peak) |
 | `last_aa` | Last amino acid in the peptide sequence |
 | `seq_len` | Length of the amino acid sequence |
 | `run_chan` | Sample run and channel concatenated |
@@ -522,26 +552,18 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
 │   └── [experiment_plots].png
 └── [file]_results/
     ├── filtered_IDs.parquet
-    ├── filtered_precursors.parquet
+    ├── filtered_IDs.csv
     ├── Summary.txt
     ├── first_search/
     │   └── firstSearch.tsv
-    ├── channel_fdr/          (with a decoy channel)
-    │   ├── channel_features.parquet
-    │   ├── feature_importance.csv
-    │   ├── [channel_fdr_plots].png
-    │   └── ECDF/
-    │       └── [feature].png
     ├── outputs/
     │   ├── all_IDs_filtered.parquet
-    │   ├── all_precursors.parquet
+    │   ├── all_IDs.csv
     │   ├── config.json
     │   ├── decoylibsearch_coeffs.parquet
     │   └── params.txt
-    └── scoring/
-        ├── plex_set_features.parquet   (two or more channels)
-        ├── feature_importance.csv
-        └── [scoring_plots].png
+    ├── scoring/
+    └────── [scoring_plots].png
 
 ```
 
