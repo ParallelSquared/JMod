@@ -98,18 +98,18 @@ def protein_target_decoy_ratio(target_proteins, decoy_proteins):
     return n_t / n_d
 
 
-def protein_fdr(ids, target_decoy_ratio, fdr_threshold, infer=True):
+def protein_fdr(ids, target_decoy_ratio, fdr_threshold, mode="parsimony"):
     """*ids* (the run's quantified IDs) with the run's protein groups and their
     q-values: protein_group (assign_protein_groups), Protein_Qvalue
     (protein_run_qvalues) and, where the channel FDR scored the run (a
     ChannelScore column: with a decoy channel), Protein_Channel_Qvalue
     (protein_channel_qvalues), all on the same groups.  *target_decoy_ratio*
-    is the run's protein ratio (protein_target_decoy_ratio).  Without *infer*
-    (--no_prot_inf) each protein string is its own group."""
+    is the run's protein ratio (protein_target_decoy_ratio).  *mode* is
+    --protein_groups (assign_protein_groups)."""
     logger.info("")
     logger.info("Computing Protein FDR")
     ids["run_chan"] = ids["file_name"].astype(str) + ids["channel"].astype(str)+ ids["silac_channel"].astype(str)
-    ids = assign_protein_groups(ids, fdr_threshold, infer)
+    ids = assign_protein_groups(ids, fdr_threshold, mode)
     ids["Protein_Qvalue"] = protein_run_qvalues(ids, target_decoy_ratio, fdr_threshold)
     n = ids.loc[ids["Protein_Qvalue"] < fdr_threshold, "protein_group"].nunique()
     logger.info(f"Protein groups at {fdr_threshold:.0%} FDR: {n}")
@@ -119,23 +119,33 @@ def protein_fdr(ids, target_decoy_ratio, fdr_threshold, infer=True):
     return ids
 
 
-def assign_protein_groups(df, fdr_threshold, infer=True):
-    """protein_group onto *df* (the run's IDs): the groups (protein_groups)
-    inferred from the precursors (untag_prec) at Qvalue < *fdr_threshold* --
-    each plex set's, or label-free each precursor's -- targets and decoys
-    apart.  Every row gets its protein string's group (a decoy row its decoy
-    group), null when no precursor of the string passed.  Without *infer*,
-    each string that has one is its own group, as written."""
+def assign_protein_groups(df, fdr_threshold, mode="parsimony"):
+    """protein_group onto *df* (the run's IDs), from the precursors
+    (untag_prec) at Qvalue < *fdr_threshold* -- each plex set's, or label-free
+    each precursor's -- targets and decoys apart.  Every row gets its protein
+    string's group (a decoy row its decoy group), null when no precursor of
+    the string passed.  By *mode* (--protein_groups):
+      - parsimony: the groups inferred from the strings (protein_groups).
+      - restricted: each string less the accessions in no parsimony group, so
+        a precursor shared by proteins that are both there is its own group
+        (A, B and A;B), and one shared with a protein that is not joins the
+        other's (A;C is A).
+      - library: each string as written (the library's protein groups:
+        spectral_fitting.protein_column)."""
     is_decoy = df["is_decoy"].to_numpy(dtype=bool)
     passing = ((df["Qvalue"] < fdr_threshold) & df["protein"].notna()).to_numpy()
     group = pd.Series(None, index=df.index, dtype=object)
     for decoy in (False, True):
         rows = is_decoy == decoy
         side = df[passing & rows]
-        if infer:
-            mapping = protein_groups(side["protein"], side["untag_prec"], side["Qvalue"])
-        else:
+        if mode == "library":
             mapping = {string: string for string in side["protein"].unique()}
+        else:
+            mapping = protein_groups(side["protein"], side["untag_prec"], side["Qvalue"])
+        if mode == "restricted":
+            present = {a for g in set(mapping.values()) for a in g.split(";")}
+            mapping = {string: ";".join(sorted(a for a in string.split(";") if a in present))
+                       for string in mapping}
         group[rows] = df.loc[rows, "protein"].map(mapping)
     df["protein_group"] = group
     return df

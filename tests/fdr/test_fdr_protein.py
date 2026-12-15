@@ -189,8 +189,8 @@ class TestProteinFdrOnGroups:
         out = protein_fdr(self._ids(), target_decoy_ratio=1.0, fdr_threshold=0.6)
         assert out["protein_group"].iloc[2] == "C"
 
-    def test_without_inference_each_string_is_its_own_group(self):
-        out = protein_fdr(self._ids(), target_decoy_ratio=1.0, fdr_threshold=0.01, infer=False)
+    def test_library_mode_takes_each_string_as_written(self):
+        out = protein_fdr(self._ids(), target_decoy_ratio=1.0, fdr_threshold=0.01, mode="library")
         assert out["protein_group"].tolist()[:2] == ["A", "A;B"]   # the shared string is not merged
         assert out["protein_group"].iloc[3] == "D"
         assert out["protein_group"].iloc[[2, 4]].isna().all()
@@ -212,3 +212,35 @@ def test_channel_qvalues_are_on_the_groups():
     # channel 0: A 0.9, B 0.8, then the decoy channel's 0.5, 0.3: 1/2 for both
     assert q.iloc[[0, 1, 3]].tolist() == pytest.approx([0.5, 0.5, 0.5])
     assert q.iloc[[2, 4]].isna().all()
+
+
+class TestRestrictedProteinGroups:
+    """--protein_groups restricted: each string less the proteins parsimony
+    leaves out."""
+
+    @staticmethod
+    def _ids(rows):
+        protein, precursor, qvalue = zip(*rows)
+        n = len(rows)
+        return pd.DataFrame({"file_name": "f", "channel": 0, "silac_channel": np.nan,
+                             "protein": protein, "untag_prec": precursor, "Qvalue": qvalue,
+                             "is_decoy": False, "PredVal": 0.9})
+
+    def test_a_precursor_shared_by_two_proteins_there_is_its_own_group(self):
+        out = protein_fdr(self._ids([("A", "a1", 0.001), ("B", "b1", 0.001), ("A;B", "s", 0.001)]),
+                          1.0, 0.01, mode="restricted")
+        assert out["protein_group"].tolist() == ["A", "B", "A;B"]
+
+    def test_a_protein_with_no_evidence_of_its_own_is_left_out(self):
+        # C's only precursor is shared with A: C is not in parsimony's set
+        out = protein_fdr(self._ids([("A", "a1", 0.001), ("A;C", "s", 0.001)]), 1.0, 0.01, mode="restricted")
+        assert out["protein_group"].tolist() == ["A", "A"]
+
+    def test_ras(self):
+        # NRAS (P01111) has a unique peptide; HRAS (P01112) and KRAS (P01116) are
+        # there together (QAQDLAR), so every string keeps its accessions
+        rows = [("P01111", "SFADINLYR_2", 0.0002), ("P01111;P01112", "QGVEDAFYTLVR_2", 0.0003),
+                ("P01111;P01112;P01116", "LVVVGAGGVGK_2", 0.007), ("P01112;P01116", "QAQDLAR_2", 0.0003)]
+        out = protein_fdr(self._ids(rows), 1.0, 0.01, mode="restricted")
+        assert out["protein_group"].tolist() == ["P01111", "P01111;P01112", "P01111;P01112;P01116",
+                                                 "P01112;P01116"]

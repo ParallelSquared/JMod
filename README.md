@@ -231,9 +231,10 @@ Some commonly used search parameters are listed below. A more extensive list of 
 --apex_jitter
   Allow center scan for MS1 quant to slide this many scans if intensity is monotonically increasing.
   default = 0
---no_prot_inf
-  No protein inference: each ID's protein group is the library's protein group (ProteinGroup/Protein.Group) as written, as DIA-NN's --no-prot-inf. Without it, JMod infers protein groups (parsimony) from the library's Protein.Ids.
-  default = False
+--protein_groups
+  How IDs are rolled up to protein groups.
+  default = parsimony (groups inferred by parsimony from the library's Protein.Ids)
+  other options: restricted (each Protein.Ids string, less the proteins parsimony leaves out: precursors of A, B and A;B make 3 groups), library (the library's protein groups as written, as DIA-NN's --no-prot-inf)
 --free_apex
   Allow channels to be quantified in different scans. For example, useful for non-coeluting channels caused by deuterium.
   default = False

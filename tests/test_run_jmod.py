@@ -915,17 +915,24 @@ class TestCheckLibraryProteins:
         run_jmod.check_library_proteins(self._store(protein_group="P1"))
         assert any("protein groups" in r.getMessage() for r in app_log if r.levelname == "WARNING")
 
-    def test_no_prot_inf_takes_the_protein_groups(self, monkeypatch, app_log):
+    def test_library_mode_takes_the_protein_groups(self, monkeypatch, app_log):
         from src import run_jmod, config
         from src.spectral_fitting import protein_column
         from src.utils.errors import JModError
-        monkeypatch.setattr(config.args, "no_prot_inf", True)
+        monkeypatch.setattr(config.args, "protein_groups", "library")
         store = self._store(UniprotID="P1;P2", protein_group="P1")
         run_jmod.check_library_proteins(store)
         assert protein_column(store) is store.protein_group
         assert not [r for r in app_log if r.levelname == "WARNING"]
         with pytest.raises(JModError):                      # Protein.Ids only: no groups to take
             run_jmod.check_library_proteins(self._store(UniprotID="P1;P2"))
+
+    def test_an_unknown_mode_fails(self, monkeypatch):
+        from src import run_jmod, config
+        from src.utils.errors import JModError
+        monkeypatch.setattr(config.args, "protein_groups", "razor")
+        with pytest.raises(JModError):
+            run_jmod.check_library_proteins(self._store(UniprotID="P1"))
 
     def test_neither_fails(self):
         from src import run_jmod

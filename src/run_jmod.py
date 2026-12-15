@@ -51,6 +51,7 @@ from src.fdr.score_run import channel_fdr, score_ids
 from src.ms1_quant import add_ms1_quality, quantify_ms1
 from src.utils.gui_utils import load_settings, save_settings
 from src.models.run_state import RunState
+from src.default_dict import default_dict
 from src.utils.errors import JModError, report_error, mark_run_failed
 from src.multi_run import combine_runs, mbr_library_rts, mbr_targets
 
@@ -881,13 +882,18 @@ def load_library(lib_file, mass_tag, mod_edits):
 def check_library_proteins(spectrumLibrary):
     """Protein inference needs each entry's proteins: the library's
     Protein.Ids, or else its protein groups, with a warning
-    (spectral_fitting.protein_column).  With --no_prot_inf, its protein
-    groups.  Raises when it has none."""
+    (spectral_fitting.protein_column).  With --protein_groups library, its
+    protein groups.  Raises when it has none, or on an unknown --protein_groups."""
+    # TODO: remove once config validates every option against default_dict's
+    # 'values' (the TODO in config.py), which covers --protein_groups
+    modes = default_dict["protein_groups"]["values"]
+    if config.args.protein_groups not in modes:
+        raise JModError(f"--protein_groups {config.args.protein_groups}: must be one of {', '.join(modes)}")
     proteins = protein_column(spectrumLibrary)
-    if config.args.no_prot_inf:
+    if config.args.protein_groups == "library":
         if proteins is None:
-            raise JModError("The library has no protein groups: --no_prot_inf takes them from the library")
-        logger.info("No protein inference: protein groups from the library")
+            raise JModError("The library has no protein groups: --protein_groups library takes them from the library")
+        logger.info("Protein groups from the library")
         return
     if proteins is None:
         raise JModError("The library has no Protein.Ids or protein groups: protein inference needs one")
@@ -1386,7 +1392,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
     del channel_ids
     ids = protein_fdr(ids, runState.protein_target_decoy_ratio, config.fdr_threshold,
-                      infer=not config.args.no_prot_inf)
+                      mode=config.args.protein_groups)
     ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
     write_results(ids, list_cols, results_folder)
