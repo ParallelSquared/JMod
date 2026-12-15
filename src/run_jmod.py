@@ -881,8 +881,14 @@ def load_library(lib_file, mass_tag, mod_edits):
 def check_library_proteins(spectrumLibrary):
     """Protein inference needs each entry's proteins: the library's
     Protein.Ids, or else its protein groups, with a warning
-    (spectral_fitting.protein_column).  Raises when it has neither."""
+    (spectral_fitting.protein_column).  With --no_prot_inf, its protein
+    groups.  Raises when it has none."""
     proteins = protein_column(spectrumLibrary)
+    if config.args.no_prot_inf:
+        if proteins is None:
+            raise JModError("The library has no protein groups: --no_prot_inf takes them from the library")
+        logger.info("No protein inference: protein groups from the library")
+        return
     if proteins is None:
         raise JModError("The library has no Protein.Ids or protein groups: protein inference needs one")
     if proteins is spectrumLibrary.protein_group and config.protein_column != "protein_group":
@@ -1361,6 +1367,15 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     timeplex = config.args.timeplex
     rt_tol, im_tol, ratio = runState.opt_rt_tol, runState.opt_im_precision, runState.target_decoy_ratio
     rt_sigma, im_scale = apex_prior_scales(rt_tol, elution_fwhm, getattr(runState, "opt_im_accuracy", None))
+    # TODO: pandas PerformanceWarning "DataFrame is highly fragmented" on real
+    # runs.  Each step below adds its columns to *ids* one at a time (one new
+    # block each) and nothing consolidates the frame between steps, so it passes
+    # pandas' 100-block limit by channel_fdr and every later column insert warns
+    # (score_run.channel_fdr, fdr_protein.protein_fdr, ms1_quant.add_ms1_quality).
+    # The old protein FDR ended in a merge, which happened to make a fresh frame;
+    # protein_fdr keeps the index (no merge), so the later inserts warn too now.
+    # Fix at the source: each step builds its columns together and adds them
+    # once (assign / concat), not a copy() at each step.
     large_prec, ids, scans, list_cols = get_large_prec(decoylib_search_path, rt_tol, timeplex=timeplex,
                                                        rt_sigma=rt_sigma, im_scale=im_scale)
     ids = add_row_features(ids, list_cols, DIAspectra, spectrumLibrary, mass_tag, SILAC, timeplex,
@@ -1370,7 +1385,8 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
     del channel_ids
-    ids = protein_fdr(ids, runState.protein_target_decoy_ratio, config.fdr_threshold)
+    ids = protein_fdr(ids, runState.protein_target_decoy_ratio, config.fdr_threshold,
+                      infer=not config.args.no_prot_inf)
     ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
     write_results(ids, list_cols, results_folder)

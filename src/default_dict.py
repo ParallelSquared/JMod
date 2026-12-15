@@ -204,6 +204,18 @@ default_dict = {
         'special_upload': False,
         'values': '+'
     },
+    'no_prot_inf': {  ## no protein inference: each ID's protein group is the library's protein
+                      ## group (ProteinGroup/Protein.Group) as written, as DIA-NN's --no-prot-inf
+        'flags': ('--no_prot_inf',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': 'bool',
+        'widget': 'checkbox',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': "+"
+    },
     'free_apex': {
         'flags': ('--free_apex',),
         'default': False,

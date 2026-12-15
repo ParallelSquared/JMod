@@ -34,12 +34,16 @@ def protein_groups(protein, precursor, qvalue):
 
     *protein*, *precursor* and *qvalue* are aligned: each precursor's protein
     string and q-value, one or more rows per precursor (its best q-value
-    counts).  Accessions with the same precursors are one group; a group whose
-    precursors are a strict subset of another's is dropped; the rest are taken
-    greedily, the group with the most precursors not yet assigned first (ties:
-    the lower best precursor q-value, then the name), and each precursor goes
-    to the first group taken that contains it.  All precursors of one string
-    match the same accessions, so they always share a group.
+    counts).  Accessions with the same precursors are one group.  The groups
+    are taken greedily, the one with the most precursors not yet assigned
+    first (ties: the lower best precursor q-value, then the name), and each
+    precursor goes to the first group taken that contains it.  A group taken
+    absorbs every other group left with exactly the same unassigned precursors:
+    on what is left to explain they cannot be told apart (e.g. HRAS and KRAS
+    once NRAS has its peptides shared with both).  A group whose precursors
+    were all assigned before its turn explains nothing more and is dropped.
+    All precursors of one string match the same accessions, so they always
+    share a group.
     """
     string_precursors, best_q = {}, {}
     for string, prec, q in zip(protein, precursor, qvalue):
@@ -56,28 +60,30 @@ def protein_groups(protein, precursor, qvalue):
         by_set.setdefault(frozenset(precs), []).append(accession)
     groups = [(";".join(sorted(accessions)), precs) for precs, accessions in by_set.items()]
 
-    # A group whose every precursor is in a bigger group explains nothing more
     precursor_groups = {}
     for g, (_, precs) in enumerate(groups):
         for p in precs:
             precursor_groups.setdefault(p, []).append(g)
-    kept = [g for g, (_, precs) in enumerate(groups)
-            if not any(h != g and len(groups[h][1]) > len(precs) and precs <= groups[h][1]
-                       for h in precursor_groups[next(iter(precs))])]
+
+    def unassigned(g):
+        return frozenset(p for p in groups[g][1] if p not in assigned)
 
     # Greedy cover; an entry whose count went stale is pushed back at its current one
     assigned = {}
-    heap = [(-len(groups[g][1]), min(best_q[p] for p in groups[g][1]), groups[g][0], g) for g in kept]
+    heap = [(-len(precs), min(best_q[p] for p in precs), name, g) for g, (name, precs) in enumerate(groups)]
     heapq.heapify(heap)
     while heap:
         count, q, name, g = heapq.heappop(heap)
-        unassigned = [p for p in groups[g][1] if p not in assigned]
-        if not unassigned:
+        left = unassigned(g)
+        if not left:
             continue
-        if len(unassigned) != -count:
-            heapq.heappush(heap, (-len(unassigned), q, name, g))
+        if len(left) != -count:
+            heapq.heappush(heap, (-len(left), q, name, g))
             continue
-        for p in unassigned:
+        # The groups left with the same precursors to explain join this one
+        tied = {h for p in left for h in precursor_groups[p] if h != g and unassigned(h) == left}
+        name = ";".join(sorted(a for h in (g, *tied) for a in groups[h][0].split(";")))
+        for p in left:
             assigned[p] = name
     return {string: assigned[next(iter(precs))] for string, precs in string_precursors.items()}
 
@@ -92,17 +98,18 @@ def protein_target_decoy_ratio(target_proteins, decoy_proteins):
     return n_t / n_d
 
 
-def protein_fdr(ids, target_decoy_ratio, fdr_threshold):
+def protein_fdr(ids, target_decoy_ratio, fdr_threshold, infer=True):
     """*ids* (the run's quantified IDs) with the run's protein groups and their
     q-values: protein_group (assign_protein_groups), Protein_Qvalue
     (protein_run_qvalues) and, where the channel FDR scored the run (a
     ChannelScore column: with a decoy channel), Protein_Channel_Qvalue
     (protein_channel_qvalues), all on the same groups.  *target_decoy_ratio*
-    is the run's protein ratio (protein_target_decoy_ratio)."""
+    is the run's protein ratio (protein_target_decoy_ratio).  Without *infer*
+    (--no_prot_inf) each protein string is its own group."""
     logger.info("")
     logger.info("Computing Protein FDR")
     ids["run_chan"] = ids["file_name"].astype(str) + ids["channel"].astype(str)+ ids["silac_channel"].astype(str)
-    ids = assign_protein_groups(ids, fdr_threshold)
+    ids = assign_protein_groups(ids, fdr_threshold, infer)
     ids["Protein_Qvalue"] = protein_run_qvalues(ids, target_decoy_ratio, fdr_threshold)
     n = ids.loc[ids["Protein_Qvalue"] < fdr_threshold, "protein_group"].nunique()
     logger.info(f"Protein groups at {fdr_threshold:.0%} FDR: {n}")
@@ -112,19 +119,23 @@ def protein_fdr(ids, target_decoy_ratio, fdr_threshold):
     return ids
 
 
-def assign_protein_groups(df, fdr_threshold):
+def assign_protein_groups(df, fdr_threshold, infer=True):
     """protein_group onto *df* (the run's IDs): the groups (protein_groups)
     inferred from the precursors (untag_prec) at Qvalue < *fdr_threshold* --
     each plex set's, or label-free each precursor's -- targets and decoys
     apart.  Every row gets its protein string's group (a decoy row its decoy
-    group), null when no precursor of the string passed."""
+    group), null when no precursor of the string passed.  Without *infer*,
+    each string that has one is its own group, as written."""
     is_decoy = df["is_decoy"].to_numpy(dtype=bool)
     passing = ((df["Qvalue"] < fdr_threshold) & df["protein"].notna()).to_numpy()
     group = pd.Series(None, index=df.index, dtype=object)
     for decoy in (False, True):
         rows = is_decoy == decoy
         side = df[passing & rows]
-        mapping = protein_groups(side["protein"], side["untag_prec"], side["Qvalue"])
+        if infer:
+            mapping = protein_groups(side["protein"], side["untag_prec"], side["Qvalue"])
+        else:
+            mapping = {string: string for string in side["protein"].unique()}
         group[rows] = df.loc[rows, "protein"].map(mapping)
     df["protein_group"] = group
     return df

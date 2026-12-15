@@ -137,6 +137,19 @@ class TestProteinGroups:
         assert set(groups.values()) == {"A", "B"}
         assert groups["A;C"] == "A" and groups["B;C"] == "B"
 
+    def test_proteins_left_with_the_same_precursors_are_one_group(self):
+        # NRAS (P01111) has a unique peptide and takes every peptide it shares.
+        # QAQDLAR, HRAS's (P01112) and KRAS's (P01116), is left: they cannot be
+        # told apart on it, so they are one group -- though KRAS's peptides are
+        # a subset of HRAS's
+        rows = [("P01111", "SFADINLYR_2", 0.0002),
+                ("P01111;P01112", "DSDDVPMVLVGNK_3", 0.002), ("P01111;P01112", "QGVEDAFYTLVR_2", 0.0003),
+                ("P01111;P01112", "QGVEDAFYTLVR_3", 0.0006),
+                ("P01111;P01112;P01116", "LVVVGAGGVGK_2", 0.007), ("P01111;P01112;P01116", "LVVVGAGGVGK_3", 0.003),
+                ("P01112;P01116", "QAQDLAR_2", 0.0003)]
+        assert self._groups(rows) == {"P01111": "P01111", "P01111;P01112": "P01111",
+                                      "P01111;P01112;P01116": "P01111", "P01112;P01116": "P01112;P01116"}
+
     def test_a_precursor_seen_twice_counts_once_at_its_best_qvalue(self):
         rows = [("A", "a1", 0.5), ("A", "a1", 0.001), ("B", "b1", 0.002), ("A;B", "s", 0.003)]
         assert self._groups(rows)["A;B"] == "A"
@@ -175,6 +188,12 @@ class TestProteinFdrOnGroups:
     def test_the_threshold_sets_which_precursors_count(self):
         out = protein_fdr(self._ids(), target_decoy_ratio=1.0, fdr_threshold=0.6)
         assert out["protein_group"].iloc[2] == "C"
+
+    def test_without_inference_each_string_is_its_own_group(self):
+        out = protein_fdr(self._ids(), target_decoy_ratio=1.0, fdr_threshold=0.01, infer=False)
+        assert out["protein_group"].tolist()[:2] == ["A", "A;B"]   # the shared string is not merged
+        assert out["protein_group"].iloc[3] == "D"
+        assert out["protein_group"].iloc[[2, 4]].isna().all()
 
     def test_the_ratio_scales_the_qvalues(self):
         out = protein_fdr(self._ids(), target_decoy_ratio=0.5, fdr_threshold=0.01)

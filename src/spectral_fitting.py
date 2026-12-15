@@ -2716,13 +2716,14 @@ def hits_to_arrow(hits, pa_schema):
 # branch is then dead (the check raises first) and goes.
 def protein_column(library):
     """Each library entry's protein: config.protein_column (the library's
-    Protein.Ids, which protein inference needs), or, in a library without it,
-    its protein groups; None when neither is filled in (judged by the first
-    entry): fit_to_lib2 then writes "NA"."""
+    Protein.Ids, which protein inference needs), or, in a library without it
+    or with --no_prot_inf, its protein groups; None when that is not filled in
+    (judged by the first entry): fit_to_lib2 then writes "NA"."""
     first = library.key_to_idx[next(iter(library.key_to_idx))]
     columns = {'protein_group': library.protein_group, 'protein_name': library.protein_name,
                'genes': library.genes, 'UniprotID': library.uniprot_id}
-    for name in (config.protein_column, 'protein_group'):
+    names = ('protein_group',) if config.args.no_prot_inf else (config.protein_column, 'protein_group')
+    for name in names:
         column = columns.get(name)
         if column is not None and column[first] not in (None, ''):
             return column
