@@ -88,29 +88,18 @@ def protein_groups(protein, precursor, qvalue):
     return {string: assigned[next(iter(precs))] for string, precs in string_precursors.items()}
 
 
-def protein_target_decoy_ratio(target_proteins, decoy_proteins):
-    """The protein FDR's target/decoy ratio: the distinct accessions of
-    *target_proteins* over those of *decoy_proteins* (protein strings, their
-    accessions ";"-joined), as the precursors' ratio counts entries."""
-    def accessions(strings):
-        return {a for s in strings if isinstance(s, str) and s for a in s.split(";")}
-    n_t, n_d = len(accessions(target_proteins)), len(accessions(decoy_proteins))
-    return n_t / n_d
-
-
-def protein_fdr(ids, target_decoy_ratio, fdr_threshold, mode="parsimony"):
+def protein_fdr(ids, fdr_threshold, mode="parsimony"):
     """*ids* (the run's quantified IDs) with the run's protein groups and their
     q-values: protein_group (assign_protein_groups), Protein_Qvalue
     (protein_run_qvalues) and, where the channel FDR scored the run (a
     ChannelScore column: with a decoy channel), Protein_Channel_Qvalue
-    (protein_channel_qvalues), all on the same groups.  *target_decoy_ratio*
-    is the run's protein ratio (protein_target_decoy_ratio).  *mode* is
+    (protein_channel_qvalues), all on the same groups.  *mode* is
     --protein_groups (assign_protein_groups)."""
     logger.info("")
     logger.info("Computing Protein FDR")
     ids["run_chan"] = ids["file_name"].astype(str) + ids["channel"].astype(str)+ ids["silac_channel"].astype(str)
     ids = assign_protein_groups(ids, fdr_threshold, mode)
-    ids["Protein_Qvalue"] = protein_run_qvalues(ids, target_decoy_ratio, fdr_threshold)
+    ids["Protein_Qvalue"] = protein_run_qvalues(ids, fdr_threshold)
     n = ids.loc[ids["Protein_Qvalue"] < fdr_threshold, "protein_group"].nunique()
     logger.info(f"Protein groups at {fdr_threshold:.0%} FDR: {n}")
     if "ChannelScore" in ids.columns:
@@ -151,19 +140,23 @@ def assign_protein_groups(df, fdr_threshold, mode="parsimony"):
     return df
 
 
-def protein_run_qvalues(df, target_decoy_ratio, fdr_threshold):
+def protein_run_qvalues(df, fdr_threshold):
     """Protein_Qvalue for every row of *df* (the run's IDs, with protein_group:
     assign_protein_groups): each group scored by the best PredVal of its
     precursors at Qvalue < *fdr_threshold*, the target groups ranked against
-    the decoy groups with *target_decoy_ratio*.  The q-value of the row's
-    group on the target rows; null on the decoy rows and rows with no group."""
+    the decoy groups.  The q-value of the row's group on the target rows; null
+    on the decoy rows and rows with no group.
+
+    No target/decoy ratio: a protein almost never loses every decoy, so target
+    and decoy proteins are as many (whole library, rev_tag: 4 of 26,446 target
+    accessions without a decoy on the predicted 9plex library, 16 of 10,143 on
+    a DIA-NN empirical one -- ratios 1.0002 and 1.0016)."""
     is_decoy = df["is_decoy"].to_numpy(dtype=bool)
     passing = df[(df["Qvalue"] < fdr_threshold).to_numpy() & df["protein_group"].notna().to_numpy()]
     # Sorted (groupby) first: the estimator's ties keep the row order
     scores = (passing.assign(is_decoy=passing["is_decoy"].astype(bool))
               .groupby(["is_decoy", "protein_group"])["PredVal"].max().reset_index())
-    scores["q"] = target_decoy_qvalues(scores["PredVal"].to_numpy(), scores["is_decoy"].to_numpy(),
-                                       target_decoy_ratio)
+    scores["q"] = target_decoy_qvalues(scores["PredVal"].to_numpy(), scores["is_decoy"].to_numpy())
     target_q = scores[~scores["is_decoy"]].set_index("protein_group")["q"]
     return df["protein_group"].map(target_q).where(~is_decoy)
 

@@ -82,7 +82,7 @@ def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
         "is_decoy": [False] * 4, "is_decoy_channel": [False, False, True, True],
         "protein": ["P1", "P2", "P1", "P2"], "untag_prec": ["p1", "p2", "p1", "p2"],
     })
-    report_id_counts(protein_fdr(df, target_decoy_ratio=1.0, fdr_threshold=0.01), str(tmp_path))
+    report_id_counts(protein_fdr(df, fdr_threshold=0.01), str(tmp_path))
     # the precursors at Qvalue; too few proteins for a protein FDR
     assert [line.split() for line in (tmp_path / "Summary.txt").read_text().splitlines()] == [
         ["IDs", "at", "1%", "FDR,", "A"],

@@ -17,8 +17,7 @@ import pandas as pd
 import pytest
 
 from src.fdr import fdr_protein
-from src.fdr.fdr_protein import (protein_channel_qvalues, protein_fdr, protein_groups,
-                                  protein_target_decoy_ratio)
+from src.fdr.fdr_protein import protein_channel_qvalues, protein_fdr, protein_groups
 
 
         
@@ -34,7 +33,7 @@ def test_protein_fdr_minimal(monkeypatch, tmp_path):
         "untag_prec": ["p1", "p2"],
     })
 
-    out = protein_fdr(df, target_decoy_ratio=1.0, fdr_threshold=0.01)
+    out = protein_fdr(df, fdr_threshold=0.01)
 
     assert isinstance(out, pd.DataFrame)
     assert "Protein_Qvalue" in out.columns  # main thing it produces
@@ -47,7 +46,7 @@ def test_protein_fdr_ranks_by_the_plex_set_when_there_is_one():
                        "Qvalue": [0.001, 0.001, 0.5], "PredVal": [0.9, 0.9, 0.2],
                        "is_decoy": [False, False, True], "protein": ["P1", "P1", "P1"],
                        "untag_prec": ["p1", "p1", "d1"]})
-    out = protein_fdr(df, target_decoy_ratio=1.0, fdr_threshold=0.01)
+    out = protein_fdr(df, fdr_threshold=0.01)
     # the decoy set fails its Qvalue, so only the target group is ranked: 1 / 1;
     # the q-value is on the target rows only
     assert out["Protein_Qvalue"].tolist()[:2] == pytest.approx([1.0, 1.0])
@@ -92,12 +91,12 @@ def test_protein_fdr_adds_the_channel_qvalues_only_after_a_channel_fdr(monkeypat
     monkeypatch.setattr(fdr_protein, "assign_protein_groups", lambda df, *args: df)
     monkeypatch.setattr(fdr_protein, "protein_run_qvalues", lambda df, *args: pd.Series(0.001, index=df.index))
     ids = TestProteinChannelQvalues._ids().assign(file_name="f", silac_channel=np.nan)
-    out = protein_fdr(ids, 1.0, 0.01)
+    out = protein_fdr(ids, 0.01)
     assert (out["Protein_Qvalue"] == 0.001).all()
     assert np.array_equal(out["Protein_Channel_Qvalue"], protein_channel_qvalues(ids), equal_nan=True)
     # label-free, or no decoy channel: no channel FDR, no ChannelScore
     label_free = TestProteinChannelQvalues._ids().assign(file_name="f", silac_channel=np.nan)
-    assert "Protein_Channel_Qvalue" not in protein_fdr(label_free.drop(columns="ChannelScore"), 1.0, 0.01).columns
+    assert "Protein_Channel_Qvalue" not in protein_fdr(label_free.drop(columns="ChannelScore"), 0.01).columns
 
 
 class TestProteinGroups:
@@ -155,13 +154,6 @@ class TestProteinGroups:
         assert self._groups(rows)["A;B"] == "A"
 
 
-def test_protein_target_decoy_ratio_counts_accessions():
-    # targets A, B, C (A twice); decoys A, B
-    assert protein_target_decoy_ratio(["A;B", "A", "C"], ["A", "B", None]) == pytest.approx(1.5)
-    with pytest.raises(ZeroDivisionError):                  # no decoy proteins: fails, no ratio
-        protein_target_decoy_ratio(["A"], [])
-
-
 class TestProteinFdrOnGroups:
     @staticmethod
     def _ids():
@@ -177,7 +169,7 @@ class TestProteinFdrOnGroups:
             "PredVal": [0.9, 0.8, 0.1, 0.7, 0.1]})
 
     def test_groups_and_qvalues(self):
-        out = protein_fdr(self._ids(), target_decoy_ratio=1.0, fdr_threshold=0.01)
+        out = protein_fdr(self._ids(), fdr_threshold=0.01)
         assert out["protein_group"].tolist()[:2] == ["A", "A"]
         assert out["protein_group"].iloc[3] == "D"          # the decoy side's own group
         assert out["protein_group"].iloc[[2, 4]].isna().all()   # no passing precursor of the string
@@ -186,18 +178,15 @@ class TestProteinFdrOnGroups:
         assert out["Protein_Qvalue"].iloc[2:].isna().all()
 
     def test_the_threshold_sets_which_precursors_count(self):
-        out = protein_fdr(self._ids(), target_decoy_ratio=1.0, fdr_threshold=0.6)
+        out = protein_fdr(self._ids(), fdr_threshold=0.6)
         assert out["protein_group"].iloc[2] == "C"
 
     def test_library_mode_takes_each_string_as_written(self):
-        out = protein_fdr(self._ids(), target_decoy_ratio=1.0, fdr_threshold=0.01, mode="library")
+        out = protein_fdr(self._ids(), fdr_threshold=0.01, mode="library")
         assert out["protein_group"].tolist()[:2] == ["A", "A;B"]   # the shared string is not merged
         assert out["protein_group"].iloc[3] == "D"
         assert out["protein_group"].iloc[[2, 4]].isna().all()
 
-    def test_the_ratio_scales_the_qvalues(self):
-        out = protein_fdr(self._ids(), target_decoy_ratio=0.5, fdr_threshold=0.01)
-        assert out["Protein_Qvalue"].iloc[0] == pytest.approx(0.5)
 
 
 def test_channel_qvalues_are_on_the_groups():
@@ -228,12 +217,12 @@ class TestRestrictedProteinGroups:
 
     def test_a_precursor_shared_by_two_proteins_there_is_its_own_group(self):
         out = protein_fdr(self._ids([("A", "a1", 0.001), ("B", "b1", 0.001), ("A;B", "s", 0.001)]),
-                          1.0, 0.01, mode="restricted")
+                          0.01, mode="restricted")
         assert out["protein_group"].tolist() == ["A", "B", "A;B"]
 
     def test_a_protein_with_no_evidence_of_its_own_is_left_out(self):
         # C's only precursor is shared with A: C is not in parsimony's set
-        out = protein_fdr(self._ids([("A", "a1", 0.001), ("A;C", "s", 0.001)]), 1.0, 0.01, mode="restricted")
+        out = protein_fdr(self._ids([("A", "a1", 0.001), ("A;C", "s", 0.001)]), 0.01, mode="restricted")
         assert out["protein_group"].tolist() == ["A", "A"]
 
     def test_ras(self):
@@ -241,6 +230,6 @@ class TestRestrictedProteinGroups:
         # there together (QAQDLAR), so every string keeps its accessions
         rows = [("P01111", "SFADINLYR_2", 0.0002), ("P01111;P01112", "QGVEDAFYTLVR_2", 0.0003),
                 ("P01111;P01112;P01116", "LVVVGAGGVGK_2", 0.007), ("P01112;P01116", "QAQDLAR_2", 0.0003)]
-        out = protein_fdr(self._ids(rows), 1.0, 0.01, mode="restricted")
+        out = protein_fdr(self._ids(rows), 0.01, mode="restricted")
         assert out["protein_group"].tolist() == ["P01111", "P01111;P01112", "P01111;P01112;P01116",
                                                  "P01112;P01116"]
