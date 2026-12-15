@@ -43,6 +43,7 @@ import atexit
 import sys
 import webbrowser
 from src.utils.gui_utils import load_settings, save_settings
+from src.utils.folder_dialog import ask_directories
 
 
 
@@ -242,10 +243,11 @@ class JModGUI(ThemedTk):
         self.file_dropdown.grid(row=0, column=1, padx=10, pady=10, sticky="ew")
         self.mzml_button = ttk.Button(self.input_frame, text="Browse", style="Accent.TButton", command=self.select_mzml)
         self.mzml_button.grid(row=0, column=2, padx=10, pady=10)
-        # .d is a directory, so it needs askdirectory rather than the file dialog.
+        # .d is a directory, so it needs a folder dialog rather than the file dialog:
+        # the system's own, with several folders selectable (ask_directories).
         self.d_button = ttk.Button(self.input_frame, text=".d", command=self.select_d_folder)
         self.d_button.grid(row=0, column=3, padx=(0, 10), pady=10)
-        Hovertip(self.d_button, "Add a Bruker timsTOF .d folder ")
+        Hovertip(self.d_button, "Add Bruker timsTOF .d folders")
         # Add a "Clear All" button
         # self.clear_button = ttk.Button(self.input_frame, text="Clear All", command=lambda: self.file_dropdown.clear_all())
         # self.clear_button.grid(row=0, column=3, padx=10, pady=10)
@@ -783,27 +785,32 @@ class JModGUI(ThemedTk):
 
     def select_d_folder(self):
         """
-        Open filedialog for a Bruker .d folder
+        Open the system's folder dialog for Bruker .d folders, several at once
+        (Ctrl/Shift-click, or Cmd-click on macOS).
         Button: Browse .d button
         """
-        folder = filedialog.askdirectory(title="Select a Bruker .d folder",
-                                         initialdir=self.last_opened_dir)
-        if not folder:
+        folders = ask_directories(title="Select Bruker .d folders",
+                                  initialdir=self.last_opened_dir, parent=self)
+        if not folders:
             return
-        folder = folder.rstrip("/\\")
-        if os.path.splitext(folder)[1].lower() != ".d":
-            tk.messagebox.showerror("Not a .d folder", f"{folder} is not a Bruker .d folder.")
-            return
-        self._add_d_folder(folder)
+        d_folders = [f for f in folders if os.path.splitext(f)[1].lower() == ".d"]
+        not_d = [f for f in folders if f not in d_folders]
+        if not_d:
+            tk.messagebox.showerror(
+                "Not .d folders",
+                "Not Bruker .d folders, so not added:\n\n" + "\n".join(not_d[:10])
+                + (f"\n... and {len(not_d) - 10} more" if len(not_d) > 10 else ""))
+        self._add_d_folders(d_folders)
 
-    def _add_d_folder(self, folder):
+    def _add_d_folders(self, folders):
         """
-        Add one Bruker .d folder to the file list, unless it is already there.
-        A .d with no peaks.parquet yet needs the Bruker SDK to be centroided: if
-        its path is not set, ask for it, or whether to add the folder without it.
+        Add Bruker .d folders to the file list, skipping any already there.
+        Reading .d data needs the Bruker SDK: if its path is not set, ask for it
+        once for all of them, and add none without it.
         Called by: select_d_folder, _offer_json_data_files
         """
-        if folder in self.file_dropdown.files:
+        folders = [f for f in folders if f not in self.file_dropdown.files]
+        if not folders:
             return
 
         # Only needed to centroid a .d that has no peaks.parquet yet; an already
@@ -837,11 +844,11 @@ class JModGUI(ThemedTk):
                 messagebox.showerror(
                     "Bruker SDK required",
                     "Reading .d data needs the Bruker timsdata SDK. "
-                    "Select the SDK folder to add this file.")
+                    f"Select the SDK folder to add {'these files' if len(folders) > 1 else 'this file'}.")
                 return
 
-        self.file_dropdown.add_files([folder])
-        self.last_opened_dir = os.path.dirname(folder)
+        self.file_dropdown.add_files(folders)
+        self.last_opened_dir = os.path.dirname(folders[-1])
 
     
 
@@ -1057,16 +1064,17 @@ class JModGUI(ThemedTk):
         if not add:
             return
 
-        missing, ms_files = [], []
+        missing, ms_files, d_folders = [], [], []
         for path in paths:
             if extension(path) not in counts:
                 continue
             if not os.path.exists(path):
                 missing.append(path)
             elif extension(path) == ".d":
-                self._add_d_folder(path.rstrip("/\\"))
+                d_folders.append(path.rstrip("/\\"))
             else:
                 ms_files.append(path)
+        self._add_d_folders(d_folders)
         self._add_mzml_or_raw(ms_files)
         if missing:
             shown = "\n".join(missing[:10]) + (f"\n... and {len(missing) - 10} more" if len(missing) > 10 else "")

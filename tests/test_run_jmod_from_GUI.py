@@ -148,7 +148,7 @@ class TestOfferJsonDataFiles:
         # Called on a stand-in for the GUI object: no window is needed
         import src.run_jmod_from_GUI as gui_module
         stand_in = types.SimpleNamespace(_DATA_FILE_KINDS=gui_module.JModGUI._DATA_FILE_KINDS,
-                                         _add_mzml_or_raw=MagicMock(), _add_d_folder=MagicMock())
+                                         _add_mzml_or_raw=MagicMock(), _add_d_folders=MagicMock())
         return lambda mzml: gui_module.JModGUI._offer_json_data_files(stand_in, mzml), stand_in
 
     def test_presets_are_not_asked_about(self, gui):
@@ -174,8 +174,72 @@ class TestOfferJsonDataFiles:
         with patch("tkinter.messagebox.askyesno", return_value=True),                 patch("tkinter.messagebox.showwarning") as warn:
             offer(paths)
         stand_in._add_mzml_or_raw.assert_called_once_with(paths[:2])
-        stand_in._add_d_folder.assert_called_once_with(paths[2])
+        stand_in._add_d_folders.assert_called_once_with([paths[2]])
         assert "gone.mzML" in warn.call_args.args[1]
+
+
+class TestSelectDFolders:
+    """The .d button adds every .d folder chosen in the system's folder dialog."""
+
+    @pytest.fixture
+    def gui(self):
+        # Called on a stand-in for the GUI object: no window is needed
+        import src.run_jmod_from_GUI as gui_module
+        stand_in = types.SimpleNamespace(last_opened_dir="", _add_d_folders=MagicMock())
+        return gui_module, lambda: gui_module.JModGUI.select_d_folder(stand_in), stand_in
+
+    def test_adds_all_chosen_d_folders(self, gui):
+        module, select, stand_in = gui
+        with patch.object(module, "ask_directories", return_value=["x/a.d", "x/B.D"]):
+            select()
+        stand_in._add_d_folders.assert_called_once_with(["x/a.d", "x/B.D"])
+
+    def test_other_folders_are_reported_and_left_out(self, gui):
+        module, select, stand_in = gui
+        with patch.object(module, "ask_directories", return_value=["x/a.d", "x/notes"]), \
+                patch("tkinter.messagebox.showerror") as error:
+            select()
+        assert "x/notes" in error.call_args.args[1]
+        stand_in._add_d_folders.assert_called_once_with(["x/a.d"])
+
+    def test_cancel_adds_nothing(self, gui):
+        module, select, stand_in = gui
+        with patch.object(module, "ask_directories", return_value=[]):
+            select()
+        stand_in._add_d_folders.assert_not_called()
+
+
+class TestAddDFolders:
+    """Several .d folders are added together, with one SDK check for all of them."""
+
+    @pytest.fixture
+    def gui(self):
+        import src.run_jmod_from_GUI as gui_module
+        stand_in = types.SimpleNamespace(
+            file_dropdown=types.SimpleNamespace(files=["x/old.d"], add_files=MagicMock()),
+            _bruker_sdk_path_resolved=MagicMock(return_value=None),
+            locate_bruker_sdk_path=MagicMock(return_value=None),
+            last_opened_dir="")
+        return lambda folders: gui_module.JModGUI._add_d_folders(stand_in, folders), stand_in
+
+    def test_without_the_sdk_it_asks_once_and_adds_none(self, gui):
+        add, stand_in = gui
+        with patch("src.run_jmod_from_GUI.load_settings", return_value={"bruker_sdk_path": None}), \
+                patch("src.run_jmod_from_GUI.save_settings"), \
+                patch("tkinter.messagebox.showerror") as error:
+            add(["x/a.d", "x/b.d", "x/c.d"])
+        stand_in.locate_bruker_sdk_path.assert_called_once()
+        error.assert_called_once()
+        stand_in.file_dropdown.add_files.assert_not_called()
+
+    def test_with_the_sdk_it_adds_the_new_ones(self, gui):
+        add, stand_in = gui
+        stand_in._bruker_sdk_path_resolved.return_value = "sdk/timsdata.dll"
+        with patch("src.run_jmod_from_GUI.load_settings", return_value={"bruker_sdk_path": "sdk"}):
+            add(["x/old.d", "x/a.d", "x/b.d"])
+        stand_in.locate_bruker_sdk_path.assert_not_called()
+        stand_in.file_dropdown.add_files.assert_called_once_with(["x/a.d", "x/b.d"])
+        assert stand_in.last_opened_dir == "x"
 
 
 class TestCommandLineArgs:
