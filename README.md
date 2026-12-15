@@ -361,26 +361,21 @@ uv run python path/to/run_jmod.py --inspect_library path/to/library.parquet --ta
 ---
 
 ###
-### Running JMod with Modifications
+### Running JMod with Modifications/Tags
 <!-- plexDIA section + PTM section (with the variable mods) -->
 
 Modifications can be declared, added, or removed when the library is loaded. The library file itself is never altered.
 
 | Command | Use |
 |---|---|
-| `--define_mod NAME,MASS` | Give the mass of a modification already in the library |
-| `--add_fixed_mod NAME,MASS,SITES` | Add a modification to every site |
-| `--add_variable_mod NAME,MASS,SITES` | Add a modified copy of each precursor |
-| `--strip_mod NAME,MASS,SITES` | Remove a modification |
+| `--define_mod NAME,MASS` | Declare a modification already in the library |
+| `--add_fixed_mod NAME,MASS,SITES` | Add a modification with the given name and mass to every site |
+| `--add_variable_mod NAME,MASS,SITES` | Add a copy of each precursor with the given modification name and mass at every site |
+| `--strip_mod NAME,MASS,SITES` | Remove a modification from the library (and adjust the masses accordingly) |
 
-- `NAME`: the modification's name, without brackets. Not case-sensitive.
-- `MASS`: monoisotopic mass shift in Da. Not needed for names JMod knows (UniMod, e.g. `UniMod:4`, or common names like `Oxidation`).
+- `NAME`: the modification's name
+- `MASS`: monoisotopic mass shift in Da. Not needed for names JMod knows (UniMod, e.g. `UniMod:4`).
 - `SITES`: `n` for the peptide N-terminus, plus any residues (e.g. `nK`).
-- Each command can be repeated.
-
-<!-- TODO: how we want to treat mods & tags & plexDIA -->
-
-In the below scenarios, the word 'modification' is used. However, the same commands can be applied to mass tags – tagging a library, untagging a library, etc. In that case, the command `--tag` must be used instead rather than `--define_mod`
 
 <details>
 <summary><strong> Tagged Library </strong></summary>
@@ -435,6 +430,16 @@ For example, to remove carbamidomethylation from cysteines, add heavy lysine (SI
 ```
 
 </details>
+
+### plexDIA and Mass Tags
+
+Mass tags (e.g. mTRAQ, dimethyl, PSMtag) are not added with `--add_fixed_mod` or declared with `--define_mod`. Instead, please select the tag with `--tag NAME`, where NAME is one of the mass tags in `src/MassTags` (e.g. `--tag mTRAQ`). Each mass tag file holds the tag's mass, sites and channels.
+
+- Label-free (untagged) library: `--tag` adds the tag to every site in the library, in every channel. No other command is needed.
+- One channel Tagged Library: `--tag` matches the library's tag to the closest channel by mass and makes the other channels from it. The library's tag name does not need to match the tag file's name.
+- Untagging a library: remove the tag with --strip_mod NAME,MASS. MASS is needed, since JMod does not know the library's own name for the tag.
+
+If a library holds a modification JMod does not know and no `--tag` is given, JMod stops with an error. Use `--tag` if it is the mass tag, or `--define_mod` if it is not. `--inspect_library` shows which applies. 
 
 
 ### UniMod
