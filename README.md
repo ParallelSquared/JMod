@@ -16,12 +16,15 @@ Kevin McDonnell, Daniel J. Geiszler, Nathan Wamsley, Jason Derks, Sarah Sipe, Za
   - [Windows Setup](#windows-setup)
   - [Linux/MacOS Setup](#linuxmacos-setup)
   - [Thermo Raw File Support](#thermo-raw-file-support)
+  - [Bruker Support](#bruker-support)
 - [Running a Search](#running-a-search)
-  - [File Conversion](#file-conversion)
   - [Library Structure](#library-structure)
   - [Graphical User Interface (GUI)](#running-jmod-with-the-graphical-user-interface-gui)
   - [Command Line Interface (CLI)](#running-jmod-with-the-command-line-interface-cli)
+  - [Modifications](#running-jmod-with-modifications)
+  - [UniMod](#unimod)
 - [Output Files](#output-files)
+  - [Structure of Results Directory](#structure-of-results-directory)
 
 ###
 ## Setting up JMod
@@ -77,7 +80,7 @@ Setup steps to download JMod for MacOS/Linux can be found below.
 <summary><strong> Setup Steps </strong>
 </summary>
 
-JMod supports direct processing of Thermo `.raw` files using Thermo's RawFileReader libraries. Thermo's RawFileReader requires .NET Core Framework 4.7.2, 4.4, 4.8.1, or 8.x and newer on Windows or Mono 6.12 or newer on Linux. It does not work with .NET Core 2.x or 3.x on Windows.
+JMod supports direct processing of Thermo `.raw` files using Thermo's RawFileReader libraries. Thermo's RawFileReader requires .NET Framework 4.7.2, 4.4, 4.8.1, or 8.x and newer on Windows or Mono 6.12 or newer on Linux. It does not work with .NET Core 2.x or 3.x on Windows.
 
 To enable `.raw` file support, please download the latest RawFileReader release, which can be found [here](https://pnnl-comp-mass-spec.github.io/Thermo-Raw-File-Reader/).
 
@@ -101,7 +104,7 @@ Thermo RawFileReader is developed and distributed by Pacific Northwest National 
 
 #### Unblocking Files
 
-- JMod may still throw an error after successfully downloading the Thermo RawFileReader. This may be due to unblocked files inside Thermo RawFileReader. Please make sure the files 
+- JMod may still throw an error after successfully downloading the Thermo RawFileReader. This may be due to blocked files inside Thermo RawFileReader. Please make sure the files 
 `ThermoFisher.CommonCore.Data.dll` and `ThermoFisher.CommonCore.RawFileReader.dll` have been unblocked after downloading "
 
 </details>
@@ -109,15 +112,46 @@ Thermo RawFileReader is developed and distributed by Pacific Northwest National 
 </details>
 
 
-### Bruker  Support
+### Bruker Support
 
 <details>
 <summary><strong> Setup Steps </strong>
 </summary>
 
+JMod supports direct processing of Bruker timsTOF `.d` folders using Bruker's timsdata SDK. The SDK is used to read each run's m/z and ion mobility calibration. Bruker provides the SDK for Windows and Linux only. On MacOS, the Windows version is run through Wine (see below).
+
+To enable `.d` file support, please download the latest timsdata SDK (TDF-SDK) from Bruker's software downloads page, which can be found [here](https://www.bruker.com/en/services/software-downloads/mass-spectrometry.html). The folder contains `win64/timsdata.dll` and `linux64/libtimsdata.so`.
+
+When using the JMod GUI, you will be prompted to point to the unzipped SDK folder. If running JMod with the command line, use `--bruker_sdk_path path/to/sdk_folder`. Both of these options will save this path to `data/settings.json` which will be used in future runs unless `--bruker_sdk_path` is specified. 
+
+The timsdata SDK is developed and distributed by Bruker Daltonics and is licensed and distributed separately from JMod.
+
 <details>
 <summary><strong> Common Troubleshooting Issues </strong>
-</summary> 
+</summary>
+
+#### MacOS: Wine and Windows Python
+
+- If running JMod on MacOS, the Windows `timsdata.dll` is run with Wine, which needs `wine` and a Windows version of Python installed inside Wine. Wine can be downloaded with the following command:
+
+  `brew install --cask wine-stable`
+
+- A Windows Python can then be installed into Wine by downloading the Windows installer from [python.org](https://www.python.org/downloads/windows/) and running:
+
+  `wine path/to/python-installer.exe`
+
+  Make sure "Add python.exe to PATH" is checked during installation. Check that it worked with the following command:
+
+  `wine python --version`
+
+#### No timsdata library found
+
+- JMod will throw an error if it cannot find `timsdata.dll` (Windows, MacOS) or `libtimsdata.so` (Linux) in the folder given. Please make sure the SDK has been unzipped and that `--bruker_sdk_path` points at the unzipped folder, not the `.zip`.
+
+#### Write permission
+
+- The `.d` folder must be writable, since JMod saves its calibration inside it on the first search. If the data is on a read-only drive, copy the `.d` to a local folder first.
+
 </details>
 
 </details>
@@ -125,18 +159,14 @@ Thermo RawFileReader is developed and distributed by Pacific Northwest National 
 ###
 ## Running a Search
 
-<!-- TODO: move .d up here `.d` -->
-
-To run a JMod search, both a spectrum file (either `.raw` or `.mzML`) and a spectral library are required (either `.tsv` or `.parquet`). If you would like to convert `.raw` files to `.mzML` to run with JMod, please follow the instructions below.
+To run a JMod search, both a spectrum file (either `.raw` or `.mzML` or`.d`) and a spectral library are required (either `.tsv` or `.parquet`).
 
 ###
 ### Library Structure  
 
-<!-- TODO: DIANN tidbit added here (don't mention DIANN?) -->
-
 JMod requires libraries to be in a specific format. A list of required columns and their column names can be found below. An example library with the required columns can also be found [here](/data/filtered_library.tsv). 
 
-JMod supports libs outputted by DIANN + fragpipe
+JMod supports libraries directly outputted by both DIA-NN and FragPipe.
 
 <details>
 <summary><strong> Description of Library Columns </strong></summary>
@@ -200,26 +230,23 @@ uv run python path/to/run_jmod.py -l path/to/library.tsv --mzml_folder path/to/d
 
 Some commonly used search parameters are listed below. A more extensive list of commands can be found [here](/Help/commands.pdf).
 
-<!-- TODO: review search params, ones to add, edit, remove + review SILAC, tags + unlinking to mass_tags.py (because it doesn't exist (?)) pause for the moment -->
+<!-- TODO: SEARCH PARAMS are still changing – are paused for the time being -->
 
 <details>
 <summary><strong> Search Parameters </strong></summary>
 
 ```
 -i, --mzml
-  Input file in mzML format. Repeat to search multiple files
+  Input file in .mzML, .raw and .d format. Repeat to search multiple files
 --mzml_folder
   Search every .mzML, .raw and .d file in this folder
 -o, --output_folder
   Specify an output folder to send search results
-  default = location of files being searched
 -l, --speclib
   Spectrum library in DIANN output format (must be .tsv or .parquet)
--t, --threads
-  Number of threads to be used for the search
-  default = 10
 --ms1_ppm
   User provided MS1 ppm error tolerance.
+  default = 0
 -p --ppm
   MS2 matching tolerance in parts per million.
   default = 10
@@ -235,9 +262,9 @@ Some commonly used search parameters are listed below. A more extensive list of 
 -m --atleast_m
   Required number of fragments matched from top N fragments (N=10)
   default = 3
---no_ms1_req
-  Don't require observation of an MS1 peak for consideration in the search.
-  default = True
+--require_ms1
+  Require observation of an MS1 peak for consideration in the search.
+  default = False
 --apex_jitter
   Allow center scan for MS1 quant to slide this many scans if intensity is monotonically increasing.
   default = 0
@@ -259,9 +286,6 @@ Some commonly used search parameters are listed below. A more extensive list of 
 --channels
   Comma-separated channels of --tag to search (e.g. --tag dimethyl --channels 0,4). 
   default = None (all channels)
---SILAC
-  Adds stable isotope label
-  default = None
 --use_emp_rt
   Force use of library retention time for alignment.
   default = False
@@ -270,6 +294,7 @@ Some commonly used search parameters are listed below. A more extensive list of 
   default = False
 --rt_tol
   User provided retention time tolerance.
+  default = 0.5
 --mbr
   Match between runs. Requires two or more files.
   default = False
@@ -295,7 +320,7 @@ JMod can also be run with sample demo data provided in the repository. Details o
 <details>
 <summary><strong> Running JMod with Sample Demo Data </strong></summary>
 
-We have provided a small .mzML file and a small library to run a quick JMod search to check that all dependencies and environment variables are working properly. The raw file and library can be found in data/test_mode_filtered.mzML and data/filtered_library.tsv respectively. This quick search can be run on the command line with the following command:
+We have provided a small `.mzML` file and a small library to run a quick JMod search to check that all dependencies and environment variables are working properly. The `.mzML` and library can be found in `data/test_mode_filtered.mzML` and `data/filtered_library.tsv` respectively. This quick search can be run on the command line with the following command:
 
 ```
 cd path/to/JMod-Main
@@ -306,7 +331,7 @@ uv run python run_jmod.py -i data/test_mode_filtered.mzML -l data/filtered_libra
 </details>
 
 ###
-There are also various standalone commands that run on their own without a search. These commmands serve to control libraries, outputs, and output structure.
+There are also various standalone commands that run on their own without a search. These commands serve to control libraries, outputs, and output structure.
 
 <details>
 <summary><strong> Standalone Commands </strong></summary>
@@ -337,63 +362,71 @@ uv run python path/to/run_jmod.py --inspect_library path/to/library.parquet --ta
 
 ###
 ### Running JMod with Modifications
-<!-- TODO: review + clarify the meaning of STACK -->
-<!-- plexDIA section + PTM section (with the variable mods)
-library that contains the tag /// library that doesn't contain tag (like a label free one) // library that already contains the tag // two library modifications for STACK // SILAC + metabolic labeling -->
+<!-- plexDIA section + PTM section (with the variable mods) -->
 
-JMod can be searched with both fixed and variable modifications that are present in the sample. Modifications can be added to, or removed from, precursors in the library when it is loaded. The original library file itself is not changed. 
+Modifications can be declared, added, or removed when the library is loaded. The library file itself is never altered.
+
+| Command | Use |
+|---|---|
+| `--define_mod NAME,MASS` | Give the mass of a modification already in the library |
+| `--add_fixed_mod NAME,MASS,SITES` | Add a modification to every site |
+| `--add_variable_mod NAME,MASS,SITES` | Add a modified copy of each precursor |
+| `--strip_mod NAME,MASS,SITES` | Remove a modification |
+
+- `NAME`: the modification's name, without brackets. Not case-sensitive.
+- `MASS`: monoisotopic mass shift in Da. Not needed for names JMod knows (UniMod, e.g. `UniMod:4`, or common names like `Oxidation`).
+- `SITES`: `n` for the peptide N-terminus, plus any residues (e.g. `nK`).
+- Each command can be repeated.
+
+<!-- TODO: how we want to treat mods & tags & plexDIA -->
+
+In the below scenarios, the word 'modification' is used. However, the same commands can be applied to mass tags – tagging a library, untagging a library, etc. In that case, the command `--tag` must be used instead rather than `--define_mod`
 
 <details>
-<summary><strong> Searching with a Library with Modifications </strong></summary>
+<summary><strong> Tagged Library </strong></summary>
 
+If JMod knows the modification's name (UniMod or a tag), nothing needs to be added and the search can run without any additional commands.
 
-If the precursors in the library already have the modifications on them, the modifications can simply be declared with the following commands:
+If not, JMod will stop with an error that the library has a modification JMod does not recognize. The modification can be defined with:
 
+`--define_mod NAME,MASS`
+
+An example can be found below:
+
+```
+--define_mod Dimethyl-Nter,36.075670 --define_mod Dimethyl-Lys,28.031300
+```
+
+- `--inspect_library path/to/library --define_mod ...` can be used to check that every modification in the library is recognized by JMod
+
+</details>
+
+<details>
+<summary><strong> Label-Free Library </strong></summary>
+
+If you would like to search for modifications with a label-free library, the modification can be added to every site in the library with: 
 `--add_fixed_mod NAME,MASS,SITES`
 
-It is required that the name and mass match exactly the name and mass of the modification in the library, otherwise JMod will add the modification again as it registers is as an unrecognized modification. If the modification is in UNIMOD format, the mass does not need to be added.
+An example can be found below:
 
-An example of this use case can be found below:
+`--add_fixed_mod Dimethyl,28.0313,nK` OR `--add_fixed_mod UniMod:36,nK`
 
-`--add_fixed_mod Dimethyl,28.0313,nK` OR `--add_fixed_mod UniMod:330,nK`
-
-The above can be replicated with the command `--add_variable_mod NAME,MASS,SITES`, which will add a copy of the modified precursor rather than applying the modification to the precursor directly. The max # of variable mods can be set with the command `--max_variable_mods` (default = 1)
+- A site that already has another modification is skipped. If you would like to add another modification to the site anyway, `,stack` can be used  (e.g. `UniMod:259,K,stack`).
+- Use `--add_variable_mod` instead to keep the unmodified precursor and add a modified copy. The max # of variable mods per precursor is set with `--max_variable_mods` (default = 1).
 
 </details>
 
 
 <details>
-<summary><strong> Searching with a Label-Free (Unmodified) Library  </strong></summary>
+<summary><strong> Removing or Changing Modifications/Tags </strong></summary>
 
+Remove a modification with:
 
-If the precursors in the library do not have the modifications on them (meaning this is a label-free library), the modification will need to be added onto the library. That can be done with the following command which will tag all SITES (n for the peptide N-terminus, plus any residues, e.g. nK.) with the given name and mass. If the modification is in UNIMOD format, the mass does not need to be added. 
+`--strip_mod NAME` OR `--strip_mod NAME,MASS` OR `--strip_mod NAME,MASS,SITES`
 
-`--add_fixed_mod NAME,MASS,SITES`
+The precursor and fragment m/z values are adjusted. `MASS` is required if JMod does not know the name.
 
-An example of this use case can be found below:
-
-`--add_fixed_mod Dimethyl,28.0313,nK` OR `--add_fixed_mod UniMod:330,nK`
-
-The above can be replicated with the command `--add_variable_mod NAME,MASS,SITES`, which will add a copy of the modified precursor rather than applying the modification to the precursor directly. The max # of variable mods can be set with the command `--max_variable_mods` (default = 1)
-
-</details>
-
-<!-- TODO: behavior difference between add fixed mod and add variable mod? is the above correct? // not double, can be more than one copy -->
-
-<details>
-<summary><strong> Removing Modifications/Tags </strong></summary>
-
-In a scenario where a library needs to be replaced, the modification needs to be renamed, or the mass or sites of the modification needs to be altered:
-
-1. Strip the modification using the command:
-
-    `--strip_mod NAME  or  NAME,MASS  or  NAME,SITES  or  NAME,MASS,SITES`
-
-    This will strip the modification name and adjust the masses accordingly (subtract mass of the modification from the precursor & fragment m/z values). Similarly, if the modification is not in UNIMOD, MASS is required.
-
-2. Re-add the modification with the command:
-
-    `--add_fixed_mod NAME,MASS,SITES`
+To rename a modification, or change its mass or sites, strip it and re-add it with `--add_fixed_mod`.
 
 For example, to remove carbamidomethylation from cysteines, add heavy lysine (SILAC Lys8, single channel) to every lysine, and allow oxidation of methionine as a variable modification:
 
@@ -406,7 +439,7 @@ For example, to remove carbamidomethylation from cysteines, add heavy lysine (SI
 
 ### UniMod
 
-It is generally recommend to use UniMod names (e.g. `UniMod:4`) whenever possible. JMod then looks up its mass and its isotopic composition.
+It is recommended to use UniMod names (e.g. `UniMod:4`) whenever possible. JMod then looks up its mass and its isotopic composition.
 
 JMod ships a copy of the [Unimod](https://www.unimod.org) modification database, `data/unimod.xml`. Unimod is copyright 2002-2006 Unimod and distributed under the Design Science License, in `data/unimod.xml.LICENSE`. To update the copy to the latest from unimod.org, run `uv run python scripts/update_unimod.py`.
 
@@ -499,7 +532,6 @@ A comprehensive list of all output columns and descriptions for each one can be 
 | `std_frag_corr` | Standard deviation of fragment correlations |
 | `mean_top3_frag_corr` | Mean of the top 3 fragment correlations |
 | `frac_corr_above_0p5` | Fraction of fragments with correlation above 50% |
-| `mean_frag_mean_corr` | *(no description provided)* |
 | `top_[n]_frag_mean_corr` | Mean of top [n] fragment correlations |
 | `top_[n]_frag_sum_corr` | Sum of top [n] fragment correlations |
 | `top_[n]_pair_corr` | Top [n] correlations between fragments |
