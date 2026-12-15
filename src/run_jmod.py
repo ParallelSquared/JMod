@@ -891,6 +891,12 @@ def check_library_proteins(spectrumLibrary):
         raise JModError(f"--protein_groups {config.args.protein_groups}: must be one of {', '.join(modes)}")
     proteins = protein_column(spectrumLibrary)
     if config.args.protein_groups == "library":
+        # TODO: log what the library's protein groups actually are, so the run
+        # documents it: warn when they are the same strings as its Protein.Ids
+        # (no grouping applied when the library was made, so "library" is raw
+        # accession strings), and when the loader filled them from ProteinId
+        # (library_store._LIBRARY_COLUMN_ALIASES) because the library has no
+        # ProteinGroup/Protein.Group column
         if proteins is None:
             raise JModError("The library has no protein groups: --protein_groups library takes them from the library")
         logger.info("Protein groups from the library")
