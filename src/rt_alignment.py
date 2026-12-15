@@ -716,10 +716,7 @@ def empirical_fit(output_df, results_folder=None):
         sigmas = sigmas[order]
         weights = weights[order]
 
-        k = 3.29 * sigmas[0] # middle 99.9%
-        p_in = 2.0 * norm.cdf(k / sigmas) - 1.0
-        num = weights * p_in
-        partial_posterior = num[0] / num.sum()
+        posterior = partial_posterior(weights, sigmas)
 
         # rt error + mixture plot, saved per percentile
         # if results_folder is not None:
@@ -734,16 +731,16 @@ def empirical_fit(output_df, results_folder=None):
 
         logger.info(
             f"Testing Percentile: {feature_percentile}, "
-            f"Ratio: {outside_ratio:.4f}, #IDs: {cor_filter.sum()}, Partial Posterior: {partial_posterior:.4f}"
+            f"Ratio: {outside_ratio:.4f}, #IDs: {cor_filter.sum()}, Partial Posterior: {posterior:.4f}"
         )
 
         # Too few good IDs left to calibrate on: stop, and do not use this one
         # if any earlier percentile kept enough.
         if (cor_filter.sum() - bad_IDs.sum()) < 800:
             break
-        tested.append((partial_posterior, feature_percentile, cor_filter,
+        tested.append((posterior, feature_percentile, cor_filter,
                        first_rt_diffs, first_rt_tolerance))
-        if partial_posterior >= 0.99 or outside_ratio < 0.05:
+        if posterior >= 0.99 or outside_ratio < 0.05:
             converged = True
             break
 
@@ -1501,13 +1498,25 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     plt.close(fig)
 
 
+def partial_posterior(weights, sigmas):
+    """The narrow component's share of the middle 99.9% of the two-component
+    zero-mean mixture (*weights*, *sigmas*): within 3.29 of its sigmas of 0.
+    empirical_fit's stopping criterion."""
+    order = np.argsort(sigmas)
+    weights, sigmas = weights[order], sigmas[order]
+    k = 3.29 * sigmas[0]
+    num = weights * (2.0 * norm.cdf(k / sigmas) - 1.0)
+    return num[0] / num.sum()
+
+
 def plot_rt_residuals_mixture(residuals,
                               feat,
                               weights=None,
                               sigmas=None,
                               results_folder=None):
     """
-    Make the RT residual histogram + 2-comp zero-mean GMM overlay and PEP(0) text.
+    Make the RT residual histogram + 2-comp zero-mean GMM overlay and partial
+    posterior text (partial_posterior).
     """
     res = np.asarray(residuals, dtype=float)
     res = res[~np.isnan(res)]
@@ -1517,9 +1526,7 @@ def plot_rt_residuals_mixture(residuals,
     sigmas = sigmas[order]
     weights = weights[order]
 
-    # posterior at x=0 for the narrow component
-    num = weights * norm.pdf(0.0, loc=0.0, scale=sigmas)
-    pep0 = num[0] / num.sum()
+    posterior = partial_posterior(weights, sigmas)
 
     max_abs = np.percentile(np.abs(res), 99)
     bins = np.linspace(-max_abs, max_abs, 80)
@@ -1554,7 +1561,7 @@ def plot_rt_residuals_mixture(residuals,
 
     ax.text(
         0.98, 0.95,
-        f"PEP(0) = {pep0:.3f}", #TODO THIS IS NOT THE RIGHT VALUE
+        f"Partial posterior = {posterior:.4f}",
         transform=ax.transAxes,
         ha="right",
         va="top",
@@ -1587,7 +1594,7 @@ def plot_rt_residuals_mixture(residuals,
     else:
         plt.close()
 
-    return pep0
+    return posterior
 
 
 def cdf_data(rt_diffs,limit=3):
@@ -2027,6 +2034,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
             weights, sigmas = fit_zero_mean_gmm_1d(all_pred_diffs, n_components=2)
             order = np.argsort(sigmas)
             sigmas = sigmas[order]
+            weights = weights[order]
 
             plot_rt_residuals_mixture(
                 residuals=all_pred_diffs,
@@ -2056,6 +2064,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
             weights, sigmas = fit_zero_mean_gmm_1d(all_emp_diffs, n_components=2)
             order = np.argsort(sigmas)
             sigmas = sigmas[order]
+            weights = weights[order]
 
             plot_rt_residuals_mixture(
                 residuals=all_emp_diffs,
