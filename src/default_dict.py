@@ -325,6 +325,17 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
+    'prepare_for_JPrism': {  # outputs/jprism/ (jprism_outputs) and the MS2 quant fits file, for JPrism
+        'flags': ('--prepare_for_JPrism',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     'timeplex': {  ##timeplex has some hard coded elements in GUI because it is determined indirectly
         'flags': ('--timeplex',),
         'default': False,

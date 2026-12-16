@@ -51,6 +51,7 @@ from src.fdr.score_run import channel_fdr, score_ids
 from src.ms1_quant import add_ms1_quality, quantify_ms1
 from src.ms2_quant import quantify_ms2
 from src.ms2_quant_fits import QuantFits
+from src.jprism_outputs import JPrismTables
 from src.utils.gui_utils import load_settings, save_settings
 from src.models.run_state import RunState
 from src.utils.errors import JModError, report_error, mark_run_failed
@@ -1320,6 +1321,18 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     return sorted(_glob.glob(os.path.join(batch_folder, "decoylibsearch_coeffs_batch*.parquet")))
 
 
+def _ms2_quant_recorders(results_folder, DIAspectra):
+    """What the MS2 quant writes besides its quants: the fits file
+    (--write_ms2_quant_fits, and --prepare_for_JPrism, whose tables go with it)
+    and the JPrism tables (--prepare_for_JPrism)."""
+    recorders = []
+    if config.args.write_ms2_quant_fits or config.args.prepare_for_JPrism:
+        recorders.append(QuantFits(results_folder))
+    if config.args.prepare_for_JPrism and DIAspectra is not None:
+        recorders.append(JPrismTables(results_folder, DIAspectra.ms2scans))
+    return recorders
+
+
 def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                      mass_tag, SILAC, elution_fwhm, vote_sigma, runState):
     """Select apex scans, score and FDR-filter, quantify, and write the reports.
@@ -1349,7 +1362,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
     ids = quantify_ms2(ids, DIAspectra, spectrumLibrary, mass_tag, SILAC, config.fdr_threshold,
                        im_tol=im_tol, workers=config.args.threads,
-                       fits=QuantFits(results_folder) if config.args.write_ms2_quant_fits else None)
+                       recorders=_ms2_quant_recorders(results_folder, DIAspectra))
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
     del channel_ids
     ids = protein_fdr(ids, ratio)

@@ -44,7 +44,8 @@ Into the run's IDs, per precursor-channel (QUANT_COLUMNS; null if not fitted):
                                   in the channel left out)
   MS2_channel_specific_fit        the channel-specific fit's coefficient
 With --write_ms2_quant_fits, ms2_quant_fits writes every fit, around the apex
-too, to a file for developing the quant (quantify_ms2's *fits*).
+too, to a file for developing the quant; with --prepare_for_JPrism,
+jprism_outputs writes what JPrism needs besides (quantify_ms2's *recorders*).
 """
 
 import time
@@ -174,9 +175,11 @@ class SetDesign:
     (ScanLayout's); row_lo / row_hi: its rows' m/z ranges; M: rows x columns,
     the fragments used; row_windows: rows x windows, whether a window's scans
     can make a row; ions: [(the ion's rows, its design: those rows x columns)];
-    ion_codes: each ion's code (ion_code's);
-    prec_im: the set's IM (NaN without)."""
-    __slots__ = ("seqs", "windows", "row_lo", "row_hi", "M", "row_windows", "ions", "ion_codes", "prec_im")
+    ion_codes: each ion's code (ion_code's); frag_mz / frag_int / frag_code /
+    frag_col / frag_row: each fragment used's library m/z, intensity, code,
+    column and row; prec_im: the set's IM (NaN without)."""
+    __slots__ = ("seqs", "windows", "row_lo", "row_hi", "M", "row_windows", "ions", "ion_codes",
+                 "frag_mz", "frag_int", "frag_code", "frag_col", "frag_row", "prec_im")
 
 
 def set_design(rows, ctx):
@@ -241,6 +244,7 @@ def set_design(rows, ctx):
         np.add.at(A, (np.searchsorted(rows_u, row[f]), frag_col[f]), frag_int[f])
         d.ions.append((rows_u, A))
         d.ion_codes.append(int(u))
+    d.frag_mz, d.frag_int, d.frag_code, d.frag_col, d.frag_row = frag_mz, frag_int, frag_code, frag_col, row
     d.windows = windows
     d.seqs = [seq for seq, _ in channels]
     return d
@@ -321,13 +325,15 @@ class _Context:
 
 
 def quantify_ms2(ids, spectra, library, mass_tag, SILAC, fdr_threshold, im_tol=0.0, workers=None,
-                 fits=None):
+                 recorders=()):
     """*ids* (the run's IDs after MS1 quant, pandas) with QUANT_COLUMNS: every
     target plex set passing the run's FDR (Qvalue below *fdr_threshold*) fitted
     (quantify_set), its rows given their channel's values, every other row null.
-    *fits* (ms2_quant_fits.QuantFits, or None): given each fitted set, to fit
-    and keep around the apex too, then written; its time logged against the
-    whole quant's.
+    *recorders* (ms2_quant_fits.QuantFits, jprism_outputs.JPrismTables): each
+    given each fitted set in the workers (fit_set: rows, SetDesign, apex cycle,
+    apex fit, context; returns what to keep), what it keeps in the main thread
+    (add), then written (write); each one's time logged against the whole
+    quant's, under its name.
     *ids* unchanged without spectra or a library, and on timeplex and SILAC runs."""
     if spectra is None or library is None:
         return ids
@@ -351,8 +357,8 @@ def quantify_ms2(ids, spectra, library, mass_tag, SILAC, fdr_threshold, im_tol=0
     sets = ids[(~ids["is_decoy"].astype(bool)) & (ids["Qvalue"] < fdr_threshold)]
     if sets.empty:
         logger.warning("MS2 quant: no precursor passed the FDR")
-        if fits is not None:
-            fits.write()
+        for r in recorders:
+            r.write()
         return out
 
     ctx = _Context()
@@ -366,40 +372,46 @@ def quantify_ms2(ids, spectra, library, mass_tag, SILAC, fdr_threshold, im_tol=0
     groups = [g for _, g in sets.groupby("untag_prec", sort=True)]
 
     def run(g):
-        """quantify_set, then *fits*'s, each one's time."""
+        """quantify_set, then each recorder's fit_set, each one's time."""
         t0 = time.perf_counter()
         result = quantify_set(g, ctx)
-        t1 = time.perf_counter()
-        kept = fits.fit_set(g, *result[1:], ctx) if fits is not None and result is not None else None
-        return result, kept, t1 - t0, time.perf_counter() - t1
+        times = [time.perf_counter() - t0]
+        kept = []
+        for r in recorders:
+            t0 = time.perf_counter()
+            kept.append(r.fit_set(g, *result[1:], ctx) if result is not None else None)
+            times.append(time.perf_counter() - t0)
+        return result, kept, times
 
     values = {}
-    n_fitted, quant_time, fits_time = 0, 0.0, 0.0
+    n_fitted = 0
+    thread_time = np.zeros(1 + len(recorders))        # the quant's, then each recorder's
     workers = max(1, int(workers or config.args.threads))
     fit_start = time.perf_counter()
     with ThreadPoolExecutor(max_workers=workers) as pool, tqdm.tqdm(total=len(groups)) as bar:
-        for done, (result, kept, t_quant, t_fits) in enumerate(pool.map(run, groups), start=1):
+        for done, (result, kept, times) in enumerate(pool.map(run, groups), start=1):
             bar.update(1)
-            quant_time, fits_time = quant_time + t_quant, fits_time + t_fits
+            thread_time += times
             if result is not None:
                 values.update(result[0])
                 n_fitted += 1
-            if kept is not None:
-                fits.add(kept)
+                for r, k in zip(recorders, kept):
+                    r.add(k)
             if config.ran_from_GUI and done % 2000 == 0:
                 logger.info(f"Fitting - {int(100 * done / len(groups))}%")
+    fit_wall = time.perf_counter() - fit_start
 
     found = [values.get((s, float(z)), (np.nan, np.nan)) for s, z in zip(out["seq"], out["z"])]
     out[QUANT_COLUMNS[0]] = [m for m, _ in found]
     out[QUANT_COLUMNS[1]] = [c for _, c in found]
-    fit_wall = time.perf_counter() - fit_start
     logger.info(f"MS2 quant: {n_fitted} of {len(groups)} plex sets fitted")
-    if fits is None:
-        logger.info(f"MS2 quant took {time.perf_counter() - start:.1f} s")
-        return out
-    write_start = time.perf_counter()
-    fits.write()
-    # the threads' time split between the quant and the fits file's extra fits
-    extra = fit_wall * fits_time / max(quant_time + fits_time, 1e-12) + time.perf_counter() - write_start
-    logger.info(f"MS2 quant took {time.perf_counter() - start:.1f} s, the fits file {extra:.1f} s of it")
+    # each recorder: its share of the fitting time (the threads' time split
+    # between the quant and the recorders), and its write
+    spent = []
+    for i, r in enumerate(recorders, start=1):
+        t0 = time.perf_counter()
+        r.write()
+        spent.append(fit_wall * thread_time[i] / max(thread_time.sum(), 1e-12) + time.perf_counter() - t0)
+    extra = ", ".join(f"{r.name} {t:.1f} s" for r, t in zip(recorders, spent))
+    logger.info(f"MS2 quant took {time.perf_counter() - start:.1f} s" + (f": {extra}" if extra else ""))
     return out

@@ -26,7 +26,7 @@ from tests.test_ms2_quant import (APEX, _CHANNELS, _Library, _channel0, _ids, _r
 def _fits(spectra, ids, tag, tmp_path):
     (tmp_path / "outputs").mkdir(exist_ok=True)
     library = _Library([(_seq(c), k) for k, c in enumerate(_CHANNELS)])
-    out = m.quantify_ms2(ids, spectra, library, tag, None, 0.01, fits=QuantFits(str(tmp_path)))
+    out = m.quantify_ms2(ids, spectra, library, tag, None, 0.01, recorders=[QuantFits(str(tmp_path))])
     return out, pd.read_parquet(tmp_path / "outputs" / FITS_FILE)
 
 

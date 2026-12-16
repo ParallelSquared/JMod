@@ -59,8 +59,9 @@ def _record(prefix, name, offset, cycle, rt, seqs, mz, A, y, coef):
 
 
 class QuantFits:
-    """The fits file: quantify_ms2 gives it each fitted set (fit_set, in its
-    workers; add, in its loop), then has it written (write)."""
+    """The fits file: a recorder of quantify_ms2's (each fitted set to fit_set,
+    in its workers; what that keeps to add, in its loop; then write)."""
+    name = "fits file"
 
     def __init__(self, results_folder):
         self.path = os.path.join(results_folder, "outputs", FITS_FILE)
