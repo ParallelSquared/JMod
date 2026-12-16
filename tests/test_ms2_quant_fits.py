@@ -15,6 +15,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import optimize
 
 from src import ms2_quant as m
 from src.ms2_quant_fits import FITS_FILE, QuantFits
@@ -73,6 +74,26 @@ def test_the_fits_file_stops_at_the_run_end(tag, tmp_path):
     _, fits = _fits(spectra, ids, tag, tmp_path)
     assert set(fits["cycle"] - fits["offset"]) == {APEX}
     assert sorted(set(fits["offset"])) == [-2, -1, 0, 1]
+
+
+def test_the_median_fragment_quant_rebuilt_from_the_file(tag, tmp_path):
+    """Refit each ion at the apex from its design and observed values, take
+    each channel's median over the ions with fragments in it: the IDs' value."""
+    spectra = _run(_channel0)
+    out, fits = _fits(spectra, _ids(spectra), tag, tmp_path)
+    ions = fits[(fits["offset"] == 0) & (fits["fit"] != "channel_specific")]
+    channels = list(ions["channels"].iloc[0])
+    per_channel = {k: [] for k in range(len(channels))}
+    for _, f in ions.iterrows():
+        A = np.zeros((len(f["row_mz"]), len(channels)))
+        A[f["design_row"], f["design_col"]] = f["design_value"]
+        coeff = optimize.nnls(A, np.asarray(f["observed"]))[0]
+        assert coeff == pytest.approx(f["coeff"])
+        for k in set(f["design_col"]):
+            per_channel[k].append(coeff[k])
+    by_seq = out.set_index("seq")["MS2_median_fragment_intensity"]
+    for k, seq in enumerate(channels):
+        assert np.median(per_channel[k]) == pytest.approx(by_seq[seq], abs=1e-9)
 
 
 def test_no_fits_file_without_the_recorder(tag, tmp_path):
