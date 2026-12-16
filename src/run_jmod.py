@@ -1208,8 +1208,8 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
         from src.fragment_index import FragmentIndex
         logger.info("Building fragment ion index")
         # Entries outside this run's isolation windows are left out
-        frag_index = FragmentIndex.build(spectrumLibrary, all_keys, rt_mz, config.args.ppm,
-                                         include=in_window)
+        frag_index = FragmentIndex.build(spectrumLibrary, rt_mz, config.args.ppm, include=in_window,
+                                         n_threads=min(10, os.cpu_count() or 1))
         logger.info("Fragment index built")
     else:
         frag_index = None

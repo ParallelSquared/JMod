@@ -29,13 +29,13 @@ def _query_with_own_fragments(index, store, rt_mz, i):
 class TestBuildInclude:
     def test_without_include_every_precursor_is_indexed(self):
         store, keys, rt_mz = _library()
-        index = FragmentIndex.build(store, keys, rt_mz, 10)
+        index = FragmentIndex.build(store, rt_mz, 10)
         assert sorted(index.all_prec_global_idx.tolist()) == list(range(len(keys)))
 
     def test_excluded_precursors_are_left_out(self):
         store, keys, rt_mz = _library()
         include = np.array([True, False, True, False])
-        index = FragmentIndex.build(store, keys, rt_mz, 10, include=include)
+        index = FragmentIndex.build(store, rt_mz, 10, include=include)
         assert sorted(index.all_prec_global_idx.tolist()) == [0, 2]
 
     def test_query_returns_library_index_of_included_precursor(self):
@@ -43,19 +43,19 @@ class TestBuildInclude:
         # must still report it as 2, its position in the library
         store, keys, rt_mz = _library()
         include = np.array([False, False, True, True])
-        index = FragmentIndex.build(store, keys, rt_mz, 10, include=include)
+        index = FragmentIndex.build(store, rt_mz, 10, include=include)
         assert _query_with_own_fragments(index, store, rt_mz, 2) == [2]
 
     def test_query_never_returns_excluded_precursor(self):
         store, keys, rt_mz = _library()
         include = np.array([False, True, True, True])
-        index = FragmentIndex.build(store, keys, rt_mz, 10, include=include)
+        index = FragmentIndex.build(store, rt_mz, 10, include=include)
         assert 0 not in _query_with_own_fragments(index, store, rt_mz, 0)
 
     def test_all_excluded_gives_empty_index(self):
         store, keys, rt_mz = _library()
         include = np.zeros(len(keys), dtype=bool)
-        index = FragmentIndex.build(store, keys, rt_mz, 10, include=include)
+        index = FragmentIndex.build(store, rt_mz, 10, include=include)
         assert _query_with_own_fragments(index, store, rt_mz, 0) == []
 
 
@@ -64,10 +64,52 @@ class TestQueryScratch:
         # query() reuses a per-thread output buffer; what it returned must not
         # change when the same thread queries again
         store, keys, rt_mz = _library()
-        index = FragmentIndex.build(store, keys, rt_mz, 10)
+        index = FragmentIndex.build(store, rt_mz, 10)
         frag_mz = store.get_spectrum(0)[:, 0].astype(np.float64)
         first = index.query(frag_mz, rt_mz[0, 1] - 1.0, rt_mz[0, 1] + 1.0, rt_mz[0, 0], 1.0, 1)
         kept = first.copy()
         frag_mz = store.get_spectrum(3)[:, 0].astype(np.float64)
         index.query(frag_mz, rt_mz[3, 1] - 1.0, rt_mz[3, 1] + 1.0, rt_mz[3, 0], 1.0, 1)
         assert first.tolist() == kept.tolist() == [0]
+
+
+class TestBuildFromFlatArrays:
+    """build reads each entry's top-N fragments from the store's flat arrays
+    (top_n_frag_mz), each partition on its own, on n_threads threads."""
+
+    @staticmethod
+    def _store(finalize):
+        store = SpectrumLibraryStore.from_tsv(os.path.join(FIXTURE_DIR, "library_edgecases.tsv"))
+        if finalize:
+            store.finalize_spectra()
+        store.bulk_set_top_n(3)
+        return store
+
+    def test_top_n_frag_mz_matches_each_entry(self):
+        for finalize in (True, False):
+            store = self._store(finalize)
+            idx = np.array([3, 0, 2, 1])
+            lengths, mz = store.top_n_frag_mz(idx)
+            expected = [store.get_spectrum(i)[store.get_top_n(i), 0] for i in idx]
+            assert lengths.tolist() == [len(e) for e in expected]
+            assert mz.tolist() == np.concatenate(expected).tolist()
+
+    def test_threads_give_the_same_index(self):
+        store, keys, rt_mz = _library()
+        whole = FragmentIndex.build(store, rt_mz, 10, max_frags_per_partition=5)
+        threaded = FragmentIndex.build(store, rt_mz, 10, max_frags_per_partition=5, n_threads=4)
+        assert len(whole.part_n_precursors) > 1
+        for field in ("all_flat_prec_mz", "all_flat_deficit", "all_flat_prec_idx", "flat_offsets",
+                      "all_bin_offsets", "all_bin_lengths", "bin_meta_offsets", "all_prec_global_idx",
+                      "all_prec_rt", "all_prec_im", "prec_offsets", "part_rt_lo", "part_rt_hi",
+                      "part_n_precursors", "part_min_nominal"):
+            a, b = getattr(whole, field), getattr(threaded, field)
+            assert a.dtype == b.dtype and np.array_equal(a, b, equal_nan=a.dtype.kind == 'f')
+
+    def test_partitions_hold_at_most_the_limit_unless_one_precursor_exceeds_it(self):
+        store, keys, rt_mz = _library()
+        index = FragmentIndex.build(store, rt_mz, 10, max_frags_per_partition=3)
+        sizes = np.diff(index.flat_offsets)
+        assert len(sizes) > 1
+        assert all(size <= 3 or n == 1 for size, n in zip(sizes, index.part_n_precursors))
+        assert sorted(index.all_prec_global_idx.tolist()) == list(range(len(keys)))
