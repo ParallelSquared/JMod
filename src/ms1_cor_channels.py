@@ -42,8 +42,8 @@ import numba as nb
 
 min_int = 1e-3
 import csv
-from src.logger import logger
-from src.channel_fdr import MIN_MS1_POINTS
+from src.utils.logger import logger
+from src.fdr.fdr_channel import MIN_MS1_POINTS
 
 def area(x, apex_idx, area_radius=1):
     """Sum of ``x`` over the apex and ``area_radius`` scans on either side"""
@@ -997,7 +997,7 @@ def compute_isotopes(prec_seq, prec_mz, prec_z, num_iso, tags):
     
     Returns
     -------
-    isotopes : list of isotope Peak objects (src.isotope_distribution)
+    isotopes : list of isotope Peak objects (src.utils.chem.isotope_distribution)
         A list of peak objects with p.mz, p.intensity, and p.charge of length num_iso
 
     Notes

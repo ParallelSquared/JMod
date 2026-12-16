@@ -20,7 +20,7 @@ import os
 
 import src.config as config
 import src.quality_pca as quality_pca
-from src.logger import logger
+from src.utils.logger import logger
 
 
 names = ["coeff", "spec_id", "Ms1_spec_id",
@@ -131,7 +131,9 @@ _SCHEMA_SPEC = [
     ("window_mz",                   pl.Float32,             0.0),
     ("rt",                          pl.Float32,             0.0),
     ("prec_im",                     pl.Float32,             0.0),
-    # 30 feature columns
+    # 26 feature columns.  The initial search (spectral_fitting.fit_to_lib,
+    # whose columns are names above) also has spec_r2, prec_r2, prec_r2_uniq and
+    # max_unmatched_residuals; the main search never computed them
     ("num_lib",                     pl.Float32,             0.0),
     ("frac_lib_int",                pl.Float32,             0.0),
     ("frac_dia_int",                pl.Float32,             0.0),
@@ -139,9 +141,6 @@ _SCHEMA_SPEC = [
     ("rt_error",                    pl.Float32,             0.0),
     ("frac_int_matched",            pl.Float32,             0.0),
     ("frac_int_pred",               pl.Float32,             0.0),
-    ("spec_r2",                     pl.Float32,             0.0),
-    ("prec_r2",                     pl.Float32,             0.0),
-    ("prec_r2_uniq",                pl.Float32,             0.0),
     ("frac_int_uniq",               pl.Float32,             0.0),
     ("frac_int_uniq_pred",          pl.Float32,             0.0),
     ("hyperscore",                  pl.Float32,             0.0),
@@ -149,7 +148,6 @@ _SCHEMA_SPEC = [
     ("y_counts",                    pl.Float32,             0.0),
     ("longest_y_ions",              pl.Float32,             0.0),
     ("scribe_scores",               pl.Float32,             0.0),
-    ("max_unmatched_residuals",     pl.Float32,             0.0),
     ("max_matched_residuals",       pl.Float32,             0.0),
     ("gof_stats",                   pl.Float32,             0.0),
     ("manhattan_distances",         pl.Float32,             0.0),
@@ -474,6 +472,18 @@ class MainSearchRows:
                for i in range(len(self.ms.files))]
         frame = pl.concat(out).sort(self.keys + ["__parquet_row"]).drop("__parquet_row")
         return frame
+
+
+def apex_prior_scales(rt_tol, elution_fwhm, im_accuracy):
+    """get_large_prec's apex log-prior scales (rt_sigma, im_scale), recovered
+    from the run's fitted tolerances; None where there is none to recover."""
+    # RT tolerance = 4*sigma + 8*elution_sd (rt_alignment); IM accuracy tolerance = b*ln(100) of a
+    # zero-mean Laplace core (_im_error_model).
+    rt_sigma = None
+    if rt_tol and elution_fwhm:
+        rt_sigma = max((float(rt_tol) - 8.0 * float(elution_fwhm) / 2.3548200450309493) / 4.0, 1e-6)
+    im_scale = float(im_accuracy) / np.log(100.0) if im_accuracy else None
+    return rt_sigma, im_scale
 
 
 def get_large_prec(files,

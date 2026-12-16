@@ -47,6 +47,30 @@ class StaleStoreCacheError(ValueError):
     written by a different (or unstamped) parser version."""
 
 
+def _source_stamp(source):
+    """(size in bytes, modification time in whole seconds) of the library file
+    *source*.  Whole seconds: SMB and FAT keep coarser times than local disks,
+    and the same file must give the same stamp from every computer."""
+    st = os.stat(source)
+    return st.st_size, int(st.st_mtime)
+
+
+def check_store_cache(data, path, source):
+    """Raise StaleStoreCacheError unless *data*, the members of the binary
+    cache *path* (an open npz or a dict of its arrays), was written by this
+    parser version from the library file *source* as it is now."""
+    cached_version = int(data['store_version']) if 'store_version' in data else None
+    if cached_version != STORE_VERSION:
+        raise StaleStoreCacheError(
+            f"Cache {path} has store_version={cached_version}, "
+            f"expected {STORE_VERSION}; re-parse the library."
+        )
+    if 'source_size' not in data or 'source_mtime' not in data:
+        raise StaleStoreCacheError(f"Cache {path} does not record which library it was made from")
+    if (int(data['source_size']), int(data['source_mtime'])) != _source_stamp(source):
+        raise StaleStoreCacheError(f"{source} has changed since cache {path} was written")
+
+
 def _charges_to_uint8(values):
     """Validate precursor charges and narrow to the store's uint8 dtype.
 
@@ -96,7 +120,7 @@ class KeyIndex:
         mod_seq = store.mod_seq
         n = len(mod_seq)
         if n > 2_000_000:
-            from src.logger import logger
+            from src.utils.logger import logger
             logger.info(f"Building key index ({n:,} entries)")
         import time
         t0 = time.perf_counter()
@@ -114,7 +138,7 @@ class KeyIndex:
         self._order = np.argsort(hashes, kind='stable')
         self._sorted = hashes[self._order]
         if n > 2_000_000:
-            from src.logger import logger
+            from src.utils.logger import logger
             logger.info(f"Key index built ({time.perf_counter() - t0:.1f}s)")
 
     @staticmethod
@@ -844,7 +868,7 @@ class SpectrumLibraryStore:
         use_mmap = memmap_dir is not None and total >= memmap_threshold
         if use_mmap:
             from numpy.lib.format import open_memmap
-            from src.logger import logger
+            from src.utils.logger import logger
             os.makedirs(memmap_dir, exist_ok=True)
             logger.info(f"Finalizing spectra into memory maps under {memmap_dir} "
                         f"({total:,} fragments)")
@@ -1358,12 +1382,33 @@ class SpectrumLibraryStore:
     # Serialization (npz binary cache)
     # ------------------------------------------------------------------
 
-    def save(self, path):
-        """Save all arrays to a ``.npz`` file.
+    def save(self, path, source):
+        """Save all arrays to a ``.npz`` file, the binary cache of the library
+        file *source*.
+
+        The cache records *source*'s size and modification time, so a cache
+        left from an earlier version of the library is stale.  It is written
+        to a temporary file in the same folder and renamed into place, so
+        *path* never holds a partly written cache (a run stopped mid-save, or
+        two runs saving at once).
 
         Field presence encodes the state: pre-finalize stores carry
         spectrum_perm and omit the spectrum arrays; finalized stores the
         reverse."""
+        source_size, source_mtime = _source_stamp(source)
+        tmp_path = f"{path}.{os.getpid()}.tmp"
+        try:
+            with open(tmp_path, "wb") as f:
+                self._savez(f, source_size, source_mtime)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, path)
+        except BaseException:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            raise
+
+    def _savez(self, f, source_size, source_mtime):
         if self.spectrum_perm is not None:
             state_fields = dict(spectrum_perm=self.spectrum_perm)
         else:
@@ -1375,7 +1420,7 @@ class SpectrumLibraryStore:
                 frag_names_data=self.frag_names_data,
             )
         np.savez(
-            path,
+            f,
             **state_fields,
             mod_seq=self.mod_seq,
             seq=self.seq,
@@ -1404,25 +1449,31 @@ class SpectrumLibraryStore:
             n_decoys=np.array(self.n_decoys),
             is_decoy=self.is_decoy,
             store_version=np.array(STORE_VERSION),
+            source_size=np.array(source_size),
+            source_mtime=np.array(source_mtime),
         )
 
     @classmethod
-    def load(cls, path):
-        """Load from a ``.npz`` file, rebuild key index.
+    def load(cls, path, source):
+        """Load from a ``.npz`` file, the binary cache of the library file
+        *source*, and rebuild the key index.
+
+        Raises StaleStoreCacheError when the cache cannot be used: written
+        by another parser version, from another version of *source*
+        (check_store_cache), or unreadable (a partly written file).
 
         Handles both the current format (with separate frag arrays) and
         older caches (without them) by falling back to spectrum data.
         Also handles older caches with object-dtype frag name arrays
         by re-encoding them as int32.
         """
-        data = np.load(path, allow_pickle=True)
+        try:
+            with np.load(path, allow_pickle=True) as npz:
+                data = {name: npz[name] for name in npz.files}
+        except Exception as e:  # any failure to read it: BadZipFile, EOFError, OSError, ...
+            raise StaleStoreCacheError(f"Cache {path} is unreadable ({type(e).__name__}: {e})") from e
 
-        cached_version = int(data['store_version']) if 'store_version' in data else None
-        if cached_version != STORE_VERSION:
-            raise StaleStoreCacheError(
-                f"Cache {path} has store_version={cached_version}, "
-                f"expected {STORE_VERSION}; re-parse the library."
-            )
+        check_store_cache(data, path, source)
 
         frag_keys_data = data['frag_keys_data']
         frag_offsets = data['frag_offsets']
@@ -1683,9 +1734,9 @@ class SpectrumLibraryStore:
         from src.utils.parse_peptides import (
             parse_peptide, decoy_permutation, change_seq, extract_mod, split_nterm,
         )
-        from src.mass import std_aa_mass
+        from src.utils.chem.mass import std_aa_mass
         from src import config
-        from src.logger import logger
+        from src.utils.logger import logger
         from array import array
         from types import SimpleNamespace
         import tqdm
@@ -1817,7 +1868,7 @@ class SpectrumLibraryStore:
 
             ((sum + H2O) + delta_ion + z*H+)/z  -  loss/z  +  (tag_sum + mod_sum)/z
         """
-        from src.mass import std_ion_comp, nist_mass, calculate_mass
+        from src.utils.chem.mass import std_ion_comp, nist_mass, calculate_mass
         from src.utils.frag_encoding import get_ion_type, get_index, get_charge, get_loss
 
         H2O = nist_mass['H'][0][0] * 2 + nist_mass['O'][0][0]
@@ -1894,7 +1945,7 @@ class SpectrumLibraryStore:
         one large array over the combined size instead of target + combined.
         The input store is unusable afterward; every caller rebinds.
         """
-        from src.logger import logger
+        from src.utils.logger import logger
         import tqdm
         import time
 
@@ -2081,7 +2132,7 @@ class SpectrumLibraryStore:
         from src.utils.parse_peptides import parse_peptide, split_nterm
         from src.mass_tags import get_tag_pos
         from src.utils.frag_encoding import get_ion_type, get_index, get_charge
-        from src.logger import logger
+        from src.utils.logger import logger
         import tqdm
 
         logger.info(f"Tagging library with {tag.name} "
@@ -2468,20 +2519,20 @@ class SpectrumLibraryStore:
     # ------------------------------------------------------------------
     @classmethod
     def from_tsv(cls, spec_lib_file):
-        from src.logger import logger
+        from src.utils.logger import logger
         logger.info("using: SpectrumLibraryStore.from_tsv")
         return cls._read_from_tsv_or_parquet(spec_lib_file, "tsv")
 
     @classmethod
     def from_parquet(cls, spec_lib_file):
-        from src.logger import logger
+        from src.utils.logger import logger
         logger.info("using: SpectrumLibraryStore.from_parquet")
         return cls._read_from_tsv_or_parquet(spec_lib_file, "parquet")
 
     @classmethod
     def _read_from_tsv_or_parquet(cls, spec_lib_file, file_type):
         """Parse a DIA-NN / FragPipe TSV or Parquet directly into columnar form."""
-        from src.logger import logger
+        from src.utils.logger import logger
         import polars as pl
         import time
         import tqdm
@@ -2936,7 +2987,7 @@ class SpectrumLibraryStore:
         own.  Returns the edited store, this one or a new one: the caller
         rebinds.
         """
-        from src.logger import logger
+        from src.utils.logger import logger
         import polars as pl
         import tqdm
 

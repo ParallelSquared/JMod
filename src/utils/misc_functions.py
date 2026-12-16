@@ -21,7 +21,7 @@ import src.config as config
 import pandas as pd
 from src.utils.parse_peptides import split_frag_name
 
-from src.logger import logger
+from src.utils.logger import logger
 import math
 
 def feature_list_rt(DinoDF,rt,rt_tol): 

@@ -46,7 +46,7 @@ from typing import Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from src.logger import logger
+from src.utils.logger import logger
 from src.utils.errors import JModError
 from src.utils.parse_peptides import split_nterm
 

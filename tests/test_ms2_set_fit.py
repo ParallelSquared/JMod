@@ -139,13 +139,13 @@ def _ids(spectra, apex=5):
     for c in _PREC:
         rows.append(dict(seq=_seq(c), z=2.0, mz=_PREC[c], coeff=10.0 if c == "0" else 1.0, rt=float(apex),
                          Ms1_spec_id=ms1_scans[apex], is_decoy=False, is_decoy_channel=c == "8",
-                         channel=int(c), PlexSet_Qvalue=0.001, untag_prec="AAAAK_2", untag_seq="AAAAK",
+                         channel=int(c), Qvalue=0.001, untag_prec="AAAAK_2", untag_seq="AAAAK",
                          file_name="f", protein="P1",
                          plexfittrace_spec_all=None if c == "8" else trace))
     # another set, an interferer in the main search
     rows.append(dict(seq=f"({_TAG}-0)CCCCK({_TAG}-0)", z=2.0, mz=600.0, coeff=5.0, rt=float(apex),
                      Ms1_spec_id=ms1_scans[apex], is_decoy=False, is_decoy_channel=False, channel=0,
-                     PlexSet_Qvalue=0.5, untag_prec="CCCCK_2", untag_seq="CCCCK", file_name="f", protein="P2",
+                     Qvalue=0.5, untag_prec="CCCCK_2", untag_seq="CCCCK", file_name="f", protein="P2",
                      plexfittrace_spec_all=None))
     return pd.DataFrame(rows)
 
@@ -163,7 +163,7 @@ def _context(spectra, tag, ids, scan_coeffs=None):
     ctx.mass_tag, ctx.silac, ctx.library = tag, None, _Library()
     ctx.ms2scans, ctx.layout = spectra.ms2scans, m.ScanLayout(spectra.ms2scans)
     ctx.ms1_rt = {s.scan_num: s.RT for s in spectra.ms1scans}
-    ctx.tol, ctx.im_tol, ctx.qvalue_column = 10e-6, 0.0, "PlexSet_Qvalue"
+    ctx.tol, ctx.im_tol, ctx.qvalue_column = 10e-6, 0.0, "Qvalue"
     ctx.scan_coeffs, ctx.untag_code, ctx.untag_names = m._scan_coeff_arrays(scan_coeffs, ids)
     return ctx
 

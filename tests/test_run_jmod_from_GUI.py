@@ -199,7 +199,8 @@ class TestLoadingAnOlderJson:
     def test_removed_options_are_ignored_without_a_warning(self, tmp_path):
         import json
         path = tmp_path / "config.json"
-        path.write_text(json.dumps({"mTRAQ": False, "use_rt": True, "made_up_key": 1}))
+        path.write_text(json.dumps({"mTRAQ": False, "use_rt": True, "scoring": "auto", "plexDIA": True,
+                                    "made_up_key": 1}))
         gui = make_GUI(show=False)
         try:
             with patch("tkinter.messagebox.showwarning") as warn:

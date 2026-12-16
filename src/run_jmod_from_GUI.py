@@ -30,9 +30,9 @@ from src.default_dict import default_dict
 import shlex
 from pathlib import Path
 import subprocess
-from src import mass
+from src.utils.chem import mass
 import re
-from src.logger import logger, ElapsedFormatter
+from src.utils.logger import logger, ElapsedFormatter
 import logging
 import threading
 import tempfile
@@ -49,10 +49,11 @@ from src.utils.gui_utils import load_settings, save_settings
 
 
 
-# Options removed from JMod (aa82426) that config JSONs written before then still list:
-# loading such a JSON ignores them without a warning
+# Options removed from JMod that config JSONs written before then still list:
+# loading such a JSON ignores them without a warning.
 REMOVED_OPTIONS = {"use_rt", "use_features", "mTRAQ", "pp_file", "timspeak_file",
-                   "initial_percentile", "user_percentile", "dummy_value"}
+                   "initial_percentile", "user_percentile", "dummy_value",
+                   "scoring", "plexDIA"}
 
 
 
@@ -971,7 +972,7 @@ class JModGUI(ThemedTk):
             # Update args with values from JSON
             for key, value in config_data.items():
                 if key in default_dict.keys():
-                    if key in ["mzml", "i", "plexDIA", "timeplex", "diaPASEF", "rawfilereader_path", "bruker_sdk_path", "config_json", "channels"]: ##does not allow file input from JSON (mzml is offered separately, _offer_json_data_files). plexDIA, timeplex, and diaPASEF are not explicit lines in the GUI because we are inferring them from other objects. config_json is where the JSON's own run was loaded from, not a setting. channels are the tag's checkboxes (update_masstag)
+                    if key in ["mzml", "i", "timeplex", "diaPASEF", "rawfilereader_path", "bruker_sdk_path", "config_json", "channels"]: ##does not allow file input from JSON (mzml is offered separately, _offer_json_data_files). timeplex and diaPASEF are not explicit lines in the GUI because we are inferring them from other objects. config_json is where the JSON's own run was loaded from, not a setting. channels are the tag's checkboxes (update_masstag)
                         continue
                     if key == "speclib" or key == "output_folder":
                         if value is None or value == "":
@@ -1543,8 +1544,8 @@ class JModGUI(ThemedTk):
                 if default_dict[key]['in_GUI']:
                     if any(flag in args_list for flag in default_dict[key]['flags']):
                         tk.messagebox.showwarning("Additional Commands Warning", f"Argument {key}/{'/'.join(default_dict[key]['flags'])} is already set in the GUI and will be ignored.")
-            for key in args_dict.keys():  ##No explicit setting of plexDIA, timeplex, diaPASEF
-                if key in ["plexDIA", "timeplex", "diaPASEF"]:
+            for key in args_dict.keys():  ##No explicit setting of timeplex, diaPASEF
+                if key in ["timeplex", "diaPASEF"]:
                     if any(flag in args_list for flag in default_dict[key]['flags']):
                         tk.messagebox.showwarning("Additional Commands Warning", f"Argument {key}/{'/'.join(default_dict[key]['flags'])} is not explicitly settable in GUI and will be ignored.")
             filtered_args = {k: v for k, v in args_dict.items() if default_dict[k]['in_GUI'] is False and default_dict[k]['default'] != v}
@@ -2085,7 +2086,7 @@ def run_main_process(tmp_filename, log_queue, experiment_idx, n_experiments):
     """
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
     # from src.run_jmod import main
-    from src.logger import logger
+    from src.utils.logger import logger
 
     logger = logging.getLogger("appLogger")
     # logger.handlers.clear()

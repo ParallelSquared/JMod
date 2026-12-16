@@ -18,7 +18,7 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src.unimod import Unimod  # noqa: E402  (needs JMod's folder on the path)
+from src.utils.chem.unimod import Unimod  # noqa: E402  (needs JMod's folder on the path)
 
 UNIMOD_URL = "https://www.unimod.org/xml/unimod.xml"
 UNIMOD_XML = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "unimod.xml")

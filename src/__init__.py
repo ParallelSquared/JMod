@@ -49,7 +49,7 @@ os.environ.setdefault("MIMALLOC_PURGE_DELAY", "0")
 # xgboost resolves @rpath/libomp.dylib to Homebrew's copy, and if it gets
 # there first, torch loading its own bundled copy afterwards puts two OpenMP
 # runtimes in the process and the next threaded call dies with a bare SIGSEGV
-# -- no Python traceback.  jmod imports xgboost early (fdr_analysis), and the
+# -- no Python traceback.  jmod imports xgboost early (fdr.model), and the
 # RT model pulls in torch much later during alignment, which is exactly the
 # losing order.  See pytorch/pytorch#155201 and #121101.
 #

@@ -35,7 +35,7 @@ sys.path.insert(0, src_path)
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()  ###This must be the first line under if __name__ == "__main__" to not crash pyinstaller compiled JMod 
-    from src import logger
+    from src.utils import logger
     # Import and run the main modul
     from src.run_jmod_from_GUI import make_GUI
     make_GUI()

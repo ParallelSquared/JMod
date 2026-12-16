@@ -17,7 +17,7 @@ import os
 from src.utils.errors import JModError
 from src.utils.io.load_files import SpectrumFile
 from src.utils.io.bruker_d import _load_d
-from src.logger import logger
+from src.utils.logger import logger
 
 
 class FileReader:

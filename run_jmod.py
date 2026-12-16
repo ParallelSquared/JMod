@@ -32,7 +32,7 @@ sys.path.insert(0, src_path)
 
 
 if __name__ == "__main__":
-    from src import logger
+    from src.utils import logger
     # Import and run the main module
     from src.run_jmod import main
     main()

@@ -15,7 +15,7 @@
 """Channel-level evidence: whether a particular tag channel is there, not just
 the peptide, and the channel-level FDR built on it (Channel_Qvalue).
 
-A plexDIA set is one peptide searched once per channel.  The precursor-level
+A plex set is one peptide searched once per channel.  The precursor-level
 score says the peptide is in the run; it says much less about which channels it
 is in, because every channel of a set shares most of its fragments.  What
 separates the channels is the fragments that *do not*: a fragment spanning a tag
@@ -28,7 +28,9 @@ sequence carries a tag, and which residues an ion spans), never by comparing m/z
 MS1 adds the other half: ms1_quant fits every channel of a set jointly, scan by
 scan, so each channel has its own coefficient trace across the set's MS1 fit
 window.  A channel that is really there elutes as a peak there; an empty one is
-flat or noise.  Counts are monoisotopic: the number of isotope peaks a library
+flat or noise.  The channel FDR reads a pass of it with the decoy channel fitted
+too (ms1_quant.ms1_fit_with_decoy_channel), not the run's quant, which leaves
+the decoy channel out.  Counts are monoisotopic: the number of isotope peaks a library
 entry has is set by --num_iso, not by evidence.  Intensities come both ways.
 """
 
@@ -39,7 +41,8 @@ import pandas as pd
 import polars as pl
 
 from src import config
-from src.logger import logger
+from src.fdr.fdr_plexset import set_keys
+from src.utils.logger import logger
 from src.utils.frag_encoding import get_index, get_ion_type, is_isotope
 from src.utils.parse_peptides import parse_peptide
 
@@ -50,18 +53,15 @@ _NTERM_IONS = (0, 2, 3)
 FEATURE_FOLDER = "channel_fdr"
 FEATURE_FILE = "channel_features.parquet"
 FEATURE_IMPORTANCE_FILE = "feature_importance.csv"
-# Each feature's share of the model's gain, over the CV folds: mean and spread
-IMPORTANCE_COLUMN = "share_of_gain"
-IMPORTANCE_SPREAD_COLUMN = "share_of_gain_sd"
 # The channel FDR's outputs, written into the feature table after the fit
 SCORE_COLUMNS = ["ChannelScore", "Channel_Qvalue"]
 
 # Carried into the feature table so it stands on its own: the row's identity and
-# the set-level score the rows were kept by.  The row's own score is PredVal, a
-# feature; Qvalue is not carried, being a coarser step function of it.  These are
-# the table's only columns that are not features
+# the run-level q-value the rows were kept by (Qvalue, their plex set's).  These
+# are the table's only columns that are not features: PredVal, being the plex
+# set's, is neither, as it says nothing that tells one channel from another
 _ID_COLUMNS = ["file_name", "seq", "untag_seq", "untag_prec", "protein", "channel", "time_channel",
-               "is_decoy_channel", "PlexSet_Qvalue"]
+               "is_decoy_channel", "Qvalue"]
 
 # ms1_quant's outputs the MS1 features read: this channel's plex-fit coefficient
 # and the joint fit's quality at every scan of the set's fit window (arrays),
@@ -69,10 +69,6 @@ _ID_COLUMNS = ["file_name", "seq", "untag_seq", "untag_prec", "protein", "channe
 # apex.  Read, not written: the traces stay in all_precursors.parquet
 _MS1_COLUMNS = ["plexfittrace_all", "plexfittrace_ps_all", "plexfittrace_spec_all",
                 "ms1_apex_scan", "Ms1_spec_id"]
-# The run's own score for the row (the discriminant behind Qvalue), carried
-# when the precursor model scored the run; with the plex-set model there is
-# none (it scores sets, not rows)
-_OPTIONAL_CARRIED_FEATURES = ["PredVal"]
 # A Gaussian fit to fewer points than this says nothing
 MIN_MS1_POINTS = 5
 
@@ -107,7 +103,7 @@ _CARRIED_FEATURES = [
     "manhattan_distances_nearby_max", "max_matched_residuals_nearby_min",
     "gof_stats_nearby_min", "scribe_scores_nearby_min",
     # MS1.  gauss_r2_joint: one Gaussian fit to this channel's MS1 plex-fit trace
-    # and its MS2 coefficients on the same cycles (fdr_analysis.gauss_r2_joint).
+    # and its MS2 coefficients on the same cycles (ms1_quant.gauss_r2_joint).
     # MS1_quality is built from it, and must never be carried itself: it exists
     # only for filtered_IDs, which leave the decoy channel out, so it is missing
     # for exactly the decoy channel's rows -- the label itself.  plexfitMS1_p:
@@ -488,7 +484,7 @@ def ms1_features(coeff_trace, ps_trace, spec_trace, ms1_apex_scan, ms1_spec_id,
 # each is taken on its own, so the reference can be a different channel for
 # every feature.
 _FROM_EXTREME = {
-    **dict.fromkeys(["PredVal", "n_scans", "smoothness", "apex_pc1", "hyperscore",
+    **dict.fromkeys(["n_scans", "smoothness", "apex_pc1", "hyperscore",
                      "n_corr_frags", "mean_frag_corr", "median_frag_corr", "max_frag_corr", "min_frag_corr",
                      "mean_top3_frag_corr", "frac_corr_above_0p5", "mean_frag_mean_corr",
                      *_RANKED_CORRELATIONS, "mean_prec_frag_corr", "max_prec_frag_corr",
@@ -505,61 +501,26 @@ _FROM_EXTREME = {
                      "frac_shared_intensity", "max_matched_residuals_nearby_min", "gof_stats_nearby_min",
                      "scribe_scores_nearby_min", "chan_frag_error", "chan_minus_shared_frag_error"], "min"),
 }
-# <feature>_from_best: the row's value minus the best channel's, the channel
-# of the set with the highest PredVal (the run's own score, which knows
-# nothing of which channel is the decoy -- the decoy channel can be best, and
-# must be able to be, or it would be measured against a different reference
-# than the false IDs of a real channel it stands in for).  Channels tied for
-# it (PredVal saturates near 1 in float32) are all best, and the reference is
-# their mean: breaking the tie by anything about the channel would put the
-# channel into the feature.  One reference for every feature, so these also
-# take the features with no better end (signed errors, where the peptide
-# eluted).  Not PredVal itself: its _from_best is its _from_max.  Never
-# abundance, as everywhere here: its difference from the best channel is the
-# ratio the experiment measures.  With is_best_of_set.  Only when the run was
-# scored by the precursor model (--scoring precursor): with the plex-set
-# model there is no PredVal, and so no best channel
-_FROM_BEST = [f for f in _FROM_EXTREME if f != "PredVal"] + [
-    "rt", "rt_error", "im_error", "ms1_ms2_apex_delta", "std_frag_corr", "manhattan_distances",
-    "manhattan_distances_nearby_max", "fitted_spectral_contrasts", "frac_int_matched", "frac_int_pred",
-    "frac_int_uniq_pred", "frac_int_matched_pred", "frac_int_matched_pred_sigcoeff", "n_shared_frags",
-    "frac_shared_frags_matched", "shared_frag_error", "plexfit_sigma", "plexfit_trace_cv_nonzero"]
-
-
-def set_keys(features):
-    """What a plex set is: one peptide and charge in one run (and time channel,
-    on timeplex: the time channels are separate injections)."""
-    return [c for c in ("file_name", "untag_prec", "time_channel") if c in features.columns]
 
 
 def add_set_comparisons(features):
-    """*features* with every _FROM_EXTREME comparison and, when it has a
-    PredVal (the precursor model scored the run), every _FROM_BEST one and
-    is_best_of_set added.  Null throughout a set with one channel here, which
-    has nothing to compare against (it would be best of itself, every
-    difference 0).  A difference is null where either value is; the mean of
-    tied best channels is over those of them with a value."""
-    keys = set_keys(features)
-    has_predval = "PredVal" in features.columns
+    """*features* with every _FROM_EXTREME comparison added, within each plex
+    set (fdr_plexset.set_keys).  Null throughout a set with one channel here,
+    which has nothing to compare against (it would be best of itself, every
+    difference 0).  A difference is null where either value is."""
+    keys = set_keys(features.columns)
     added = {f"{f}_from_{better}": pl.col(f) - (pl.col(f).max() if better == "max" else pl.col(f).min()).over(keys)
-             for f, better in _FROM_EXTREME.items() if has_predval or f != "PredVal"}
-    if has_predval:
-        best = pl.col("_best")
-        added |= {**{f"{f}_from_best": pl.col(f) - pl.col(f).filter(best).mean().over(keys) for f in _FROM_BEST},
-                  "is_best_of_set": best}
-        features = features.with_columns(_best=pl.col("PredVal") == pl.col("PredVal").max().over(keys))
+             for f, better in _FROM_EXTREME.items()}
     alone = pl.len().over(keys) == 1
-    return (features
-            .with_columns(pl.when(alone).then(None).otherwise(e).alias(name) for name, e in added.items())
-            .drop("_best", strict=False))
+    return features.with_columns(pl.when(alone).then(None).otherwise(e).alias(name) for name, e in added.items())
 
 
 def build_channel_features(ids, list_cols, scan_coeffs, scan_cycles, library, mass_tag, fdr_threshold):
     """The channel-evidence table for the rows of *ids* worth scoring.
 
     Those are the target rows of every plex set that passed the run's FDR
-    (its set-level q-value, PlexSet_Qvalue: one value for a whole set, so a set
-    is kept or dropped together).  The decoy channel's rows are kept: they are
+    (its Qvalue, the plex set's: one value for a whole set, so a set is kept or
+    dropped together).  The decoy channel's rows are kept: they are
     the null the channel-level FDR is measured against.
 
     *list_cols* holds the apex scan's matched fragments (read straight from
@@ -572,10 +533,8 @@ def build_channel_features(ids, list_cols, scan_coeffs, scan_cycles, library, ma
                if c not in ids.columns]
     if missing:
         raise KeyError(f"Channel features need these columns of the run's IDs; missing {missing}")
-    from src.fdr_analysis import set_qvalue_column
-    keep = (~ids["is_decoy"].to_numpy()) & (ids[set_qvalue_column(ids)].to_numpy() < fdr_threshold)
+    keep = (~ids["is_decoy"].to_numpy()) & (ids["Qvalue"].to_numpy() < fdr_threshold)
     scored = ids.loc[keep, [c for c in _ID_COLUMNS if c in ids.columns] + _CARRIED_FEATURES
-                           + [c for c in _OPTIONAL_CARRIED_FEATURES if c in ids.columns]
                            + _RULE_COLUMNS + _MS1_COLUMNS + ["last_aa", "__fdc_idx"]]
     # Where each precursor is tagged, read off its sequence (tag_sites).  An
     # untagged one (no K under a K-only tag) was searched once: it has no channels
@@ -670,24 +629,29 @@ def build_channel_features(ids, list_cols, scan_coeffs, scan_cycles, library, ma
         .hstack(pl.DataFrame(ms1, schema={name: pl.Float64 for name in _MS1_FEATURES})))
 
 
-# The features made from ms1_quant's plex fit.  MS1 quant leaves the decoy
-# channel out (fdr_analysis.ms1_quant), so the decoy channel has none of them and
-# every real channel does: fitted on, they would tell the model which rows are the
-# decoy channel by their presence alone.  Kept in the feature table, out of the
-# model.
-# TODO: give the channel FDR its own MS1 evidence for every channel, decoy
-# included, instead of reusing the quant's fit, and put these back.
-# With them, their comparisons within the set (add_set_comparisons).
+# The features made from ms1_quant's plex fit (with their comparisons within the
+# set, add_set_comparisons).  The run's quant leaves the decoy channel out, so the
+# channel FDR is given a pass of it with the decoy channel fitted like the rest
+# (ms1_quant.ms1_fit_with_decoy_channel): every channel has them, and they are
+# fitted on with the others.  Without that pass the decoy channel would have none
+# of them and every real channel would, and they would tell the model which rows
+# are the decoy channel by their presence alone
 _MS1_FIT_FEATURES = _MS1_FEATURES + ["ms1_cor", "iso_cor", "traceproduct", "gauss_r2_joint", "plexfitMS1_p"]
-_MS1_FIT_COLUMNS = _MS1_FIT_FEATURES + [f"{f}_from_{end}" for f in _MS1_FIT_FEATURES
-                                        for end in ("max", "min", "best")]
+# Even with the decoy channel fitted, these still mark it: on a 9plex run (d14
+# the decoy channel, d2 a channel left empty) they were missing far more often
+# on d14 than on d2 -- yeast sets: iso_cor 40% vs 27% (and AUC 0.69 between
+# the two empty channels), ms1_cor 44% vs 36%, traceproduct 72% vs 65% -- and
+# the model reads a missing value as a value.  Kept in the feature table, out
+# of the model, with their comparisons within the set
+_MS1_LEFT_OUT = ["ms1_cor", "iso_cor", "traceproduct"]
+_MS1_LEFT_OUT_COLUMNS = _MS1_LEFT_OUT + [f"{f}_from_{end}" for f in _MS1_LEFT_OUT for end in ("max", "min")]
 
 
 def model_columns(features):
     """The columns of the channel feature table the channel FDR is fitted on:
-    every one but the identity columns, its own outputs and the MS1 plex-fit
-    features with their set comparisons (_MS1_FIT_COLUMNS)."""
-    return [c for c in features.columns if c not in _ID_COLUMNS + SCORE_COLUMNS + _MS1_FIT_COLUMNS]
+    every one but the identity columns, its own outputs and the MS1 features
+    that still mark the decoy channel (_MS1_LEFT_OUT_COLUMNS)."""
+    return [c for c in features.columns if c not in _ID_COLUMNS + SCORE_COLUMNS + _MS1_LEFT_OUT_COLUMNS]
 
 
 # ---------------------------------------------------------------------------
@@ -702,16 +666,15 @@ def model_columns(features):
 # against the whole decoy channel for its q-values -- one decoy entry per
 # precursor, as each real channel has, so the ratio is 1.
 #
-# Semi-supervised, as the run's own precursor scoring is: after the first fit,
-# real-channel rows the model already calls decoy-like (PEP >= PEP_CUT, against
-# the decoy channel in their own channel) are relabelled as decoys, and the
-# model is refitted on the decoys, those, and the confident real rows
-# (Channel_Qvalue <= TRAIN_Q in their channel).  Every prediction is out of
-# fold, grouped by peptide so a peptide's channels and charges are never split
-# between training and test.
+# Semi-supervised, as the run's own scoring is (model.fit_semi_supervised):
+# after the first fit, real-channel rows the model already calls decoy-like
+# (PEP >= model.PEP_CUT, against the decoy channel in their own channel) are
+# relabelled as decoys, and the model is refitted on the decoys, those, and the
+# confident real rows (Channel_Qvalue <= model.TRAIN_Q in their channel).
+# Every prediction is out of fold, grouped by peptide so a peptide's channels
+# and charges are never split between training and test.
 # ---------------------------------------------------------------------------
 
-N_ITERATIONS = 3
 # The channel FDR's own XGBoost, shallower and shorter than the precursor
 # scoring's (depth 10, 500 rounds in every fit).  On the species-dropout runs
 # (20 ng 5plex; 9plex with a d14 or a d2 decoy) the first fit's held-out logloss
@@ -719,16 +682,9 @@ N_ITERATIONS = 3
 # their first few rounds; at these settings the measured FDP at Channel_Qvalue
 # <= 1% fell from 8.7% to 1.9% (9plex, d14 decoy), 4.7% to 1.8% (d2 decoy) and
 # 3.1% to 2.2% (5plex), and the fit takes minutes instead of an hour or more
-XGB_PARAMS = {"max_depth": 6, "eta": 0.1}
+XGB_MAX_DEPTH = 6
 XGB_ROUNDS = 100        # the first fit's boosting rounds
 XGB_REFIT_ROUNDS = 50   # each refit's (iterations 2 and on)
-TRAIN_Q = 0.01          # a real row this confident is a positive for the refit
-PEP_CUT = 0.90          # a real row this decoy-like is relabelled a decoy for it
-# Below this many decoy-channel rows the q-values are coarse (the smallest is
-# 1 / n): still fitted, as the precursor scoring is whatever its decoys, but
-# with a warning.  With no decoy-channel row or no real one there is nothing to
-# fit
-MIN_DECOYS = 100
 # The CV groups: a peptide's channels, and its charges, in one fold
 GROUP_COLUMN = "untag_seq"
 # Models that take a missing value as it is; the features are full of them
@@ -737,9 +693,9 @@ _NAN_MODELS = ("xg", "rf")
 
 def per_channel_qvalues(channel, score, is_decoy, ratio=1.0):
     """Each real channel's q-values against the whole decoy channel (JMod's
-    estimator, fdr_analysis.target_decoy_qvalues); NaN for the decoy channel,
+    estimator, model.target_decoy_qvalues); NaN for the decoy channel,
     which has none."""
-    from src.fdr_analysis import target_decoy_qvalues   # here, so the plots' worker processes need not load the models
+    from src.fdr.model import target_decoy_qvalues   # here, so the plots' worker processes need not load the models
     q = np.full(channel.size, np.nan)
     for ch in np.unique(channel[~is_decoy]):
         rows = (channel == ch) | is_decoy
@@ -754,7 +710,7 @@ def per_channel_pep(channel, score, is_decoy):
     each of them has its own null, as large as the decoy channel, so a pooled
     PEP would put several channels' false hits against one channel's decoys and
     come out several times too low."""
-    from src.fdr_analysis import estimate_pep     # here, so the plots' worker processes need not load the models
+    from src.fdr.model import estimate_pep     # here, so the plots' worker processes need not load the models
     pep = np.full(channel.size, np.nan)
     for ch in np.unique(channel[~is_decoy]):
         rows = np.flatnonzero((channel == ch) | is_decoy)
@@ -763,40 +719,11 @@ def per_channel_pep(channel, score, is_decoy):
     return pep
 
 
-def model_matrix(features, columns):
-    """The model's input: *columns* of *features* as floats, less those with
-    fewer than two values (all null, say, when the run has no ion mobility).
-    Returns (the matrix, the columns dropped)."""
-    X = features.select(columns).to_pandas().astype(float)
-    dead = [c for c in X.columns if X[c].nunique(dropna=True) < 2]
-    X = X.drop(columns=dead)
-    infinite = X.columns[np.isinf(X.to_numpy()).any(axis=0)].tolist()
-    if infinite:
-        raise ValueError(f"Channel FDR: infinite values in {infinite}")
-    return X, dead
-
-
-def feature_importance(model):
-    """Each feature's share of the model's gain: a table, one row per feature,
-    highest first, of its mean (IMPORTANCE_COLUMN) and standard deviation
-    (IMPORTANCE_SPREAD_COLUMN) over the CV folds' models."""
-    rows = []
-    for fold in model.models:
-        if model.model_type == "xg":
-            gain = fold.model.get_score(importance_type="gain")
-            rows.append([gain.get(c, 0.0) for c in model.columns])
-        else:
-            rows.append(list(np.asarray(fold.model.feature_importances_, dtype=float)))
-    table = pd.DataFrame(rows, columns=model.columns)
-    table = table.div(table.sum(axis=1).replace(0, np.nan), axis=0)
-    return (pd.DataFrame({IMPORTANCE_COLUMN: table.mean(), IMPORTANCE_SPREAD_COLUMN: table.std(ddof=0)})
-            .rename_axis("feature").sort_values(IMPORTANCE_COLUMN, ascending=False))
-
-
-def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_Q, pep_cut=PEP_CUT,
-                    model_type=None, train_mask=None):
+def fit_channel_fdr(features, columns, model_type=None, train_mask=None):
     """ChannelScore and Channel_Qvalue for every row of *features* (the channel
-    feature table), fitted on its *columns*.  With *train_mask*, only its rows
+    feature table), fitted on its *columns* (model.fit_semi_supervised), each
+    real channel's q-values and PEP against the whole decoy channel
+    (per_channel_qvalues, per_channel_pep).  With *train_mask*, only its rows
     are trained on, in every iteration; the rest are still scored, by the fold
     that holds them out (a channel known to be empty, say, kept out of the
     positives).
@@ -804,10 +731,10 @@ def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_
     Returns (score, q-values, feature importance), the first two aligned with
     the rows, the q-values NaN for the decoy channel's rows; or None, with a
     warning, when there is no decoy-channel row or no real one, fewer rows
-    than fdr_analysis.CV_FOLDS, or no feature with information.  Fewer than MIN_DECOYS
-    decoy-channel rows are fitted, with a warning that the q-values are coarse.
+    than model.CV_FOLDS, or no feature with information.  Fewer than
+    model.MIN_DECOYS decoy-channel rows are fitted, with a warning that the q-values are coarse.
     """
-    from src.fdr_analysis import CV_FOLDS, score_model   # here, so the plots' worker processes need not load the models
+    from src.fdr.model import CV_FOLDS, MIN_DECOYS, fit_semi_supervised, model_matrix   # here, so the plots' worker processes need not load the models
     is_decoy = features["is_decoy_channel"].to_numpy().astype(bool)
     channel = features["channel"].to_numpy().astype(float)
     n_decoys, n_real = int(is_decoy.sum()), int((~is_decoy).sum())
@@ -821,47 +748,20 @@ def fit_channel_fdr(features, columns, n_iterations=N_ITERATIONS, train_q=TRAIN_
     if pd.isna(groups).any():
         raise ValueError(f"Channel FDR: null {GROUP_COLUMN} in the channel features")
 
-    X, dead = model_matrix(features, columns)
+    X = model_matrix(features, columns)
     model_type = model_type or config.score_model
     if model_type not in _NAN_MODELS:
         logger.warning(f"Channel FDR: the {model_type!r} model cannot take missing features; using 'xg'")
         model_type = "xg"
-    left_out = f" ({len(dead)} left out, no information on this run: {', '.join(dead)})" if dead else ""
-    logger.info(f"{X.shape[1]} features{left_out}")
-    if len(features) < CV_FOLDS or X.shape[1] == 0:
-        problem = f"only {len(features)} precursors" if len(features) < CV_FOLDS else "no feature varies"
-        logger.warning(f"Channel FDR: {problem}. No Channel_Qvalue")
+    if len(features) < CV_FOLDS:
+        logger.warning(f"Channel FDR: only {len(features)} precursors. No Channel_Qvalue")
         return None
-    y = (~is_decoy).astype(int)
-
-    # Logged as score_precursors logs its iterations; run_model logs the first's samples
     logger.info("Scoring Channel IDs")
-    score = q = model = None
-    for iteration in range(n_iterations):
-        logger.info(f"  scoring iteration {iteration + 1}/{n_iterations}")
-        fitter = score_model(model_type, xgb_params=XGB_PARAMS, xgb_rounds=XGB_ROUNDS,
-                             xgb_refit_rounds=XGB_REFIT_ROUNDS)
-        if iteration == 0:
-            score = fitter.run_model(X, y, groups=groups, train_mask=train_mask)
-        else:
-            # Per channel, as the q-values (the reference script pooled it)
-            mined = ~is_decoy & (per_channel_pep(channel, score, is_decoy) >= pep_cut)
-            # q is per channel, so the positives are each channel's confident rows
-            confident = ~is_decoy & ~mined & (q <= train_q)
-            keep = is_decoy | confident | mined
-            if train_mask is not None:
-                keep &= np.asarray(train_mask, dtype=bool)
-            y_refit = np.where(mined, 0, y)
-            if np.unique(y_refit[keep]).size < 2:
-                logger.warning(f"Channel FDR: iteration {iteration + 1} would train on one class; "
-                               f"keeping iteration {iteration}")
-                break
-            logger.info(f"    Kept {int(keep.sum())}/{keep.size} samples, relabeled {int(mined.sum())} as decoys")
-            score = fitter.run_model_filtered(X, y, keep, y_refit, groups=groups)
-        model = fitter
-        q = per_channel_qvalues(channel, score, is_decoy)
-    model.columns = list(X.columns)
-    return score, q, feature_importance(model)
+    return fit_semi_supervised(X, is_decoy, groups, model_type, XGB_MAX_DEPTH, XGB_ROUNDS, XGB_REFIT_ROUNDS,
+                               train_mask=train_mask,
+                               qvalues=lambda score: per_channel_qvalues(channel, score, is_decoy),
+                               pep=lambda score: per_channel_pep(channel, score, is_decoy),
+                               name="Channel FDR", unit="real-channel precursor")
 
 
 def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, results_folder, fdr_threshold,
@@ -875,12 +775,12 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
       - FEATURE_IMPORTANCE_FILE: each feature's share of the model's gain
       - every column's ECDF (in *workers* processes), the best channel by
         PredVal, IDs vs Channel_Qvalue, the IDs retained at *fdr_threshold*
-        and the feature importance (channel_fdr_plots.plot_channel_fdr); with
+        and the feature importance (report_channel.plot_channel_fdr); with
         *plots* an amino acid ("K"), every plot but the importance split into
         the peptides ending in it and the rest; none with "off"
       - always, "off" or not, once fitted: logit(ChannelScore) per channel,
         with each channel's score cutoff at *fdr_threshold*
-        (channel_fdr_plots.plot_channel_scores)
+        (report_channel.plot_channel_scores)
 
     Returns the table, for channel_qvalues to put Channel_Qvalue onto the run's
     IDs.  Without a decoy channel there is nothing to measure the channels
@@ -911,7 +811,7 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
             write_feature_importance(importance, folder)
     features.write_parquet(os.path.join(folder, FEATURE_FILE))
     if features.height:
-        from src.channel_fdr_plots import plot_channel_fdr, plot_channel_scores
+        from src.fdr.report_channel import plot_channel_fdr, plot_channel_scores
         plot_channel_fdr(features, folder, importance=importance, split=plots,
                          fdr_threshold=fdr_threshold, workers=workers)
         # always, whatever *plots* says: one figure, and the quickest look at
@@ -958,42 +858,3 @@ def channel_qvalues(ids, features, column="Channel_Qvalue"):
     # a left merge keeps the left frame's rows, in their order
     merged = ids[keys].merge(q, on=keys, how="left")
     return pd.Series(merged[column].to_numpy(dtype=float), index=ids.index)
-
-
-def protein_channel_qvalues(ids, features):
-    """Protein_Channel_Qvalue for every row of the run's IDs: whether the row's
-    protein is in the row's channel.
-
-    Each (protein, channel) of the channel feature table is scored by the best
-    ChannelScore of the protein's precursors in that channel -- the decoy
-    channel's too -- and each real channel's proteins are ranked against the
-    decoy channel's (per_channel_qvalues), as Channel_Qvalue ranks precursors.
-    A false call is the protein missing from the channel or from the run: the
-    decoy channel is the null for both.  So every protein in the table is
-    scored, not only those passing the run's Protein_Qvalue: one that is not in
-    the run at all is a null in every channel, the decoy channel's included,
-    and the two sides stay balanced.
-
-    Returns one value per *ids* row, in its order and with its index: the
-    q-value of its (protein, channel), for the target rows; null for the
-    library decoys (which share their target's protein name), the decoy
-    channel, a protein or channel not scored, or when nothing was fitted.
-    """
-    nothing = pd.Series(np.nan, index=ids.index)
-    if features is None or "ChannelScore" not in features.columns or "protein" not in features.columns:
-        return nothing
-    keys = ["protein", "channel"]
-    best = (features
-            .filter(pl.col("protein").is_not_null() & pl.col("ChannelScore").is_not_null())
-            .group_by(keys + ["is_decoy_channel"]).agg(pl.col("ChannelScore").max())
-            .sort(keys))               # group_by's order is arbitrary; the estimator's ties keep the row order
-    if best.height == 0:
-        return nothing
-    q = per_channel_qvalues(best["channel"].to_numpy(), best["ChannelScore"].to_numpy(),
-                            best["is_decoy_channel"].to_numpy().astype(bool))
-    table = best.select(keys).to_pandas().assign(Protein_Channel_Qvalue=q)
-    table["channel"] = table["channel"].astype(ids["channel"].dtype)
-    merged = ids[keys].merge(table, on=keys, how="left")    # left: the ids' rows, in their order
-    q = merged["Protein_Channel_Qvalue"].to_numpy(dtype=float, copy=True)
-    q[ids["is_decoy"].to_numpy(dtype=bool)] = np.nan
-    return pd.Series(q, index=ids.index)

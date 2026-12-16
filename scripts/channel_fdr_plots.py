@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """The channel-FDR plots of a run, from a written channel feature table, into
-the table's folder (src.channel_fdr_plots.plot_channel_fdr): the best channel
+the table's folder (src.fdr.report_channel.plot_channel_fdr): the best channel
 by PredVal, IDs vs Channel_Qvalue, the IDs retained at the FDR threshold, the
 feature importance if the fit wrote it beside the table, every feature's ECDF
 (into ECDF/), and logit(ChannelScore) per channel with each channel's 1%
@@ -31,7 +31,7 @@ if __name__ == "__main__":
     # JMod's config parses the command line when it is imported, and these are not its options
     sys.argv[1:] = []
     import polars as pl
-    from src.channel_fdr_plots import plot_channel_fdr, plot_channel_scores, read_feature_importance
+    from src.fdr.report_channel import plot_channel_fdr, plot_channel_scores, read_feature_importance
 
     folder = os.path.dirname(os.path.abspath(args.features))
     features = pl.read_parquet(args.features)

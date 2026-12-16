@@ -290,6 +290,19 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
+    # Local folder for files written and read back mid-run (src/utils/temp_dir.py).
+    # None: the system temporary folder
+    'temp_dir': {
+        'flags': ('--temp_dir',),
+        'default': None,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     'ms2_align': {
         'flags': ('--ms2_align',),
         'default': False,
@@ -334,8 +347,8 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
-    # TODO: --unmatched does nothing but label the ModelScore.png title
-    # (fdr_analysis).  The unmatched-fragment handling is fixed at type "c" (a
+    # TODO: --unmatched does nothing (it only labelled the precursor scoring's old
+    # ModelScore.png, since removed).  The unmatched-fragment handling is fixed at type "c" (a
     # zero-intensity penalty row per unmatched library fragment, in
     # spectral_fitting._assemble_coo_jit); "a" and "b" no longer exist.  Remove it.
     'unmatched': {
@@ -398,21 +411,6 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
-    'scoring': {  ## the model the run's IDs are scored by: precursor (each precursor-channel row,
-                  ## score_precursors), plexset (each plex set, plex_scoring; needs 2 or more
-                  ## channels), both (the two, with plexset's used downstream and the precursor
-                  ## model's Qvalue and untag_prec_Qvalue reported beside it; needs 2 or more
-                  ## channels), or auto (plexset with 2 or more channels, precursor otherwise)
-        'flags': ('--scoring',),
-        'default': 'auto',
-        'takes_value': True,
-        'in_GUI': False,
-        'type': 'str',
-        'widget': '',
-        'tk_handle': None,
-        'special_upload': False,
-        'values': ['auto', 'precursor', 'plexset', 'both']
-    },
     'channel_fdr_plots': {  ## the channel FDR's plots (an ECDF of every channel feature in
                             ## channel_fdr/ECDF among them): all (every precursor together), an amino
                             ## acid such as K (the peptides ending in it and the rest side by side),
@@ -449,17 +447,6 @@ default_dict = {
         'tk_handle': None,
         'special_upload': False,
         'values': '+<1'
-    },
-    'plexDIA': { ##plexDIA has some hard coded elements in GUI because it is determined indirectly
-        'flags': ('--plexDIA',),
-        'default': False,
-        'takes_value': False,
-        'in_GUI': False,
-        'type': '',
-        'widget': '',
-        'tk_handle': None,
-        'special_upload': lambda handle, handles: (int(handles['num_timeplex'].get()) > 1 or handles['tag'].get() != "None"),
-        'values': 'any'
     },
     'SILAC': {
         'flags': ('--SILAC',),

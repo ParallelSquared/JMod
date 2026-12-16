@@ -22,7 +22,7 @@ from numpy import linalg as la
 from numba import njit
 
 from src.config import diann_mods
-from src.logger import logger
+from src.utils.logger import logger
 from src.utils.io.load_files import Spectrum
 
 

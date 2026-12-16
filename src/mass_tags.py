@@ -14,7 +14,7 @@
 
 import re
 from matplotlib.path import Path
-from src import mass
+from src.utils.chem import mass
 import tqdm
 import os
 from src.utils.errors import JModError
@@ -31,7 +31,7 @@ from src.utils.misc_functions import frag_to_peak, specific_frags
 from src.utils.parse_peptides import parse_peptide, split_frag_name
 
 import logging
-from src.logger import logger
+from src.utils.logger import logger
 """
 ## Load in the library
 from SpecLib import loadSpecLib, write_speclib_tsv
@@ -335,6 +335,20 @@ def set_config_tag(available_tags, config_args_tag, channels=None):
     return available_tags[config_args_tag].select_channels(channels.split(",") if isinstance(channels, str) else [str(c) for c in channels])
 
 
+def plex_channels(mass_tag, SILAC):
+    """How many channels each precursor is searched in, the decoy channel left
+    out: the mass tag's channels times the SILAC label's, 1 label-free.  Two or
+    more makes the experiment multiplexed, and its IDs are scored by plex set
+    (fdr_plexset); one, by precursor.  Time channels are not counted: they are
+    separate injections, each its own plex set (fdr_plexset.SET_KEYS)."""
+    n = 1
+    if mass_tag is not None:
+        n *= mass_tag.n_channels - (mass_tag.decoy_channel is not None)
+    if SILAC is not None:
+        n *= SILAC.n_channels
+    return n
+
+
 def resolve_decoy_channel(mass_tag, setting):
     """*mass_tag* with its decoy channel resolved from *setting*, the
     --decoy_channel option.
@@ -343,7 +357,10 @@ def resolve_decoy_channel(mass_tag, setting):
     one being searched (massTag.with_decoy_channel).  Any other value names a
     channel that is already being searched, which is then treated as the empty
     one; a channel the search is not covering is an error, since the decoy
-    channel has to be searched like any other.
+    channel has to be searched like any other.  Either way a decoy channel
+    comes with two or more real channels, so it is only ever in plex-set
+    scoring: a named one that would leave one real channel is dropped, with a
+    warning, and that channel searched alone.
 
     Called from build_library, after a pre-tagged library's own channel has been
     matched against the tag: the decoy channel is one JMod invented, so it must
@@ -363,6 +380,18 @@ def resolve_decoy_channel(mass_tag, setting):
             return mass_tag
         mass_tag = mass_tag.with_decoy_channel()
     elif str(setting) in mass_tag.channel_names:
+        # The decoy channel is scored against within plex sets, which take two
+        # or more real channels (plex_channels): with one left, that one is
+        # searched alone, as a single channel, and the named one not at all
+        real = [c for c in mass_tag.channel_names if c != str(setting)]
+        if not real:
+            raise JModError(f"Decoy channel '{setting}' is the only channel being searched "
+                            f"({mass_tag.name}): there is no real channel left to identify in")
+        if len(real) == 1:
+            logger.warning(f"Decoy channel {mass_tag.name}-{setting} would leave one real channel "
+                           f"({mass_tag.name}-{real[0]}), and a decoy channel needs two or more, a plex "
+                           f"to score. Searching {mass_tag.name}-{real[0]} alone, without a decoy channel")
+            return mass_tag.select_channels(real)
         mass_tag = copy.copy(mass_tag)
         mass_tag.decoy_channel = str(setting)
     else:

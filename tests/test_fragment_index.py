@@ -5,7 +5,7 @@ import numpy as np
 from src.fragment_index import FragmentIndex
 from src.models.spec_lib.library_store import SpectrumLibraryStore
 
-from tests.models.spec_lib.test_library_snapshots import FIXTURE_DIR
+from tests.models.spec_lib.test_library_store import FIXTURE_DIR
 
 
 def _library():

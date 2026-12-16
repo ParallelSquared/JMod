@@ -73,7 +73,7 @@ import tqdm
 from scipy import optimize
 
 from src import config
-from src.logger import logger
+from src.utils.logger import logger
 from src.utils.frag_encoding import decode_frag_names, get_iso
 
 OUTPUT_FOLDER = "only_ms2_fit"
@@ -243,7 +243,7 @@ def fit_set(set_id, rows, ctx):
     """Every table's rows for one plex set (*rows*: its target rows of the
     run's IDs), as {table: polars DataFrame}, or None when nothing could be
     fitted.  *ctx* holds the run-level inputs (_Context)."""
-    from src.channel_fdr import channel_specific_mask, tag_sites
+    from src.fdr.fdr_channel import channel_specific_mask, tag_sites
     from src.ms1_cor_channels import compute_isotopes, get_other_channels, group_prec_im
 
     tag, silac, library, layout = ctx.mass_tag, ctx.silac, ctx.library, ctx.layout
@@ -361,7 +361,7 @@ def fit_set(set_id, rows, ctx):
     first = rows.iloc[0]
     set_row = dict(set_id=set_id, file_name=str(first.get("file_name", "")), untag_prec=first["untag_prec"],
                    untag_seq=first["untag_seq"], z=z, protein=str(first.get("protein", "")),
-                   PlexSet_Qvalue=float(first[ctx.qvalue_column]), n_channels=K, prec_im=prec_im,
+                   Qvalue=float(first[ctx.qvalue_column]), n_channels=K, prec_im=prec_im,
                    apex_ms1_scan=apex_scan, apex_rt=apex_rt, apex_source=apex_source, apex_cycle=apex_cycle,
                    cycles=[s["cycle"] for s in stats], windows=windows.tolist(),
                    window_lo=layout.lo[windows].tolist(), window_hi=layout.hi[windows].tolist(),
@@ -507,12 +507,11 @@ def _write_scan_peaks(ms2scans, used, layout, folder):
 def run_ms2_set_fit(ids, scan_coeffs, spectra, library, mass_tag, SILAC, results_folder, fdr_threshold,
                     im_tol=0.0, workers=None):
     """The combined-scan MS2 fit of every target plex set passing the run's
-    FDR (its set q-value below *fdr_threshold*), into
-    <results_folder>/OUTPUT_FOLDER.  *ids* is the run's IDs after MS1 quant
+    FDR (its Qvalue, the plex set's when multiplexed, below *fdr_threshold*),
+    into <results_folder>/OUTPUT_FOLDER.  *ids* is the run's IDs after MS1 quant
     (pandas), *scan_coeffs* the main search's per-scan coefficients of its
     target rows (polars: seq, z, coeff, spec_id).  Only for a mass tag, and not
     on timeplex."""
-    from src.fdr_analysis import set_qvalue_column
     if mass_tag is None or spectra is None or library is None:
         return
     if config.args.timeplex:
@@ -520,7 +519,7 @@ def run_ms2_set_fit(ids, scan_coeffs, spectra, library, mass_tag, SILAC, results
         return
     logger.info("")
     logger.info("MS2 set fit on combined cycle scans (only_ms2_fit)")
-    qcol = set_qvalue_column(ids)
+    qcol = "Qvalue"
     sets = ids[(~ids["is_decoy"].astype(bool)) & (ids[qcol] < fdr_threshold)]
     if sets.empty:
         logger.warning("MS2 set fit: no plex set passed the FDR")
