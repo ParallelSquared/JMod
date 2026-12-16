@@ -1328,6 +1328,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     *runState*.  Each step is its own module's: the apex scans
     (get_large_prec), the per-row columns (row_features), the run-level score
     and q-value (fdr.score_run.score_ids), the MS1 quant (ms1_quant), the
+    isolated-scan MS2 quant (ms2_quant), the
     channel FDR (fdr.score_run.channel_fdr), the protein FDR
     (fdr.fdr_protein.protein_fdr), the filtered IDs' MS1_quality (ms1_quant), the ID counts and the ID tables
     (utils.io.write_results).
@@ -1345,8 +1346,8 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     ids = score_ids(ids, DIAspectra, scans, mass_tag, SILAC, ratio, results_folder)
     ids, scans, channel_ids = quantify_ms1(ids, large_prec, scans, mass_tag, SILAC, DIAspectra,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
-    quantify_ms2(ids, scans, DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder, config.fdr_threshold,
-                 im_tol=im_tol, workers=config.args.threads)
+    ids = quantify_ms2(ids, DIAspectra, spectrumLibrary, mass_tag, SILAC, config.fdr_threshold,
+                       im_tol=im_tol, workers=config.args.threads)
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
     del channel_ids
     ids = protein_fdr(ids, ratio)

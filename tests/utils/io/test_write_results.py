@@ -60,7 +60,9 @@ def test_the_outputs_filter_the_ids_and_decode_their_fragment_names(tmp_path):
                         "untag_prec": ["AK_2", "BK_2", "CK_2"], "file_name": "f", "channel": 0,
                         "is_decoy": [False, True, False], "is_decoy_channel": False,
                         "Qvalue": [0.001, 0.001, 0.5], "PredVal": [0.9, 0.8, 0.1],
-                        "plex_Area": [10.0, 5.0, 0.0], "plexfitMS1_p": [0.9, 0.9, 0.1], "plex_snr": [5.0, 5.0, 0.0]})
+                        "plex_Area": [10.0, 5.0, 0.0], "plexfitMS1_p": [0.9, 0.9, 0.1], "plex_snr": [5.0, 5.0, 0.0],
+                        "MS2_median_fragment_intensity": [7.0, np.nan, np.nan],
+                        "MS2_channel_specific_fit": [6.0, np.nan, np.nan]})
     codes = encode_frag_names(["y5_1", "b3_1"]).tolist()
     list_cols = pl.DataFrame({"__fdc_idx": [0, 1, 2], "frag_names": [codes] * 3})
     write_results(ids, list_cols, str(tmp_path))
@@ -73,6 +75,10 @@ def test_the_outputs_filter_the_ids_and_decode_their_fragment_names(tmp_path):
     assert list(filtered["frag_names"].iloc[0]) == ["y5_1", "b3_1"]
     assert pd.read_parquet(tmp_path / "filtered_IDs.parquet")["seq"].tolist() == ["AK"]
     assert len(pd.read_parquet(tmp_path / "outputs" / "all_IDs_filtered.parquet")) == 3
+    # the isolated-scan MS2 quants, in the main-columns tables too
+    ms2 = pd.read_parquet(tmp_path / "filtered_IDs.parquet")
+    assert ms2["MS2_median_fragment_intensity"].tolist() == [7.0] and ms2["MS2_channel_specific_fit"].tolist() == [6.0]
+    assert "MS2_median_fragment_intensity" in pd.read_parquet(tmp_path / "outputs" / "all_IDs_filtered.parquet").columns
 
 
 def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
