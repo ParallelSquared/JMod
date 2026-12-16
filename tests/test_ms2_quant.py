@@ -21,7 +21,7 @@ import polars as pl
 import pytest
 
 from src import config
-from src import ms2_set_fit as m
+from src import ms2_quant as m
 from src.utils.frag_encoding import encode_frag_names
 
 
@@ -235,13 +235,13 @@ def test_fit_set_lists_main_search_interferers(tag):
     assert own["coeff"].to_list() == [10.0] and own["cycle"].to_list() == [5]
 
 
-def test_run_ms2_set_fit_writes_every_table(tag, tmp_path, monkeypatch):
+def test_quantify_ms2_writes_every_table(tag, tmp_path, monkeypatch):
     monkeypatch.setattr(config.args, "threads", 1, raising=False)
     spectra = _run()
     ids = _ids(spectra)
     scan_coeffs = pl.DataFrame({"seq": [_seq("0")], "z": [2.0], "coeff": [10.0],
                                 "spec_id": [spectra.ms2scans[25].scan_num]})
-    m.run_ms2_set_fit(ids, scan_coeffs, spectra, _Library(), tag, None, str(tmp_path), 0.01)
+    m.quantify_ms2(ids, scan_coeffs, spectra, _Library(), tag, None, str(tmp_path), 0.01)
     folder = tmp_path / m.OUTPUT_FOLDER
     for name in ("sets", "channels", "library", "rows", "observed", "coeffs", "fit_stats", "peak_matches",
                  "scan_peaks", "interferers", "main_search_coeffs"):
@@ -254,7 +254,7 @@ def test_run_ms2_set_fit_writes_every_table(tag, tmp_path, monkeypatch):
     assert pl.read_parquet(folder / "fit_stats.parquet")["spec_ids"].list.len().to_list() == [4] * 7
 
 
-def test_run_ms2_set_fit_does_nothing_without_a_tag_or_spectra(tag, tmp_path):
-    m.run_ms2_set_fit(pd.DataFrame(), None, None, None, None, None, str(tmp_path), 0.01)
-    m.run_ms2_set_fit(pd.DataFrame(), None, None, None, tag, None, str(tmp_path), 0.01)
+def test_quantify_ms2_does_nothing_without_a_tag_or_spectra(tag, tmp_path):
+    m.quantify_ms2(pd.DataFrame(), None, None, None, None, None, str(tmp_path), 0.01)
+    m.quantify_ms2(pd.DataFrame(), None, None, None, tag, None, str(tmp_path), 0.01)
     assert not os.path.exists(tmp_path / m.OUTPUT_FOLDER)

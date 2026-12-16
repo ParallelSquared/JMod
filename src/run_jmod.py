@@ -49,6 +49,7 @@ from src.row_features import add_row_features
 from src.fdr.fdr_protein import protein_fdr
 from src.fdr.score_run import channel_fdr, score_ids
 from src.ms1_quant import add_ms1_quality, quantify_ms1
+from src.ms2_quant import quantify_ms2
 from src.utils.gui_utils import load_settings, save_settings
 from src.models.run_state import RunState
 from src.utils.errors import JModError, report_error, mark_run_failed
@@ -1344,12 +1345,8 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     ids = score_ids(ids, DIAspectra, scans, mass_tag, SILAC, ratio, results_folder)
     ids, scans, channel_ids = quantify_ms1(ids, large_prec, scans, mass_tag, SILAC, DIAspectra,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
-    # Experimental: each passing plex set fitted against each cycle's combined
-    # MS2 scans, into <results>/only_ms2_fit (ms2_set_fit).  Needs MS1 quant's
-    # voted apex, so after it; nothing reads it back yet
-    from src.ms2_set_fit import run_ms2_set_fit
-    run_ms2_set_fit(ids, scans, DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder, config.fdr_threshold,
-                    im_tol=im_tol, workers=config.args.threads)
+    quantify_ms2(ids, scans, DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder, config.fdr_threshold,
+                 im_tol=im_tol, workers=config.args.threads)
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
     del channel_ids
     ids = protein_fdr(ids, ratio)

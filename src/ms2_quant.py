@@ -504,8 +504,8 @@ def _write_scan_peaks(ms2scans, used, layout, folder):
         writer.close()
 
 
-def run_ms2_set_fit(ids, scan_coeffs, spectra, library, mass_tag, SILAC, results_folder, fdr_threshold,
-                    im_tol=0.0, workers=None):
+def quantify_ms2(ids, scan_coeffs, spectra, library, mass_tag, SILAC, results_folder, fdr_threshold,
+                 im_tol=0.0, workers=None):
     """The combined-scan MS2 fit of every target plex set passing the run's
     FDR (its Qvalue, the plex set's when multiplexed, below *fdr_threshold*),
     into <results_folder>/OUTPUT_FOLDER.  *ids* is the run's IDs after MS1 quant
