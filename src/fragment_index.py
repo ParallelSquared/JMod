@@ -22,6 +22,8 @@ Uses numba JIT compilation for the inner query loop to avoid Python overhead.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from numba import njit
 
@@ -207,32 +209,95 @@ def _query_all_partitions_jit(
     return n_results
 
 
+def _fill_partition(library, entries, frag_counts, prec_mzs, flat_prec_mz, flat_deficit, flat_prec_idx):
+    """Index one partition's fragments into its slices of the flat arrays.
+
+    *entries* are the partition's library entries in RT order, with
+    *frag_counts* top-N fragments and precursor m/z *prec_mzs* each.  Its
+    fragments are grouped by nominal mass and sorted by precursor m/z within
+    each nominal mass, and written to *flat_prec_mz*, *flat_deficit* and
+    *flat_prec_idx* (views the length of its fragments).  Returns its
+    (min_nominal, bin_offsets, bin_lengths)."""
+    if len(flat_prec_mz) == 0:
+        return 0, np.empty(0, dtype=np.int32), np.empty(0, dtype=np.int32)
+    _, frag_mz = library.top_n_frag_mz(entries)
+    frag_prec_mz = np.repeat(prec_mzs, frag_counts)
+    frag_prec_idx = np.repeat(np.arange(len(entries), dtype=np.int32), frag_counts)
+
+    # Nominal mass and deficit (u16 fraction of the nominal mass)
+    nominal = np.floor(frag_mz).astype(np.int32)
+    deficit = np.round((frag_mz - nominal) * 65536).astype(np.int32)
+
+    # Sort by nominal mass, then by prec_mz within each nominal
+    sort_order = np.lexsort((frag_prec_mz, nominal))
+    nominal = nominal[sort_order]
+    flat_prec_mz[:] = frag_prec_mz[sort_order]
+    flat_deficit[:] = deficit[sort_order]
+    flat_prec_idx[:] = frag_prec_idx[sort_order]
+
+    # Bin offsets and lengths, one bin per nominal mass from min to max;
+    # an empty bin has offset 0
+    min_nom = int(nominal[0])
+    counts = np.bincount(nominal - min_nom).astype(np.int32)
+    bin_offsets = np.zeros(len(counts), dtype=np.int32)
+    np.cumsum(counts[:-1], out=bin_offsets[1:])
+    bin_offsets[counts == 0] = 0
+    return min_nom, bin_offsets, counts
+
+
 class FragmentIndex:
-    """Fragment ion index for fast candidate pre-filtering."""
+    """Fragment ion index for fast candidate pre-filtering.
+
+    Precursors are split into partitions of consecutive RT, each holding at
+    most max_frags_per_partition fragments (unless one precursor has more).
+    All partitions share flat arrays, with an offset table per kind:
+      - fragments (flat_offsets): all_flat_prec_mz, all_flat_deficit,
+        all_flat_prec_idx, grouped by nominal mass within a partition;
+      - bins (bin_meta_offsets): all_bin_offsets, all_bin_lengths, one bin per
+        nominal mass from the partition's part_min_nominal;
+      - precursors (prec_offsets): all_prec_global_idx, all_prec_rt,
+        all_prec_im, in RT order.
+    """
 
     def __init__(self, mz_tol_ppm: float):
-        self.partitions: list = []
         self.mz_tol_ppm = mz_tol_ppm
-        # Flattened arrays (populated by _finalize)
-        self._finalized = False
+        self.part_rt_lo = np.empty(0, dtype=np.float32)
+        self.part_rt_hi = np.empty(0, dtype=np.float32)
+        self.part_n_precursors = np.empty(0, dtype=np.int32)
+        self.part_min_nominal = np.empty(0, dtype=np.int32)
+        self.all_flat_prec_mz = np.empty(0, dtype=np.float32)
+        self.all_flat_deficit = np.empty(0, dtype=np.int32)
+        self.all_flat_prec_idx = np.empty(0, dtype=np.int32)
+        self.flat_offsets = np.zeros(1, dtype=np.int64)
+        self.all_bin_offsets = np.empty(0, dtype=np.int32)
+        self.all_bin_lengths = np.empty(0, dtype=np.int32)
+        self.bin_meta_offsets = np.zeros(1, dtype=np.int64)
+        self.all_prec_global_idx = np.empty(0, dtype=np.uint32)
+        self.all_prec_rt = np.empty(0, dtype=np.float32)
+        self.all_prec_im = np.empty(0, dtype=np.float32)
+        self.prec_offsets = np.zeros(1, dtype=np.int64)
+        self._total_precursors = 0
 
     @classmethod
-    def build(cls, library, all_keys, rt_mz, mz_tol_ppm,
-              max_frags_per_partition=312_000, include=None):
+    def build(cls, library, rt_mz, mz_tol_ppm,
+              max_frags_per_partition=312_000, include=None, n_threads=1):
         """Build a FragmentIndex from a spectrum library.
 
         Args:
-            library: SpectrumLibraryStore — library[key]['spectrum'] is n×2 (mz, intensity),
-                     library[key]['top_n'] is array of indices into spectrum.
-            all_keys: list of keys into library (tuples of (mod_seq, charge, ...)).
-            rt_mz: ndarray shape (len(all_keys), 2 or 3) — col 0 = calibrated RT, col 1 = calibrated
-                   precursor m/z, optional col 2 = library IM aligned onto observed 1/K0 (NaN where
-                   the library has no IM). Any precursor m/z offsets (e.g. for decoys) should be
-                   pre-applied; IM must NOT be offset for decoys.
+            library: SpectrumLibraryStore — each entry's top-N fragments are indexed
+                     (top_n_frag_mz).
+            rt_mz: ndarray shape (len(library), 2 or 3), row i for library entry i —
+                   col 0 = calibrated RT, col 1 = calibrated precursor m/z, optional
+                   col 2 = library IM aligned onto observed 1/K0 (NaN where the
+                   library has no IM). Any precursor m/z offsets (e.g. for decoys)
+                   should be pre-applied; IM must NOT be offset for decoys.
             mz_tol_ppm: float — fragment m/z tolerance in ppm.
             max_frags_per_partition: int — max fragments per partition (~312K for L3 cache fit).
-            include: optional bool array over all_keys — precursors set False are left out of
-                     the index and so can never be candidates. Returned indices stay global.
+            include: optional bool array over the entries — precursors set False are
+                     left out of the index and so can never be candidates. Returned
+                     indices stay global.
+            n_threads: int — partitions indexed at once.  Each writes its own
+                     slices of the preallocated flat arrays.
         """
         idx = cls(mz_tol_ppm)
 
@@ -243,179 +308,67 @@ class FragmentIndex:
 
         n = len(rt_order)
         if n == 0:
-            idx._finalize()
             return idx
 
-        # Count fragments per precursor (top_n only), in RT order
-        frag_counts = np.array([len(library[all_keys[i]]['top_n']) for i in rt_order], dtype=np.int32)
-
-        # Determine partition boundaries based on cumulative fragment count
+        # Fragments per precursor (top_n only), in RT order
+        frag_counts = library.top_n_lengths[rt_order].astype(np.int64)
         cumulative = np.cumsum(frag_counts)
+
+        # Partitions: a new one starts at the first precursor that takes the
+        # running fragment count past max_frags_per_partition
         partition_starts = [0]
-        last_cut = 0
-        for i in range(n):
-            if cumulative[i] - (cumulative[last_cut - 1] if last_cut > 0 else 0) > max_frags_per_partition:
-                partition_starts.append(i)
-                last_cut = i
-        partition_ends = partition_starts[1:] + [n]
+        while True:
+            last_cut = partition_starts[-1]
+            before = cumulative[last_cut - 1] if last_cut > 0 else 0
+            cut = int(np.searchsorted(cumulative, before + max_frags_per_partition, side='right'))
+            if cut >= n:
+                break
+            partition_starts.append(max(cut, last_cut + 1))
+        starts = np.array(partition_starts, dtype=np.int64)
+        ends = np.append(starts[1:], n)
 
-        for p_start, p_end in zip(partition_starts, partition_ends):
-            p_indices = rt_order[p_start:p_end]
-            n_prec = len(p_indices)
+        # Precursors, in RT order: partition p holds rt_order[starts[p]:ends[p]]
+        idx.prec_offsets = np.append(starts, n)
+        idx.part_n_precursors = (ends - starts).astype(np.int32)
+        idx.all_prec_global_idx = rt_order.astype(np.uint32)
+        idx.all_prec_rt = rt_mz[rt_order, 0].astype(np.float32)
+        if rt_mz.shape[1] > 2:
+            idx.all_prec_im = rt_mz[rt_order, 2].astype(np.float32)
+        else:
+            idx.all_prec_im = np.full(n, np.nan, dtype=np.float32)
+        # min/max, not first/last: a NaN RT sorts last and makes its partition's bounds NaN
+        idx.part_rt_lo = np.minimum.reduceat(idx.all_prec_rt, starts)
+        idx.part_rt_hi = np.maximum.reduceat(idx.all_prec_rt, starts)
+        prec_mzs = rt_mz[rt_order, 1].astype(np.float32)
 
-            prec_rts = rt_mz[p_indices, 0].astype(np.float32)
-            prec_mzs = rt_mz[p_indices, 1].astype(np.float32)
-            if rt_mz.shape[1] > 2:
-                prec_ims = rt_mz[p_indices, 2].astype(np.float32)
-            else:
-                prec_ims = np.full(n_prec, np.nan, dtype=np.float32)
+        # Fragments: partition p's are flat_offsets[p]:flat_offsets[p + 1]
+        idx.flat_offsets = np.concatenate(([0], cumulative[ends - 1])).astype(np.int64)
+        n_frags = int(idx.flat_offsets[-1])
+        idx.all_flat_prec_mz = np.empty(n_frags, dtype=np.float32)
+        idx.all_flat_deficit = np.empty(n_frags, dtype=np.int32)
+        idx.all_flat_prec_idx = np.empty(n_frags, dtype=np.int32)
 
-            # Gather all fragment data
-            all_frag_mz = []
-            all_frag_prec_mz = []
-            all_frag_prec_idx = []
+        def fill(p):
+            s, e = starts[p], ends[p]
+            lo, hi = idx.flat_offsets[p], idx.flat_offsets[p + 1]
+            return _fill_partition(library, rt_order[s:e], frag_counts[s:e], prec_mzs[s:e],
+                                   idx.all_flat_prec_mz[lo:hi], idx.all_flat_deficit[lo:hi],
+                                   idx.all_flat_prec_idx[lo:hi])
 
-            for local_idx in range(n_prec):
-                global_idx = p_indices[local_idx]
-                key = all_keys[global_idx]
-                spectrum = library[key]['spectrum']
-                top_n = library[key]['top_n']
-                frag_mzs = spectrum[top_n, 0]
+        if n_threads > 1:
+            with ThreadPoolExecutor(max_workers=n_threads) as pool:
+                bins = list(pool.map(fill, range(len(starts))))
+        else:
+            bins = [fill(p) for p in range(len(starts))]
 
-                all_frag_mz.append(frag_mzs)
-                all_frag_prec_mz.append(np.full(len(frag_mzs), prec_mzs[local_idx], dtype=np.float32))
-                all_frag_prec_idx.append(np.full(len(frag_mzs), local_idx, dtype=np.int32))
+        # Bins: partition p's are bin_meta_offsets[p]:bin_meta_offsets[p + 1]
+        idx.part_min_nominal = np.array([b[0] for b in bins], dtype=np.int32)
+        idx.all_bin_offsets = np.concatenate([b[1] for b in bins]).astype(np.int32)
+        idx.all_bin_lengths = np.concatenate([b[2] for b in bins]).astype(np.int32)
+        idx.bin_meta_offsets = np.concatenate(([0], np.cumsum([len(b[1]) for b in bins]))).astype(np.int64)
 
-            if not all_frag_mz:
-                idx.partitions.append({
-                    'rt_lo': float(prec_rts.min()), 'rt_hi': float(prec_rts.max()),
-                    'n_precursors': n_prec,
-                    'precursor_global_idx': p_indices.astype(np.uint32),
-                    'precursor_rt': prec_rts,
-                    'precursor_im': prec_ims,
-                    'flat_prec_mz': np.empty(0, dtype=np.float32),
-                    'flat_deficit': np.empty(0, dtype=np.int32),
-                    'flat_prec_idx': np.empty(0, dtype=np.int32),
-                    'bin_offsets': np.empty(0, dtype=np.int32),
-                    'bin_lengths': np.empty(0, dtype=np.int32),
-                    'min_nominal': np.int32(0),
-                })
-                continue
-
-            frag_mz_arr = np.concatenate(all_frag_mz)
-            frag_prec_mz = np.concatenate(all_frag_prec_mz)
-            frag_prec_idx = np.concatenate(all_frag_prec_idx)
-
-            # Compute nominal mass and deficit
-            nominal = np.floor(frag_mz_arr).astype(np.int32)
-            deficit = np.round((frag_mz_arr - nominal) * 65536).astype(np.int32)
-
-            # Build flat layout: group by nominal mass, sort within each bin by prec_mz
-            min_nom = int(nominal.min())
-            max_nom = int(nominal.max())
-            n_bins = max_nom - min_nom + 1
-
-            # Sort all entries by nominal mass, then by prec_mz within each nominal
-            sort_order = np.lexsort((frag_prec_mz, nominal))
-            nominal = nominal[sort_order]
-            deficit = deficit[sort_order]
-            frag_prec_mz = frag_prec_mz[sort_order]
-            frag_prec_idx = frag_prec_idx[sort_order]
-
-            # Compute bin offsets and lengths
-            bin_offsets = np.zeros(n_bins, dtype=np.int32)
-            bin_lengths = np.zeros(n_bins, dtype=np.int32)
-
-            unique_nominals, counts = np.unique(nominal, return_counts=True)
-            cum = 0
-            for nom_val, count in zip(unique_nominals, counts):
-                bin_idx = nom_val - min_nom
-                bin_offsets[bin_idx] = cum
-                bin_lengths[bin_idx] = count
-                cum += count
-
-            idx.partitions.append({
-                'rt_lo': float(prec_rts.min()), 'rt_hi': float(prec_rts.max()),
-                'n_precursors': n_prec,
-                'precursor_global_idx': p_indices.astype(np.uint32),
-                'precursor_rt': prec_rts,
-                'precursor_im': prec_ims,
-                'flat_prec_mz': frag_prec_mz,
-                'flat_deficit': deficit,
-                'flat_prec_idx': frag_prec_idx,
-                'bin_offsets': bin_offsets,
-                'bin_lengths': bin_lengths,
-                'min_nominal': np.int32(min_nom),
-            })
-
-        idx._finalize()
+        idx._total_precursors = n
         return idx
-
-    def _finalize(self):
-        """Pack partition data into concatenated arrays for the JIT query kernel."""
-        n_parts = len(self.partitions)
-        if n_parts == 0:
-            self.part_rt_lo = np.empty(0, dtype=np.float32)
-            self.part_rt_hi = np.empty(0, dtype=np.float32)
-            self.part_n_precursors = np.empty(0, dtype=np.int32)
-            self.part_min_nominal = np.empty(0, dtype=np.int32)
-            self.all_flat_prec_mz = np.empty(0, dtype=np.float32)
-            self.all_flat_deficit = np.empty(0, dtype=np.int32)
-            self.all_flat_prec_idx = np.empty(0, dtype=np.int32)
-            self.flat_offsets = np.zeros(1, dtype=np.int64)
-            self.all_bin_offsets = np.empty(0, dtype=np.int32)
-            self.all_bin_lengths = np.empty(0, dtype=np.int32)
-            self.bin_meta_offsets = np.zeros(1, dtype=np.int64)
-            self.all_prec_global_idx = np.empty(0, dtype=np.uint32)
-            self.all_prec_rt = np.empty(0, dtype=np.float32)
-            self.all_prec_im = np.empty(0, dtype=np.float32)
-            self.prec_offsets = np.zeros(1, dtype=np.int64)
-            self._total_precursors = 0
-            self._finalized = True
-            return
-
-        # Partition-level scalar metadata
-        self.part_rt_lo = np.array([p['rt_lo'] for p in self.partitions], dtype=np.float32)
-        self.part_rt_hi = np.array([p['rt_hi'] for p in self.partitions], dtype=np.float32)
-        self.part_n_precursors = np.array([p['n_precursors'] for p in self.partitions], dtype=np.int32)
-        self.part_min_nominal = np.array([p['min_nominal'] for p in self.partitions], dtype=np.int32)
-
-        # Concatenate fragment arrays with offset table
-        frag_arrays_mz = [p['flat_prec_mz'] for p in self.partitions]
-        frag_arrays_def = [p['flat_deficit'] for p in self.partitions]
-        frag_arrays_idx = [p['flat_prec_idx'] for p in self.partitions]
-        self.all_flat_prec_mz = np.concatenate(frag_arrays_mz) if any(len(a) > 0 for a in frag_arrays_mz) else np.empty(0, dtype=np.float32)
-        self.all_flat_deficit = np.concatenate(frag_arrays_def) if any(len(a) > 0 for a in frag_arrays_def) else np.empty(0, dtype=np.int32)
-        self.all_flat_prec_idx = np.concatenate(frag_arrays_idx) if any(len(a) > 0 for a in frag_arrays_idx) else np.empty(0, dtype=np.int32)
-        self.flat_offsets = np.zeros(n_parts + 1, dtype=np.int64)
-        for i in range(n_parts):
-            self.flat_offsets[i + 1] = self.flat_offsets[i] + len(frag_arrays_mz[i])
-
-        # Concatenate bin arrays with offset table
-        bin_arrays_off = [p['bin_offsets'] for p in self.partitions]
-        bin_arrays_len = [p['bin_lengths'] for p in self.partitions]
-        self.all_bin_offsets = np.concatenate(bin_arrays_off) if any(len(a) > 0 for a in bin_arrays_off) else np.empty(0, dtype=np.int32)
-        self.all_bin_lengths = np.concatenate(bin_arrays_len) if any(len(a) > 0 for a in bin_arrays_len) else np.empty(0, dtype=np.int32)
-        self.bin_meta_offsets = np.zeros(n_parts + 1, dtype=np.int64)
-        for i in range(n_parts):
-            self.bin_meta_offsets[i + 1] = self.bin_meta_offsets[i] + len(bin_arrays_off[i])
-
-        # Concatenate precursor arrays with offset table
-        prec_arrays_gidx = [p['precursor_global_idx'] for p in self.partitions]
-        prec_arrays_rt = [p['precursor_rt'] for p in self.partitions]
-        prec_arrays_im = [p['precursor_im'] for p in self.partitions]
-        self.all_prec_global_idx = np.concatenate(prec_arrays_gidx)
-        self.all_prec_rt = np.concatenate(prec_arrays_rt)
-        self.all_prec_im = np.concatenate(prec_arrays_im)
-        self.prec_offsets = np.zeros(n_parts + 1, dtype=np.int64)
-        for i in range(n_parts):
-            self.prec_offsets[i + 1] = self.prec_offsets[i] + len(prec_arrays_gidx[i])
-
-        self._total_precursors = int(self.prec_offsets[-1])
-        self._finalized = True
-
-        # Free the partition dicts — all data is in flat arrays now
-        self.partitions = None
 
     def query(self, dia_mz_array, win_lo, win_hi, prec_rt, rt_tol, atleast_m,
               im_gate_lo=-np.inf, im_gate_hi=np.inf):

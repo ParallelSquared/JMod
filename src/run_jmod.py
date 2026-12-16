@@ -1317,8 +1317,8 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
             _wmax = float(np.max(_c[1])) * ((2500.0 / _c[2]) ** _c[3] if _c[3] else 1.0)
             _idx_ppm = min(_wmax, _c[5])          # widest learned window, no fixed floor
         # Entries outside this run's isolation windows are left out
-        frag_index = FragmentIndex.build(spectrumLibrary, all_keys, rt_mz, _idx_ppm,
-                                         include=in_window)
+        frag_index = FragmentIndex.build(spectrumLibrary, rt_mz, _idx_ppm, include=in_window,
+                                         n_threads=min(10, os.cpu_count() or 1))
         logger.info("Fragment index built")
     else:
         frag_index = None

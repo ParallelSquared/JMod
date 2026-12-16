@@ -913,6 +913,23 @@ class SpectrumLibraryStore:
         length = self.top_n_lengths[idx]
         return self.top_n_data[off:off + length]
 
+    def top_n_frag_mz(self, idx):
+        """The top-N fragments' m/z of the entries *idx* (an index array), in
+        one pass: (each entry's top-N count, int64; their m/z, entry after
+        entry, each entry's in get_top_n order).  What
+        ``get_spectrum(i)[get_top_n(i), 0]`` gives entry by entry."""
+        idx = np.asarray(idx, dtype=np.int64)
+        lengths = self.top_n_lengths[idx].astype(np.int64)
+        starts = np.zeros(len(idx), dtype=np.int64)
+        np.cumsum(lengths[:-1], out=starts[1:])
+        within = np.arange(int(lengths.sum()), dtype=np.int64) - np.repeat(starts, lengths)
+        top_n = self.top_n_data[np.repeat(self.top_n_offsets[idx], lengths) + within]
+        if self.spectrum_perm is not None:
+            base = np.repeat(self.frag_offsets[idx].astype(np.int64), lengths)
+            return lengths, self.frag_mz[base + self.spectrum_perm[base + top_n]]
+        base = np.repeat(self.spectrum_offsets[idx].astype(np.int64), lengths)
+        return lengths, self.spectrum_mz[base + top_n]
+
     def set_spectrum(self, idx, spectrum_array, ordered_frags=None):
         """Replace spectrum data for entry *idx*.
 
