@@ -764,8 +764,7 @@ def fit_channel_fdr(features, columns, model_type=None, train_mask=None):
                                name="Channel FDR", unit="real-channel precursor")
 
 
-def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, results_folder, fdr_threshold,
-                    plots="all", workers=1):
+def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, results_folder, fdr_threshold):
     """The channel-level FDR for one run, into <results_folder>/channel_fdr/.
 
     Builds the channel feature table (build_channel_features), fits the model
@@ -773,14 +772,10 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
     Channel_Qvalue to the table, and writes:
       - FEATURE_FILE: the table
       - FEATURE_IMPORTANCE_FILE: each feature's share of the model's gain
-      - every column's ECDF (in *workers* processes), the best channel by
-        PredVal, IDs vs Channel_Qvalue, the IDs retained at *fdr_threshold*
-        and the feature importance (report_channel.plot_channel_fdr); with
-        *plots* an amino acid ("K"), every plot but the importance split into
-        the peptides ending in it and the rest; none with "off"
-      - always, "off" or not, once fitted: logit(ChannelScore) per channel,
-        with each channel's score cutoff at *fdr_threshold*
-        (report_channel.plot_channel_scores)
+      - IDs vs Channel_Qvalue, the IDs retained at *fdr_threshold* and the
+        feature importance (report_channel.plot_channel_fdr)
+      - once fitted: logit(ChannelScore) per channel, with each channel's
+        score cutoff at *fdr_threshold* (report_channel.plot_channel_scores)
 
     Returns the table, for channel_qvalues to put Channel_Qvalue onto the run's
     IDs.  Without a decoy channel there is nothing to measure the channels
@@ -812,11 +807,8 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
     features.write_parquet(os.path.join(folder, FEATURE_FILE))
     if features.height:
         from src.fdr.report_channel import plot_channel_fdr, plot_channel_scores
-        plot_channel_fdr(features, folder, importance=importance, split=plots,
-                         fdr_threshold=fdr_threshold, workers=workers)
-        # always, whatever *plots* says: one figure, and the quickest look at
-        # where each channel's cutoff sits
-        plot_channel_scores(features, folder, split=plots, fdr_threshold=fdr_threshold)
+        plot_channel_fdr(features, folder, importance=importance, fdr_threshold=fdr_threshold)
+        plot_channel_scores(features, folder, fdr_threshold=fdr_threshold)
     return features
 
 
@@ -824,14 +816,6 @@ def write_feature_importance(importance, folder):
     """*importance* (feature_importance's table) to
     *folder*/FEATURE_IMPORTANCE_FILE."""
     importance.to_csv(os.path.join(folder, FEATURE_IMPORTANCE_FILE))
-
-
-def read_feature_importance(folder):
-    """write_feature_importance's file back as its table, or None if there is none."""
-    path = os.path.join(folder, FEATURE_IMPORTANCE_FILE)
-    if not os.path.exists(path):
-        return None
-    return pd.read_csv(path, index_col="feature")
 
 
 def channel_qvalues(ids, features, column="Channel_Qvalue"):

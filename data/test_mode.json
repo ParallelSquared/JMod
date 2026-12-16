@@ -16,7 +16,6 @@
     "decoy": "rev_tag",
     "tag": "",
     "decoy_channel": "auto",
-    "channel_fdr_plots": "all",
     "num_iso": 5,
     "lib_frac": 0.5,
     "test_mode": true,

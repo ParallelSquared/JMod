@@ -529,9 +529,7 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
     ├── channel_fdr/          (with a decoy channel)
     │   ├── channel_features.parquet
     │   ├── feature_importance.csv
-    │   ├── [channel_fdr_plots].png
-    │   └── ECDF/
-    │       └── [feature].png
+    │   └── [channel_fdr_plots].png
     ├── outputs/
     │   ├── all_IDs_filtered.parquet
     │   ├── all_precursors.parquet

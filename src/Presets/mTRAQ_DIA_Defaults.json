@@ -15,7 +15,6 @@
     "decoy": "rev_tag",
     "tag": "mTRAQ",
     "decoy_channel": "auto",
-    "channel_fdr_plots": "all",
     "num_iso": 3,
     "lib_frac": 0.5,
     "use_emp_rt": false,

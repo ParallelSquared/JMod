@@ -73,8 +73,7 @@ def channel_fdr(fdx_quant, channel_ids, fdc_list_cols, dc, spectra, library, mas
     # apex scan's fragments straight from polars, and ms1_quant's outputs
     from src.fdr.fdr_channel import channel_qvalues, run_channel_fdr
     channel_features = run_channel_fdr(channel_ids, fdc_list_cols, dc, spectra, library, mass_tag,
-                                       results_folder, config.fdr_threshold,
-                                       plots=config.args.channel_fdr_plots, workers=config.args.threads)
+                                       results_folder, config.fdr_threshold)
     if channel_features is not None:
         fdx_quant["Channel_Qvalue"] = channel_qvalues(fdx_quant, channel_features)
         fdx_quant["ChannelScore"] = channel_qvalues(fdx_quant, channel_features, "ChannelScore")

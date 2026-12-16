@@ -10,7 +10,7 @@ from src.fdr.fdr_channel import (FEATURE_FILE, FEATURE_FOLDER, FEATURE_IMPORTANC
                              add_set_comparisons, build_channel_features, _FROM_EXTREME, channel_qvalues, channel_specific_mask, fit_channel_fdr,
                              model_columns, per_channel_pep, per_channel_qvalues,
                              first_of_each, frag_error_features, longest_consecutive_scans, ms1_features, ms2_cycles, null_placeholders,
-                             read_feature_importance, run_channel_fdr, tag_sites, write_feature_importance, _CARRIED_FEATURES,
+                             run_channel_fdr, tag_sites, write_feature_importance, _CARRIED_FEATURES,
                              _row_features)
 from src.fdr.model import MIN_DECOYS, N_ITERATIONS, estimate_pep, model_matrix, target_decoy_qvalues
 from src.mass_tags import available_tags
@@ -265,9 +265,9 @@ def _features(ids, list_cols, library, mass_tag, fdr_threshold):
     return build_channel_features(ids, list_cols, _dc(), _scan_cycles(), library, mass_tag, fdr_threshold)
 
 
-def _write(ids, list_cols, library, mass_tag, results_folder, fdr_threshold, plots="all"):
+def _write(ids, list_cols, library, mass_tag, results_folder, fdr_threshold):
     return run_channel_fdr(ids, list_cols, _dc(), _Spectra(), library, mass_tag, results_folder,
-                                  fdr_threshold, plots=plots)
+                                  fdr_threshold)
 
 
 class TestBuildChannelFeatures:
@@ -680,43 +680,39 @@ class TestWriteChannelFeatures:
                     "traceproduct_from_max", "traceproduct_from_min"]
         assert model_columns(pl.DataFrame({c: [1.0] for c in kept + left_out})) == kept
 
-    def test_the_plots_and_ecdfs_always(self, tmp_path):
+    def test_only_the_table_without_a_fit(self, tmp_path):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
         _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
-        # here no fit, so no importance or IDs vs q-value
-        assert sorted(p.name for p in (tmp_path / FEATURE_FOLDER).iterdir()) == sorted(
-            ["ECDF", FEATURE_FILE])
+        # no fit, so no importance, IDs vs q-value or scores to plot
+        assert [p.name for p in (tmp_path / FEATURE_FOLDER).iterdir()] == [FEATURE_FILE]
 
     def test_written_beside_the_table(self, tmp_path, monkeypatch):
         import src.fdr.report_channel
         calls = []
         monkeypatch.setattr(src.fdr.report_channel, "plot_channel_fdr",
-                            lambda features, folder, importance, split, fdr_threshold, workers:
-                            calls.append((features.height, folder, importance, split, fdr_threshold)))
+                            lambda features, folder, importance, fdr_threshold:
+                            calls.append((features.height, folder, importance, fdr_threshold)))
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
-        _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01, plots="K")
-        # too few decoys to fit: no importance
-        assert calls == [(1, os.path.join(str(tmp_path), FEATURE_FOLDER), None, "K", 0.01)]
         _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
-        assert calls[1][3:] == ("all", 0.01)                           # the default: one panel
+        # too few decoys to fit: no importance
+        assert calls == [(1, os.path.join(str(tmp_path), FEATURE_FOLDER), None, 0.01)]
 
-    def test_the_score_plot_whatever_the_plots_option(self, tmp_path, monkeypatch):
+    def test_the_score_plot(self, tmp_path, monkeypatch):
         import src.fdr.report_channel
         calls = []
         monkeypatch.setattr(src.fdr.report_channel, "plot_channel_scores",
-                            lambda features, folder, split, fdr_threshold: calls.append((folder, split, fdr_threshold)))
+                            lambda features, folder, fdr_threshold: calls.append((folder, fdr_threshold)))
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
-        _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01, plots="off")
-        assert calls == [(os.path.join(str(tmp_path), FEATURE_FOLDER), "off", 0.01)]
+        _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
+        assert calls == [(os.path.join(str(tmp_path), FEATURE_FOLDER), 0.01)]
 
-    def test_feature_importance_round_trips_through_its_file(self, tmp_path):
+    def test_feature_importance_written_to_its_file(self, tmp_path):
         write_feature_importance(_IMPORTANCE, str(tmp_path))
-        back = read_feature_importance(str(tmp_path))
+        back = pd.read_csv(tmp_path / FEATURE_IMPORTANCE_FILE, index_col="feature")
         pd.testing.assert_frame_equal(back, _IMPORTANCE)
-        assert read_feature_importance(str(tmp_path / "elsewhere")) is None
 
 
 class TestPerChannelQvalues:
