@@ -48,10 +48,10 @@ from src.mass_tags import tag_library, available_tags, set_config_tag, resolve_d
 from src.row_features import add_row_features
 from src.fdr.fdr_protein import protein_fdr
 from src.fdr.score_run import channel_fdr, score_ids
-from src.ms1_quant import add_ms1_quality, quantify_ms1
-from src.ms2_quant import quantify_ms2
-from src.ms2_quant_fits import QuantFits
-from src.jprism_outputs import JPrismTables
+from src.quant.ms1_quant import add_ms1_quality, quantify_ms1
+from src.quant.ms2_quant import quantify_ms2
+from src.quant.ms2_quant_fits import QuantFits
+from src.quant.jprism_outputs import JPrismTables
 from src.utils.gui_utils import load_settings, save_settings
 from src.models.run_state import RunState
 from src.utils.errors import JModError, report_error, mark_run_failed

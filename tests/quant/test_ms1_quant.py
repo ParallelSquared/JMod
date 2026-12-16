@@ -16,8 +16,8 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-from src.ms1_cor_channels import area, walk_to_local_max
-from src.ms1_quant import add_ms1_quality, fill_ms1_quant_gaps, gauss_r2_joint, ms1_quality, ms1_quality_pass
+from src.quant.ms1_cor_channels import area, walk_to_local_max
+from src.quant.ms1_quant import add_ms1_quality, fill_ms1_quant_gaps, gauss_r2_joint, ms1_quality, ms1_quality_pass
 
 
 def test_plex_area_sums_the_scan_radius_on_either_side_of_the_apex():
@@ -125,7 +125,7 @@ def test_add_ms1_quality_ranks_within_the_filtered_ids_only():
 def test_ms1_quant_leaves_the_decoy_channel_out_of_the_fit(monkeypatch):
     """The decoy channel is a null draw, not a sample: neither its rows nor its
     channel go into the MS1 plex fit."""
-    from src import ms1_quant as quant
+    from src.quant import ms1_quant as quant
     from src.mass_tags import available_tags
     mass_tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
     dat = pd.DataFrame({"seq": [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)], "z": 2.0,
@@ -147,7 +147,7 @@ def test_ms1_quant_leaves_the_decoy_channel_out_of_the_fit(monkeypatch):
 def test_ms1_quant_with_the_decoy_channel_fits_it_like_the_rest(monkeypatch):
     """The channel FDR's pass: the decoy channel's rows and channel both go into
     the fit, so the null gets MS1 evidence of its own."""
-    from src import ms1_quant as quant
+    from src.quant import ms1_quant as quant
     from src.mass_tags import available_tags
     mass_tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
     dat = pd.DataFrame({"seq": [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)], "z": 2.0,
@@ -170,7 +170,7 @@ def test_the_decoy_channel_fit_must_be_on_the_quants_rows():
     """ms1_fit_with_decoy_channel copies the second pass's MS1 columns row by
     row, so the two quants have to be on the same rows in the same order."""
     import pytest
-    from src.ms1_quant import ms1_fit_with_decoy_channel
+    from src.quant.ms1_quant import ms1_fit_with_decoy_channel
     ids = pd.DataFrame({"untag_prec": ["A_2", "A_2"], "channel": [0, 8], "silac_channel": np.nan})
     with pytest.raises(ValueError, match="not the quant's"):
         ms1_fit_with_decoy_channel(ids, ids.iloc[::-1], None)
@@ -180,7 +180,7 @@ def test_the_quant_is_merged_by_precursor_channel_and_its_gaps_filled():
     """process_ms1_quant: each quantified row's values go to its own (untag_prec,
     channel, silac_channel), whatever order the quant came back in; a row not
     quantified gets 0, None for a per-scan array, and keeps its NaN q-value."""
-    from src.ms1_quant import process_ms1_quant
+    from src.quant.ms1_quant import process_ms1_quant
     dat = pd.DataFrame({"untag_prec": ["P_2", "P_2", "Q_2"], "channel": [0, 4, 0], "silac_channel": np.nan,
                         "Qvalue": [0.001, 0.001, np.nan], "PredVal": [0.9, 0.9, np.nan]})
     quantified = dat.iloc[[1, 0]].reset_index(drop=True)

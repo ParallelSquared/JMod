@@ -28,7 +28,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from src.ms2_quant import fit_cycle, observed
+from src.quant.ms2_quant import fit_cycle, observed
 from src.utils.frag_encoding import decode_frag_name
 from src.utils.logger import logger
 

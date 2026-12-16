@@ -17,7 +17,7 @@ import src.config as config
 import numpy as np
 import sys, os
 os.environ['NUMBA_DISABLE_JIT'] = '1'
-from src.ms1_cor_channels import get_seqs_and_mzs, get_other_channels, minmax_spec_window, get_ms2_vals, build_ms2_interpolator, compute_isotopes, get_ms1_index_of_max, moving_average, get_ms1_peak, filter_all_scans, compute_ms1_ms2_cors, select_scans_to_search, ms1_cor_channels, get_matrix_to_fit_numba, fit_channels_with_background, flank_mz
+from src.quant.ms1_cor_channels import get_seqs_and_mzs, get_other_channels, minmax_spec_window, get_ms2_vals, build_ms2_interpolator, compute_isotopes, get_ms1_index_of_max, moving_average, get_ms1_peak, filter_all_scans, compute_ms1_ms2_cors, select_scans_to_search, ms1_cor_channels, get_matrix_to_fit_numba, fit_channels_with_background, flank_mz
 from src.mass_tags import massTag, read_json_to_massTag
 from src.utils.io.load_files import SpectrumFile, Spectrum
 from src.utils.chem.isotope_distribution import Peak as TheoreticalPeak
@@ -1550,7 +1550,7 @@ class Test_ms1_cor_channels():
         """plexfit_bg_all: the fit's on-grid background at each scan of the
         window, aligned with plexfittrace_spec_all, the same on every channel of
         the set, and summing over the apex +- plex_area_scan_radius to plex_bg."""
-        from src.ms1_cor_channels import flank_mz
+        from src.quant.ms1_cor_channels import flank_mz
         all_spectra, fdc, dc = self.get_spectra_and_dfs_for_testing()
         helper = TestFitChannelsWithBackground()
         all_iso = helper._group()
@@ -1839,14 +1839,14 @@ class TestFitChannelsWithBackground:
     agrees with the plain fit."""
 
     def _group(self):
-        from src.ms1_cor_channels import compute_isotopes
+        from src.quant.ms1_cor_channels import compute_isotopes
         tag = read_json_to_massTag("src/MassTags", "PSMtag_5plex.json")
         seq, z, mz = "A(PSMtag_5plex-0)AAAADLANR", 2, 626.31433
         comb = get_other_channels((seq, z), mz, [tag])
         return [compute_isotopes(s, m, z, 6, [tag]) for s, m in comb]
 
     def _spectrum(self, all_iso, abund, background, flanks):
-        from src.ms1_cor_channels import build_fit_system
+        from src.quant.ms1_cor_channels import build_fit_system
         mzs, ints = [], []
         for a, iso in zip(abund, all_iso):
             for p in iso:
@@ -1862,7 +1862,7 @@ class TestFitChannelsWithBackground:
         return mzs[o], ints[o]
 
     def test_recovers_ratios_under_a_flat_background(self):
-        from src.ms1_cor_channels import fit_channels_with_background, flank_mz
+        from src.quant.ms1_cor_channels import fit_channels_with_background, flank_mz
         all_iso = self._group()
         pat = np.array([(p.mz, p.intensity) for iso in all_iso for p in iso]).reshape(len(all_iso), 6, 2)
         truth = np.array([8000.0, 2000.0, 8000.0, 1000.0, 4000.0])
@@ -1874,7 +1874,7 @@ class TestFitChannelsWithBackground:
         assert len(flanks) == 6 and row_mz.size == M.shape[0] == obs.size
 
     def test_plain_fit_is_fooled_by_the_same_background(self):
-        from src.ms1_cor_channels import fit_channels_with_background, flank_mz, build_fit_system
+        from src.quant.ms1_cor_channels import fit_channels_with_background, flank_mz, build_fit_system
         from scipy import optimize
         all_iso = self._group()
         pat = np.array([(p.mz, p.intensity) for iso in all_iso for p in iso]).reshape(len(all_iso), 6, 2)
@@ -1887,7 +1887,7 @@ class TestFitChannelsWithBackground:
         assert plain[3] / plain[0] > 1.3 * truth[3] / truth[0]
 
     def test_no_background_matches_the_plain_fit(self):
-        from src.ms1_cor_channels import fit_channels_with_background, flank_mz
+        from src.quant.ms1_cor_channels import fit_channels_with_background, flank_mz
         all_iso = self._group()
         pat = np.array([(p.mz, p.intensity) for iso in all_iso for p in iso]).reshape(len(all_iso), 6, 2)
         truth = np.array([8000.0, 2000.0, 8000.0, 1000.0, 4000.0])

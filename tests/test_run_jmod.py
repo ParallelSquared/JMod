@@ -652,7 +652,7 @@ def test_score_and_report_creates_output_files(tmp_path, monkeypatch):
                             Qvalue=[0.01, 0.02],
                         ))
 
-    monkeypatch.setattr("src.ms1_quant.ms1_quant",
+    monkeypatch.setattr("src.quant.ms1_quant.ms1_quant",
                         lambda *args, **kwargs: args[0].assign(plex_Area=[100.0, 0.0], plex_bg=[5.0, 5.0],
                                                                plex_snr=[20.0, 0.0], plexfitMS1_p=[0.9, 0.1],
                                                                # no MS1 fit window
@@ -741,7 +741,7 @@ def test_score_and_report_flags_and_filters_the_decoy_channel(tmp_path, monkeypa
     monkeypatch.setattr("src.fdr.score_run._plex_set_scores",
                         lambda rows, *args, **kwargs: (pd.Series(0.9, index=rows.index),
                                                        pd.Series(0.001, index=rows.index)))
-    monkeypatch.setattr("src.ms1_quant.ms1_quant",
+    monkeypatch.setattr("src.quant.ms1_quant.ms1_quant",
                         lambda *args, **kwargs: args[0].assign(plex_Area=100.0, plex_bg=5.0, plex_snr=20.0,
                                                                plexfitMS1_p=0.9, plexfittrace_spec_all=None,
                                                                plexfittrace_all=None, ms1_apex_scan=0))
@@ -801,7 +801,7 @@ def test_score_and_report_gives_the_channel_fdr_the_decoy_channel_fit(tmp_path, 
     def run_channel_fdr(ids, *args, **kwargs):
         seen["ids"] = ids.copy()
 
-    monkeypatch.setattr("src.ms1_quant.ms1_quant", quant)
+    monkeypatch.setattr("src.quant.ms1_quant.ms1_quant", quant)
     monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", run_channel_fdr)
     monkeypatch.setattr("src.fdr.fdr_protein.compute_protein_FDR",
                         lambda df, results_folder=None, **kwargs: df.assign(Protein_Qvalue=1.0, protein="P12345"))
@@ -865,7 +865,7 @@ def test_score_and_report_plexset_scoring_reads_the_main_search_rows(tmp_path, m
         return pd.Series(0.9, index=rows.index), pd.Series(0.001, index=rows.index)
 
     monkeypatch.setattr(fdr_plexset, "run_plex_scoring", scoring)
-    monkeypatch.setattr("src.ms1_quant.ms1_quant",
+    monkeypatch.setattr("src.quant.ms1_quant.ms1_quant",
                         lambda *args, **kwargs: args[0].assign(plex_Area=100.0, plex_bg=5.0, plex_snr=20.0,
                                                                plexfitMS1_p=0.9, plexfittrace_spec_all=None,
                                                                plexfittrace_all=None, ms1_apex_scan=0))

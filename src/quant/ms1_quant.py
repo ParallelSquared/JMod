@@ -20,11 +20,11 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-import src.ms1_cor_channels as ms1_mod
+import src.quant.ms1_cor_channels as ms1_mod
 from src import config
 from src.utils.logger import logger
 from src.mass_tags import massTag
-from src.ms1_cor_channels import MS1_LIST_COLUMNS, MS1_SCALAR_COLUMNS
+from src.quant.ms1_cor_channels import MS1_LIST_COLUMNS, MS1_SCALAR_COLUMNS
 from src.utils.chem import mass
 from src.utils.io.write_results import filtered_ids
 

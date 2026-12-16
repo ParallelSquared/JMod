@@ -187,7 +187,7 @@ def set_design(rows, ctx):
     or None: no fragment to use in the library, or no window holding its
     precursor."""
     from src.fdr.fdr_channel import channel_specific_mask, tag_sites
-    from src.ms1_cor_channels import compute_isotopes, get_other_channels, group_prec_im
+    from src.quant.ms1_cor_channels import compute_isotopes, get_other_channels, group_prec_im
 
     tag, library, layout = ctx.mass_tag, ctx.library, ctx.layout
     z = float(rows["z"].iloc[0])

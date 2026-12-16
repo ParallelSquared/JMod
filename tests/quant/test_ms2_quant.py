@@ -19,7 +19,7 @@ import pandas as pd
 import pytest
 
 from src import config
-from src import ms2_quant as m
+from src.quant import ms2_quant as m
 from src.utils.frag_encoding import encode_frag_names
 
 

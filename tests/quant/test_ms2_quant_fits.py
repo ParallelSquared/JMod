@@ -17,9 +17,9 @@ import pandas as pd
 import pytest
 from scipy import optimize
 
-from src import ms2_quant as m
-from src.ms2_quant_fits import FITS_FILE, QuantFits
-from tests.test_ms2_quant import (APEX, _CHANNELS, _Library, _channel0, _ids, _run, _seq,  # noqa: F401
+from src.quant import ms2_quant as m
+from src.quant.ms2_quant_fits import FITS_FILE, QuantFits
+from tests.quant.test_ms2_quant import (APEX, _CHANNELS, _Library, _channel0, _ids, _run, _seq,  # noqa: F401
                                   tag)
 
 

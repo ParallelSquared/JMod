@@ -20,7 +20,7 @@ import sys
 import os
 from itertools import product
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import src.config as config 
 
 import tqdm
