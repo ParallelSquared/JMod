@@ -43,8 +43,11 @@ Into the run's IDs, per precursor-channel (QUANT_COLUMNS; null if not fitted):
                                   coefficient (an ion with no library fragment
                                   in the channel left out)
   MS2_channel_specific_fit        the channel-specific fit's coefficient
+With --write_ms2_quant_fits, ms2_quant_fits writes every fit, around the apex
+too, to a file for developing the quant (quantify_ms2's *fits*).
 """
 
+import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 
@@ -171,8 +174,9 @@ class SetDesign:
     (ScanLayout's); row_lo / row_hi: its rows' m/z ranges; M: rows x columns,
     the fragments used; row_windows: rows x windows, whether a window's scans
     can make a row; ions: [(the ion's rows, its design: those rows x columns)];
+    ion_codes: each ion's code (ion_code's);
     prec_im: the set's IM (NaN without)."""
-    __slots__ = ("seqs", "windows", "row_lo", "row_hi", "M", "row_windows", "ions", "prec_im")
+    __slots__ = ("seqs", "windows", "row_lo", "row_hi", "M", "row_windows", "ions", "ion_codes", "prec_im")
 
 
 def set_design(rows, ctx):
@@ -228,7 +232,7 @@ def set_design(rows, ctx):
         f = (frag_col == k) & (frag_iso == j)
         d.row_windows[row[f]] |= can
 
-    d.ions = []
+    d.ions, d.ion_codes = [], []
     codes = ion_code(frag_code)
     for u in np.unique(codes):
         f = codes == u
@@ -236,6 +240,7 @@ def set_design(rows, ctx):
         A = np.zeros((rows_u.size, K))
         np.add.at(A, (np.searchsorted(rows_u, row[f]), frag_col[f]), frag_int[f])
         d.ions.append((rows_u, A))
+        d.ion_codes.append(int(u))
     d.windows = windows
     d.seqs = [seq for seq, _ in channels]
     return d
@@ -275,26 +280,36 @@ def apex_rt(rows, ms1_rt):
     return ms1_rt.get(int(best["Ms1_spec_id"]), float(best["rt"]))
 
 
+def fit_cycle(d, y):
+    """The set's fits at one cycle (*y*: observed's): (the channel-specific
+    fit's coefficients, each ion's: ions x columns)."""
+    return nnls(d.M, y), np.array([nnls(A, y[r]) for r, A in d.ions])
+
+
 def quantify_set(rows, ctx):
-    """One plex set (*rows*: its target rows of the run's IDs): {(seq, z):
-    (MS2_median_fragment_intensity, MS2_channel_specific_fit)} per channel, or
-    None when it cannot be fitted."""
+    """One plex set (*rows*: its target rows of the run's IDs), fitted at the
+    cycle of the MS1 voted apex.
+
+    Returns ({(seq, z): (MS2_median_fragment_intensity,
+    MS2_channel_specific_fit)} per channel; the SetDesign; the apex cycle; the
+    apex fit: (y, channel-specific coefficients, each ion's)), or None when it
+    cannot be fitted."""
     d = set_design(rows, ctx)
     if d is None:
         return None
-    cycle = ctx.layout.nearest_cycle(int(d.windows[0]), apex_rt(rows, ctx.ms1_rt))
-    y = observed(d, cycle, ctx)
+    apex = ctx.layout.nearest_cycle(int(d.windows[0]), apex_rt(rows, ctx.ms1_rt))
+    y = observed(d, apex, ctx)
     if y is None:
         return None
-    cs = nnls(d.M, y)
-    per_ion = np.array([nnls(A, y[r]) for r, A in d.ions])
+    cs, per_ion = fit_cycle(d, y)
     # each ion counts only in the channels it has library fragments in
     in_channel = np.array([A.any(axis=0) for _, A in d.ions])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)       # a channel no ion covers: NaN
         median = np.nanmedian(np.where(in_channel, per_ion, np.nan), axis=0)
     z = float(rows["z"].iloc[0])
-    return {(s, z): (float(m), float(c)) for s, m, c in zip(d.seqs, median, cs)}
+    values = {(s, z): (float(m), float(c)) for s, m, c in zip(d.seqs, median, cs)}
+    return values, d, apex, (y, cs, per_ion)
 
 
 # ---------------------------------------------------------------------------
@@ -305,10 +320,14 @@ class _Context:
     """The run-level inputs quantify_set reads."""
 
 
-def quantify_ms2(ids, spectra, library, mass_tag, SILAC, fdr_threshold, im_tol=0.0, workers=None):
+def quantify_ms2(ids, spectra, library, mass_tag, SILAC, fdr_threshold, im_tol=0.0, workers=None,
+                 fits=None):
     """*ids* (the run's IDs after MS1 quant, pandas) with QUANT_COLUMNS: every
     target plex set passing the run's FDR (Qvalue below *fdr_threshold*) fitted
     (quantify_set), its rows given their channel's values, every other row null.
+    *fits* (ms2_quant_fits.QuantFits, or None): given each fitted set, to fit
+    and keep around the apex too, then written; its time logged against the
+    whole quant's.
     *ids* unchanged without spectra or a library, and on timeplex and SILAC runs."""
     if spectra is None or library is None:
         return ids
@@ -325,12 +344,15 @@ def quantify_ms2(ids, spectra, library, mass_tag, SILAC, fdr_threshold, im_tol=0
         return ids
     logger.info("")
     logger.info("Isolated-scan MS2 quant")
+    start = time.perf_counter()
     out = ids.copy()
     for c in QUANT_COLUMNS:
         out[c] = np.nan
     sets = ids[(~ids["is_decoy"].astype(bool)) & (ids["Qvalue"] < fdr_threshold)]
     if sets.empty:
         logger.warning("MS2 quant: no precursor passed the FDR")
+        if fits is not None:
+            fits.write()
         return out
 
     ctx = _Context()
@@ -342,20 +364,42 @@ def quantify_ms2(ids, spectra, library, mass_tag, SILAC, fdr_threshold, im_tol=0
     ctx.im_tol = float(im_tol or 0.0)
 
     groups = [g for _, g in sets.groupby("untag_prec", sort=True)]
+
+    def run(g):
+        """quantify_set, then *fits*'s, each one's time."""
+        t0 = time.perf_counter()
+        result = quantify_set(g, ctx)
+        t1 = time.perf_counter()
+        kept = fits.fit_set(g, *result[1:], ctx) if fits is not None and result is not None else None
+        return result, kept, t1 - t0, time.perf_counter() - t1
+
     values = {}
-    n_fitted = 0
+    n_fitted, quant_time, fits_time = 0, 0.0, 0.0
     workers = max(1, int(workers or config.args.threads))
+    fit_start = time.perf_counter()
     with ThreadPoolExecutor(max_workers=workers) as pool, tqdm.tqdm(total=len(groups)) as bar:
-        for done, result in enumerate(pool.map(lambda g: quantify_set(g, ctx), groups), start=1):
+        for done, (result, kept, t_quant, t_fits) in enumerate(pool.map(run, groups), start=1):
             bar.update(1)
+            quant_time, fits_time = quant_time + t_quant, fits_time + t_fits
             if result is not None:
-                values.update(result)
+                values.update(result[0])
                 n_fitted += 1
+            if kept is not None:
+                fits.add(kept)
             if config.ran_from_GUI and done % 2000 == 0:
                 logger.info(f"Fitting - {int(100 * done / len(groups))}%")
 
     found = [values.get((s, float(z)), (np.nan, np.nan)) for s, z in zip(out["seq"], out["z"])]
     out[QUANT_COLUMNS[0]] = [m for m, _ in found]
     out[QUANT_COLUMNS[1]] = [c for _, c in found]
+    fit_wall = time.perf_counter() - fit_start
     logger.info(f"MS2 quant: {n_fitted} of {len(groups)} plex sets fitted")
+    if fits is None:
+        logger.info(f"MS2 quant took {time.perf_counter() - start:.1f} s")
+        return out
+    write_start = time.perf_counter()
+    fits.write()
+    # the threads' time split between the quant and the fits file's extra fits
+    extra = fit_wall * fits_time / max(quant_time + fits_time, 1e-12) + time.perf_counter() - write_start
+    logger.info(f"MS2 quant took {time.perf_counter() - start:.1f} s, the fits file {extra:.1f} s of it")
     return out

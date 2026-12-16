@@ -314,6 +314,17 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
+    'write_ms2_quant_fits': {  # for developing the MS2 quant: every fit to outputs/ms2_quant_fits.parquet (ms2_quant_fits)
+        'flags': ('--write_ms2_quant_fits',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     'timeplex': {  ##timeplex has some hard coded elements in GUI because it is determined indirectly
         'flags': ('--timeplex',),
         'default': False,
