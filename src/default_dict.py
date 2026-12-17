@@ -305,8 +305,9 @@ default_dict = {
     },
     # Also make the diagnostic figures, into <run>/debug/plots (figures.debug_folder):
     # the first search's per-percentile RT fits and residuals, final RT residual
-    # fit, RT elbows, RT fine-tuning check, IM residuals and IM error vs fragment
-    # intensity, and the scoring's IDs vs Qvalue and top-feature distributions
+    # fit, RT elbows, RT fine-tuning check, timePlex's RT errors, IM residuals and
+    # IM error vs fragment intensity, and the scoring's IDs vs Qvalue and
+    # top-feature distributions
     'debug': {
         'flags': ('--debug',),
         'default': False,

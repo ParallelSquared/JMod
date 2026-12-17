@@ -3394,31 +3394,34 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         save_figure(results_folder+"/first_search/RTdiff.png")
         
         
-        plt.subplots()
-        for idx in range(n_timeplex):
-            if idx!=0:
-                offset = all_prediction_diffs[idx-1]
-            else:
-                offset = 0
-            vals,bins,_ =plt.hist(np.array(t_vals[idx][:,0]-rt_spls[idx]([updatedLibrary[key]["iRT"] for key in keys])+offset)[filter_bool],100,alpha=.5,label=f"T{str(idx)}")
-            # rt_stddev = gaussian_fits[idx][-1]
-            plt.vlines([-runState.opt_rt_tol+np.median(offset),runState.opt_rt_tol+np.median(offset)],0,max(vals),color="r")
-        x_scale = np.diff(plt.xlim())[0]
-        # plt.vlines([-config.opt_rt_tol,config.opt_rt_tol],0,max(vals),color="r")
-        plt.text(runState.opt_rt_tol+x_scale/100,max(vals)*.8,np.round(runState.opt_rt_tol,2))
-        plt.legend()  
-        plt.xlabel("RT difference")
-        plt.ylabel("Frequency") 
-        save_figure(results_folder+"/first_search/Rterrors.png")
+        # The RT differences with each time channel's offset, and time channel 0's
+        # alignment errors: much as RTdiff shows (--debug)
+        if config.args.debug:
+            plt.subplots()
+            for idx in range(n_timeplex):
+                if idx!=0:
+                    offset = all_prediction_diffs[idx-1]
+                else:
+                    offset = 0
+                vals,bins,_ =plt.hist(np.array(t_vals[idx][:,0]-rt_spls[idx]([updatedLibrary[key]["iRT"] for key in keys])+offset)[filter_bool],100,alpha=.5,label=f"T{str(idx)}")
+                # rt_stddev = gaussian_fits[idx][-1]
+                plt.vlines([-runState.opt_rt_tol+np.median(offset),runState.opt_rt_tol+np.median(offset)],0,max(vals),color="r")
+            x_scale = np.diff(plt.xlim())[0]
+            # plt.vlines([-config.opt_rt_tol,config.opt_rt_tol],0,max(vals),color="r")
+            plt.text(runState.opt_rt_tol+x_scale/100,max(vals)*.8,np.round(runState.opt_rt_tol,2))
+            plt.legend()  
+            plt.xlabel("RT difference")
+            plt.ylabel("Frequency") 
+            save_figure(debug_folder(results_folder) + "/Rterrors.png")
         
         
-        plt.subplots()
-        vals,bins,_ = plt.hist((f([i[1] for i in t_vals[0]])-[i[0] for i in t_vals[0]])[filter_bool],np.linspace(-10,10,150),density=True,label="Original RT")
-        plt.hist((rt_spls[0]([updatedLibrary[key]["iRT"] for key in keys])-[i[0] for i in t_vals[0]])[filter_bool],bins,alpha=.5,density=True,label="Updated RT")
-        plt.plot(np.linspace(-5,5,100),gaussian(np.linspace(-5,5,100), rt_amplitude, rt_mean, rt_stddev),label="Updated RT fit")
-        plt.legend()
-        plt.xlabel("RT alignment errors")
-        save_figure(results_folder+"/first_search/RtAlignmentErrors.png")
+            plt.subplots()
+            vals,bins,_ = plt.hist((f([i[1] for i in t_vals[0]])-[i[0] for i in t_vals[0]])[filter_bool],np.linspace(-10,10,150),density=True,label="Original RT")
+            plt.hist((rt_spls[0]([updatedLibrary[key]["iRT"] for key in keys])-[i[0] for i in t_vals[0]])[filter_bool],bins,alpha=.5,density=True,label="Updated RT")
+            plt.plot(np.linspace(-5,5,100),gaussian(np.linspace(-5,5,100), rt_amplitude, rt_mean, rt_stddev),label="Updated RT fit")
+            plt.legend()
+            plt.xlabel("RT alignment errors")
+            save_figure(debug_folder(results_folder) + "/RtAlignmentErrors.png")
         # plt.show()
         
         fig, ax = plt.subplots(nrows = n_timeplex, figsize=(7.2, 3.6*n_timeplex))        
