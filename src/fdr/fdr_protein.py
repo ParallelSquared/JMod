@@ -215,7 +215,6 @@ def protein_run_qvalues(df, fdr_threshold, method="separate"):
     a DIA-NN empirical one -- ratios 1.0002 and 1.0016)."""
     is_decoy = df["is_decoy"].to_numpy(dtype=bool)
     passing = df[(df["Qvalue"] < fdr_threshold).to_numpy() & df["protein_group"].notna().to_numpy()]
-    # Sorted (groupby) first: the estimator's ties keep the row order
     scores = (passing.assign(is_decoy=passing["is_decoy"].astype(bool))
               .groupby(["is_decoy", "protein_group"])["PredVal"].max().reset_index())
     if method == "picked":
@@ -273,7 +272,7 @@ def protein_channel_qvalues(ids):
                      keys + ["is_decoy_channel", "ChannelScore"]]
     best = (pl.from_pandas(scored)
             .group_by(keys + ["is_decoy_channel"]).agg(pl.col("ChannelScore").max())
-            .sort(keys))               # group_by's order is arbitrary; the estimator's ties keep the row order
+            .sort(keys))               # group_by's order is arbitrary: sorted, so the output's is fixed
     if best.height == 0:
         return nothing
     q = per_channel_qvalues(best["channel"].to_numpy(), best["ChannelScore"].to_numpy(),

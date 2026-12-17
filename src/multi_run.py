@@ -317,7 +317,7 @@ def global_qvalues(df, key, target_decoy_ratio, qvalue_name):
         )
     )
 
-    # group_by's order is arbitrary: fixed first, as the estimator's ties keep the row order
+    # group_by's order is arbitrary: sorted, so the output's row order is fixed
     scores = scores.sort("is_decoy", key).collect()
     qvalues = target_decoy_qvalues(scores["MaxScore"].to_numpy(), scores["is_decoy"].to_numpy(),
                                    target_decoy_ratio)
