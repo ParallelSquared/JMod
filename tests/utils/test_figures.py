@@ -2,8 +2,8 @@ import matplotlib.pyplot as plt
 from PIL import Image
 
 from src.utils import figures
-from src.utils.figures import (CHANNEL_COLORS, DEBUG_FOLDER, FIGURE_DPI, channel_colors, channel_linestyles,
-                               debug_folder, save_figure)
+from src.utils.figures import (BLUE, CHANNEL_COLORS, DEBUG_FOLDER, FIGURE_DPI, GRID_COLOR, ORANGE, PANEL_SIZE,
+                               channel_colors, channel_linestyles, debug_folder, panel, save_figure)
 
 
 class TestSaveFigure:
@@ -31,6 +31,30 @@ class TestSaveFigure:
         save_figure(tmp_path / "missing" / "c.png", fig)
         assert len(warnings) == 1 and "c.png" in warnings[0]
         assert not plt.fignum_exists(fig.number)
+
+
+class TestPanel:
+    def test_the_report_panel_look(self):
+        fig, ax = panel()
+        assert tuple(fig.get_size_inches()) == PANEL_SIZE
+        assert not ax.spines["top"].get_visible() and not ax.spines["right"].get_visible()
+        assert ax.yaxis.get_gridlines()[0].get_visible() and not ax.xaxis.get_gridlines()[0].get_visible()
+        assert ax.yaxis.get_gridlines()[0].get_color() == GRID_COLOR
+        assert ax.get_axisbelow() is True
+        # series without a colour take the palette in order, and it is the current figure
+        first, = plt.plot([0, 1])
+        second, = plt.plot([1, 0])
+        assert (first.get_color(), second.get_color()) == (BLUE, ORANGE)
+        assert plt.gcf() is fig
+        plt.close(fig)
+
+    def test_gridlines_along_x_or_none(self):
+        fig, ax = panel(grid="x")
+        assert ax.xaxis.get_gridlines()[0].get_visible() and not ax.yaxis.get_gridlines()[0].get_visible()
+        plt.close(fig)
+        fig, ax = panel(grid=None)
+        assert not ax.xaxis.get_gridlines()[0].get_visible() and not ax.yaxis.get_gridlines()[0].get_visible()
+        plt.close(fig)
 
 
 class TestDebugFolder:

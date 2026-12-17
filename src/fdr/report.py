@@ -29,7 +29,7 @@ import numpy as np
 import polars as pl
 
 from src import config
-from src.utils.figures import debug_folder, save_figure
+from src.utils.figures import debug_folder, panel, save_figure
 from src.utils.logger import logger
 
 FOLDER = "scoring"
@@ -104,7 +104,7 @@ def plot_score(table, folder, bins=50, unit="plex set"):
     """PredVal of the targets and the decoys.  Into *folder*/SCORE_PLOT."""
     score = table["PredVal"].to_numpy()
     is_decoy = table["is_decoy"].to_numpy().astype(bool)
-    fig, ax = plt.subplots(figsize=(7, 4.5))
+    fig, ax = panel()
     edges = np.histogram_bin_edges(score[np.isfinite(score)], bins)
     ax.hist(score[~is_decoy], edges, alpha=0.5, label=f"Targets ({int((~is_decoy).sum()):,})")
     ax.hist(score[is_decoy], edges, alpha=0.5, label=f"Decoys ({int(is_decoy.sum()):,})")
@@ -222,9 +222,9 @@ def plot_feature_distributions(table, importance, folder, fdr_threshold=0.01, n=
 
 
 IMPORTANCE_PLOT = "feature_importance.png"
-# The importance plot shows this many features, the most important; the rest
-# are in the CSV
-TOP_FEATURES = 30
+# The importance plot shows this many features, the most important (as many as
+# a report panel holds legibly); the rest are in the CSV
+TOP_FEATURES = 15
 
 
 def plot_feature_importance(importance, folder, top=TOP_FEATURES):
@@ -234,9 +234,10 @@ def plot_feature_importance(importance, folder, top=TOP_FEATURES):
     the style of the run's own scoring plots (score_model), which draw one of
     these per fold.  Into *folder*/IMPORTANCE_PLOT."""
     shown = importance.sort_values(IMPORTANCE_COLUMN, ascending=False).head(top).iloc[::-1]
-    fig, ax = plt.subplots(figsize=(8, max(3.0, len(shown) * 0.3)))
+    fig, ax = panel(grid="x")
     ax.barh(shown.index, shown[IMPORTANCE_COLUMN], xerr=shown[IMPORTANCE_SPREAD_COLUMN], capsize=2,
             error_kw=dict(elinewidth=0.8))
+    ax.tick_params(axis="y", labelsize=7)
     ax.set_title("Feature Importance" + (f" (top {len(shown)} of {len(importance)})"
                                          if len(shown) < len(importance) else ""))
     ax.set_xlabel("Share of gain, mean +/- SD over the CV folds")

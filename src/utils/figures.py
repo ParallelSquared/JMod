@@ -1,6 +1,7 @@
 """What the figures JMod writes share: the backend, the resolution, the colours,
-save_figure, which every figure is written through, and debug_folder, where
-the figures only --debug makes go.
+panel, which every figure of the run's report is made with, save_figure, which
+every figure is written through, and debug_folder, where the figures only
+--debug makes go.
 
 Importing this module selects matplotlib's Agg backend: JMod only writes
 figures to files, never shows them, and Agg needs no display (a run in a
@@ -17,7 +18,7 @@ from src.utils.logger import logger
 # Every figure JMod writes is saved at this resolution
 FIGURE_DPI = 150
 # The shape of a panel in the run's report, 4:3 (inches): the figures that go
-# in it are made at this size
+# in it are made at this size (panel)
 PANEL_SIZE = (5.0, 3.75)
 # The figures only --debug makes all go in <run>/DEBUG_FOLDER (debug_folder),
 # apart from those every run makes
@@ -83,3 +84,18 @@ def debug_folder(run_folder):
     folder = os.path.join(run_folder, DEBUG_FOLDER)
     os.makedirs(folder, exist_ok=True)
     return folder
+
+
+def panel(grid="y"):
+    """(fig, ax): a new figure for the run's report, PANEL_SIZE, with the look
+    every one shares: no top or right border, light gridlines along *grid*
+    ("y", "x", "both", or None for none) behind the data, and the channel
+    colours as its colour cycle, so a series drawn without a colour takes BLUE,
+    then ORANGE, and so on.  The current figure, for pyplot calls after it."""
+    fig, ax = plt.subplots(figsize=PANEL_SIZE)
+    ax.spines[["top", "right"]].set_visible(False)
+    if grid is not None:
+        ax.grid(axis=grid, color=GRID_COLOR, linewidth=0.8)
+    ax.set_axisbelow(True)
+    ax.set_prop_cycle(color=CHANNEL_COLORS)
+    return fig, ax

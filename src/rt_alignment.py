@@ -48,7 +48,7 @@ from src.utils.misc_functions import within_tol,moving_average, \
 
 from src.rt_predictor import JmodRTPredictor
 from src.utils.io.read_output import names, dtypes
-from src.utils.figures import debug_folder, save_figure
+from src.utils.figures import debug_folder, panel, save_figure
 
 from src.utils.logger import logger
 
@@ -1237,7 +1237,7 @@ def plot_im_prediction(obs_im, pred_im, results_folder=None, label="JRIF"):
     if obs.size == 0:
         return
 
-    fig, ax = plt.subplots(figsize=(5, 5))
+    fig, ax = panel()
     ax.scatter(pred, obs, s=2, alpha=0.3, edgecolors="none", color="tab:blue")
     lo = min(pred.min(), obs.min())
     hi = max(pred.max(), obs.max())
@@ -1280,7 +1280,7 @@ def plot_im_error_mixture(im_error, results_folder=None, grid_delta=0.00127,
     max_abs = np.percentile(np.abs(errors), 99) if errors.size else model["cut"]
     bins = np.linspace(-max_abs, max_abs, 80)
 
-    plt.figure(figsize=(6, 4))
+    panel()
     plt.hist(plot_vals, bins=bins, density=True, alpha=0.5,
              edgecolor="black", linewidth=0.5)
 
@@ -1413,7 +1413,7 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     acc_tol = resid_model["tolerance"] if resid_model is not None else np.nan
 
     # Panel 1: the fit itself
-    fig, ax = plt.subplots(figsize=(5, 5))
+    fig, ax = panel()
     ax.scatter(lib, obs, s=2, alpha=0.15, edgecolors="none", color="tab:blue")
     xs = np.linspace(lib.min(), lib.max(), 500)
     ax.plot(xs, im_spl(xs), color="red", linewidth=1.5, label="modal LOWESS fit")
@@ -1483,7 +1483,7 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     max_abs = max(max_abs, model["tolerance"] * 1.1)
     bins = np.linspace(-max_abs, max_abs, 80)
 
-    fig, ax = plt.subplots(figsize=(6, 4))
+    fig, ax = panel()
     # Before/after overlay, as RTdiff.png does: unaligned (observed - raw library)
     # against aligned, so the correction is visible rather than implied.
     before = obs - lib
@@ -1632,7 +1632,7 @@ def alignment_plots(filtered_output,
                     ms1_tol,
                     results_folder=None):
         ##plot RT alignment
-        plt.subplots()
+        panel()
         plt.scatter(filtered_output.lib_rt,np.array(filtered_output.rt),label="Original_RT",s=.1)
         plt.scatter(filtered_output.lib_rt,orig_spl(filtered_output.lib_rt),label="Predicted_RT",s=1)
         # plt.legend()
@@ -1644,7 +1644,7 @@ def alignment_plots(filtered_output,
         
         
         ##plot RT alignment
-        plt.subplots()
+        panel()
         plt.scatter(filtered_output.updated_lib_rt,np.array(filtered_output.rt),label="Original_RT",s=.1)
         plt.scatter(filtered_output.updated_lib_rt,rt_spl(filtered_output.updated_lib_rt),label="Predicted_RT",s=1)
         # plt.legend()
@@ -1655,7 +1655,7 @@ def alignment_plots(filtered_output,
             save_figure(results_folder+"/first_search/RTfit.png")
         
         
-        plt.subplots()
+        panel()
         plt.scatter(filtered_output.updated_lib_rt,
                     (filtered_output.rt-rt_spl(filtered_output.updated_lib_rt)),label="Original_RT",s=.1)
         min_rt = np.min(filtered_output.updated_lib_rt)
@@ -1675,7 +1675,7 @@ def alignment_plots(filtered_output,
             save_figure(results_folder+"/first_search/RtResidual.png")
         
         
-        plt.subplots()
+        panel()
         vals,bins,_ = plt.hist((filtered_output.rt-orig_spl(filtered_output.lib_rt)),100,density=True,alpha=.5,label="Original RT")
         vals,bins,_ = plt.hist((filtered_output.rt-rt_spl(filtered_output.updated_lib_rt)),100,density=True,alpha=.5,label="Updated RT")
         plt.plot(np.linspace(-rt_tol,rt_tol,100),gaussian(np.linspace(-rt_tol,rt_tol,100), *rt_dist_params),label="Updated RT fit")
@@ -1691,7 +1691,7 @@ def alignment_plots(filtered_output,
         
 
         ##plot mz rt alignment
-        plt.subplots()
+        panel()
         plt.scatter(filtered_output.updated_lib_rt,np.array(filtered_output.mz_diffs),label="Original_MZ",s=1,alpha=min(1,5/((len(np.array(filtered_output.rt))//1000)+1)))
         plt.scatter(filtered_output.updated_lib_rt,f_rt_mz(filtered_output.updated_lib_rt),label="Predicted_MZ",s=1)
         # plt.legend()
@@ -1703,7 +1703,7 @@ def alignment_plots(filtered_output,
         
 
         ##plot mz alignment
-        plt.subplots()
+        panel()
         plt.scatter(np.array(filtered_output.mz),(filtered_output.mz_diffs-f_rt_mz(filtered_output.updated_lib_rt)),label="Original_MZ",s=1,alpha=min(1,5/((len(np.array(filtered_output.updated_lib_rt))//1000)+1)))
         plt.scatter(filtered_output.mz,mz_spl(filtered_output.mz),label="Predicted_MZ",s=1)
         # plt.legend()
@@ -1716,7 +1716,7 @@ def alignment_plots(filtered_output,
         
         
         ## plot mz diff
-        plt.subplots()
+        panel()
         plt.hist(np.array(filtered_output.mz_diffs),100,label="Theoretical m/z")
         # plt.hist(((np.array(id_mzs)+np.array(filtered_output.mz_diffs)*id_mzs)-mz_func(id_mzs, output_rts))/id_mzs,100,alpha=.5)
         # plt.hist(((np.array(id_mzs)+np.array(filtered_output.mz_diffs)*id_mzs)-mz_spl(id_mzs))/id_mzs,100,alpha=.5)
@@ -3350,7 +3350,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         ##plot RT alignment
         filter_bool = np.logical_and.reduce([*all_diff_bools,rt_filter_bool])
         
-        plt.subplots()
+        panel()
         for idx in range(n_timeplex):
             plt.scatter(np.array(t_vals[idx][:,1])[filter_bool],
                         np.array(t_vals[idx][:,0])[filter_bool],
@@ -3367,7 +3367,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         save_figure(results_folder+"/first_search/OriginalRTfit.png")
             
         ### want this later
-        plt.subplots()
+        panel()
         for idx in range(n_timeplex):
             plt.scatter(np.array([updatedLibrary[key]["iRT"] for key in keys])[filter_bool],np.array([i[0] for i in t_vals[idx]])[filter_bool],s=1,label=f"T{str(idx)}",alpha=.2)
             # plt.scatter([updatedLibrary[key]["iRT"] for key in keys],rt_spls[idx]([updatedLibrary[key]["iRT"] for key in keys]),s=1,label=f"T{str(idx)}",c=colours[idx])
@@ -3380,7 +3380,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.ylabel("Observed RT")
         save_figure(results_folder+"/first_search/RTfit.png")
         
-        plt.subplots()
+        panel()
         for idx in range(n_timeplex):
             vals,bins,_ =plt.hist(np.array(t_vals[idx][:,0]-rt_spls[idx]([updatedLibrary[key]["iRT"] for key in keys]))[filter_bool],100,alpha=.5,label=f"T{str(idx)}")
             # rt_stddev = gaussian_fits[idx][-1]
@@ -3424,19 +3424,20 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
             save_figure(debug_folder(results_folder) + "/RtAlignmentErrors.png")
         # plt.show()
         
-        fig, ax = plt.subplots(nrows = n_timeplex, figsize=(7.2, 3.6*n_timeplex))        
-        for idx,row in enumerate(ax):
-            row.scatter(np.array(t_vals[idx][:,1])[filter_bool],np.array(t_vals[idx][:,0]-rt_spls[idx]([updatedLibrary[key]["iRT"] for key in keys]))[filter_bool],label="Original_RT",s=.1)
-            row.plot([min(t_vals[idx][:,1]),max(t_vals[idx][:,1])],[0,0],color="r",linestyle="--",alpha=.5)
-            row.plot([min(t_vals[idx][:,1]),max(t_vals[idx][:,1])],[runState.opt_rt_tol,runState.opt_rt_tol],color="g",linestyle="--",alpha=.5)
-            row.plot([min(t_vals[idx][:,1]),max(t_vals[idx][:,1])],[-runState.opt_rt_tol,-runState.opt_rt_tol],color="g",linestyle="--",alpha=.5)
-            row.set_ylabel(f"RT Residuals (T{idx})")
-            row.set_ylim(-5,5)
-        # plt.scatter(output_df.lib_rt,rt_spl(output_df.lib_rt),label="Predicted_RT",s=1)
-        # plt.legend()
+        # One panel, the time channels overlaid in their colours, as RTfit does
+        panel()
+        lib_rts = [np.array(t_vals[idx][:,1]) for idx in range(n_timeplex)]
+        for idx in range(n_timeplex):
+            plt.scatter(lib_rts[idx][filter_bool],np.array(t_vals[idx][:,0]-rt_spls[idx]([updatedLibrary[key]["iRT"] for key in keys]))[filter_bool],
+                        s=.1,c=colours[idx],alpha=.2,label=f"T{idx}")
+        lo, hi = min(r.min() for r in lib_rts), max(r.max() for r in lib_rts)
+        plt.plot([lo,hi],[0,0],color="r",linestyle="--",alpha=.5)
+        plt.plot([lo,hi],[runState.opt_rt_tol,runState.opt_rt_tol],color="g",linestyle="--",alpha=.5)
+        plt.plot([lo,hi],[-runState.opt_rt_tol,-runState.opt_rt_tol],color="g",linestyle="--",alpha=.5)
+        plt.ylim(-5,5)
+        plt.legend(markerscale=10)
         plt.xlabel("Updated Library RT")
-        # plt.ylabel("RT Residuals")
-        # plt.show()
+        plt.ylabel("RT Residuals")
         save_figure(results_folder+"/first_search/RtResidual.png")
         
         
@@ -3476,7 +3477,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         
         
         ##plot mz alignment
-        plt.subplots()
+        panel()
         plt.scatter(rts,diffs,label="Original_MZ",s=1,alpha=min(1,5/((len(output_df.rt)//1000)+1)))
         plt.scatter(rts,f_rt_mz(rts),label="Predicted_MZ",s=1)
         # plt.legend()
@@ -3486,7 +3487,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         save_figure(results_folder+"/first_search/MZrtfit.png")
         
         ##plot mz alignment
-        plt.subplots()
+        panel()
         plt.scatter(output_df.mz,diffs-f_rt_mz(rts),label="Original_MZ",s=1,alpha=min(1,5/((len(output_df.rt)//1000)+1)))
         plt.scatter(output_df.mz,mz_spl(output_df.mz),label="Predicted_MZ",s=1)
         # plt.legend()
@@ -3497,7 +3498,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         
         
         ## plot mz alignment
-        plt.subplots()
+        panel()
         plt.hist(np.array(diffs)[rt_mz_filter_bool],100)
         # plt.hist(((np.array(id_mzs)+np.array(diffs)*id_mzs)-mz_func(id_mzs, output_df.lib_rt))/id_mzs,100,alpha=.5)
         # plt.hist(((np.array(id_mzs)+np.array(diffs)*id_mzs)-mz_spl(id_mzs))/id_mzs,100,alpha=.5)

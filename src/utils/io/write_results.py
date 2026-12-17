@@ -21,12 +21,11 @@ the narrower tables of both.  Writing only: every column is made before
 
 import os
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
 from src import config
-from src.utils.figures import BLUE, CHANNEL_COLORS, GRID_COLOR, MUTED_COLOR, ORANGE, PANEL_SIZE, save_figure
+from src.utils.figures import BLUE, CHANNEL_COLORS, MUTED_COLOR, ORANGE, panel, save_figure
 from src.utils.logger import logger
 
 
@@ -265,13 +264,10 @@ def identified_precursors(ids):
 
 
 def _id_axes(title, xlabel, ylabel="Precursors"):
-    fig, ax = plt.subplots(figsize=PANEL_SIZE)
+    fig, ax = panel()
     ax.set_title(title)
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(axis="y", color=GRID_COLOR, linewidth=0.8)
-    ax.set_axisbelow(True)
     return fig, ax
 
 

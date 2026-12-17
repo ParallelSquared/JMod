@@ -217,13 +217,14 @@ class TestWriteIdPlots:
 
     def test_last_aa_plot_a_line_per_frequent_amino_acid_and_the_rest(self, tmp_path, monkeypatch):
         labels = []
-        real_legend = write_results.plt.Axes.legend
+        from matplotlib.axes import Axes
+        real_legend = Axes.legend
 
         def legend(ax, *args, **kwargs):
             labels.extend(ax.get_legend_handles_labels()[1])
             return real_legend(ax, *args, **kwargs)
 
-        monkeypatch.setattr(write_results.plt.Axes, "legend", legend)
+        monkeypatch.setattr(Axes, "legend", legend)
         # K, R and D each end over 10% of the 100; A and G under it, so "other"
         seqs = ["PEPK"] * 59 + ["PEPR"] * 25 + ["PEPD"] * 11 + ["PEPA"] * 3 + ["PEPG"] * 2
         precursors = pd.DataFrame({"stripped_seq": seqs, "rt": np.linspace(10, 30, len(seqs))})

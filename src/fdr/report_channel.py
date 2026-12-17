@@ -13,7 +13,7 @@ import numpy as np
 import polars as pl
 
 from src.fdr.report import plot_feature_importance
-from src.utils.figures import channel_colors, channel_linestyles, save_figure
+from src.utils.figures import channel_colors, channel_linestyles, panel, save_figure
 from src.utils.logger import logger
 
 
@@ -61,7 +61,7 @@ def plot_ids_vs_channel_qvalue(features, folder, fdr_threshold=0.01):
     if not _has_channel_qvalues(features):
         logger.info("Channel FDR plots: no Channel_Qvalue, so no IDs vs Channel_Qvalue plot")
         return
-    fig, ax = plt.subplots(figsize=(7, 4.5))
+    fig, ax = panel()
     groups = _by_channel(features, "Channel_Qvalue")
     for (channel, decoy, q, _), style in zip(groups, _styles(groups)):
         if decoy or q.size == 0:            # the decoy channel has no q-values
@@ -75,7 +75,6 @@ def plot_ids_vs_channel_qvalue(features, folder, fdr_threshold=0.01):
     ax.set_xlim(0, Q_RANGE)
     ax.set_xlabel("Channel_Qvalue")
     ax.set_ylabel("Precursors at or below it")
-    ax.grid(alpha=0.3)
     ax.legend(fontsize=8, loc="lower right")       # the curves start high: that corner is empty
     fig.suptitle("IDs vs Channel_Qvalue")
     fig.tight_layout()
@@ -111,7 +110,7 @@ def plot_ids_retained(features, folder, fdr_threshold=0.01):
     *folder*/RETAINED_PLOT; nothing if there are no channel q-values."""
     if not _has_channel_qvalues(features):
         return
-    fig, ax = plt.subplots(figsize=(7, 4.5))
+    fig, ax = panel()
     counts = retained_counts(features, fdr_threshold)
     # the real channels' colours, as in the other plots
     colours = [s["color"] for s in _styles([(c, False, None, None) for c in counts])]
@@ -137,6 +136,9 @@ SCORE_PLOT = "channel_score_by_channel.png"
 SCORE_CLIP = 1e-4
 # A channel with fewer scores than this gets its median but no violin
 MIN_VIOLIN = 20
+# Up to this many violins (channels and the decoy channel) each is labelled with
+# its rows passing out of those scored; past it, with the share alone
+MAX_COUNTED_VIOLINS = 7
 
 
 def score_cutoffs(features, fdr_threshold):
@@ -176,7 +178,8 @@ def plot_channel_scores(features, folder, fdr_threshold=0.01):
     """A violin per channel of logit(ChannelScore), the decoy channel in grey,
     with each channel's median (white) and, for a real channel, the score its
     Channel_Qvalue cuts at at *fdr_threshold* (black; score_cutoffs), and its
-    rows passing out of those scored above it.  Where the cutoff sits against
+    rows passing out of those scored above it (past MAX_COUNTED_VIOLINS, the
+    share alone).  Where the cutoff sits against
     the scores shows how much the decoy channel holds each channel back.  Into
     *folder*/SCORE_PLOT; nothing if there are no scores (no fit)."""
     if "ChannelScore" not in features.columns or features["ChannelScore"].drop_nulls().len() == 0:
@@ -185,26 +188,26 @@ def plot_channel_scores(features, folder, fdr_threshold=0.01):
     has_q = _has_channel_qvalues(features)
     cutoffs = score_cutoffs(features, fdr_threshold) if has_q else {}
     groups = _by_channel(features, "ChannelScore")
-    fig, ax = plt.subplots(figsize=(max(5.0, 0.9 * len(groups) + 1.5), 4.8))
+    fig, ax = panel()
+    # Past this many violins the counts above them would overlap: the share alone
+    few = len(groups) <= MAX_COUNTED_VIOLINS
     for i, ((channel, decoy, _, _), style) in enumerate(zip(groups, _styles(groups))):
         colour = (0.5, 0.5, 0.5) if decoy else style["color"]
         scores = features.filter(pl.col("channel") == channel)["ChannelScore"].drop_nulls().to_numpy()
         _violin(ax, _logit(scores), i, colour)
         if decoy or not has_q:
-            note = f"n={scores.size:,}"
+            note = f"n={scores.size:,}" if few else f"{scores.size:,}"
         else:
             kept, n = _passing(features, channel, fdr_threshold)
-            note = f"{kept:,} / {n:,}\n({kept / n:.0%})" if n else "0"
+            note = (f"{kept:,}/{n:,}\n({kept / n:.0%})" if few else f"{kept / n:.0%}") if n else "0"
         if cutoffs.get(channel) is not None and not decoy:
             ax.plot([i - 0.42, i + 0.42], [_logit(cutoffs[channel])] * 2, color="black", linewidth=1.6)
-        ax.annotate(note, (i, 1.0), xycoords=("data", "axes fraction"), ha="center", va="bottom", fontsize=7.5)
+        ax.annotate(note, (i, 1.0), xycoords=("data", "axes fraction"), ha="center", va="bottom", fontsize=6.5)
     ax.set_xticks(range(len(groups)), [f"{channel:g}{chr(10) + '(decoy)' if decoy else ''}"
                                        for channel, decoy, _, _ in groups])
     ax.set_xlim(-0.6, len(groups) - 0.4)
     ax.set_xlabel("Channel")
     ax.set_ylabel("logit(ChannelScore)")
-    ax.grid(axis="y", alpha=0.3)
-    ax.set_axisbelow(True)
     handles = [plt.Line2D([0], [0], color="black", linewidth=1.6, label=f"Channel_Qvalue = {fdr_threshold:g}")]
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=8, frameon=False)
     fig.suptitle("ChannelScore", fontsize=11)
