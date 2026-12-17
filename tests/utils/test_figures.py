@@ -2,7 +2,7 @@ import matplotlib.pyplot as plt
 from PIL import Image
 
 from src.utils import figures
-from src.utils.figures import BLUE, CHANNEL_COLORS, FIGURE_DPI, channel_colors, save_figure
+from src.utils.figures import CHANNEL_COLORS, FIGURE_DPI, channel_colors, channel_linestyles, save_figure
 
 
 class TestSaveFigure:
@@ -38,5 +38,12 @@ class TestChannelColors:
         assert channel_colors(11) == CHANNEL_COLORS[:11]               # an 11-channel tag
         assert len(set(channel_colors(len(CHANNEL_COLORS)))) == len(CHANNEL_COLORS)
 
-    def test_more_channels_than_colours_are_all_blue(self):
-        assert channel_colors(len(CHANNEL_COLORS) + 1) == [BLUE] * (len(CHANNEL_COLORS) + 1)
+    def test_more_channels_than_colours_start_again(self):
+        assert channel_colors(15) == CHANNEL_COLORS + CHANNEL_COLORS[:3]
+
+    def test_solid_until_the_colours_start_again_then_dashed(self):
+        assert channel_linestyles(11) == ["-"] * 11
+        assert channel_linestyles(15) == ["-"] * 12 + ["--"] * 3
+        # every (colour, style) pair different up to 4 x 12 channels
+        pairs = list(zip(channel_colors(48), channel_linestyles(48)))
+        assert len(set(pairs)) == 48

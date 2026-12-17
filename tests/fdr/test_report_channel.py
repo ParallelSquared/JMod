@@ -50,6 +50,17 @@ class TestChannelFdrPlots:
         assert (tmp_path / IMPORTANCE_PLOT).exists()
 
 
+class TestChannelStyles:
+    def test_the_decoy_apart_and_reused_colours_dashed(self):
+        from src.fdr.report_channel import _styles
+        from src.utils.figures import CHANNEL_COLORS
+        groups = [(float(c), False, None, 0) for c in range(15)] + [(99.0, True, None, 0)]
+        styles = _styles(groups)
+        assert [s["color"] for s in styles[:15]] == CHANNEL_COLORS + CHANNEL_COLORS[:3]
+        assert [s["linestyle"] for s in styles[:15]] == ["-"] * 12 + ["--"] * 3
+        assert styles[15]["color"] == "black"
+
+
 class TestChannelScores:
     @staticmethod
     def _scored(n=30):

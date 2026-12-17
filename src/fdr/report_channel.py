@@ -13,7 +13,7 @@ import numpy as np
 import polars as pl
 
 from src.fdr.report import plot_feature_importance
-from src.utils.figures import channel_colors, save_figure
+from src.utils.figures import channel_colors, channel_linestyles, save_figure
 from src.utils.logger import logger
 
 
@@ -31,14 +31,21 @@ def _by_channel(features, column):
 
 
 def _styles(groups):
-    """The real channels in the channel colours (figures.channel_colors, as in
-    the experiment's plots), the decoy channel a dashed black line, so "the
-    real channels together, the decoy apart" reads without the legend."""
-    real = [g for g in groups if not g[1]]
-    colours = iter(channel_colors(len(real)))
-    return [dict(color="black", linestyle="--", linewidth=2.0) if decoy
-            else dict(color=next(colours), linestyle="-", linewidth=1.4)
-            for _, decoy, _, _ in groups]
+    """The real channels in the channel colours and line styles
+    (figures.channel_colors, as in the experiment's plots, and
+    figures.channel_linestyles: dashed once the colours start again), the decoy
+    channel a dashed black line, so "the real channels together, the decoy
+    apart" reads without the legend."""
+    n_real = sum(not decoy for _, decoy, _, _ in groups)
+    real = iter(zip(channel_colors(n_real), channel_linestyles(n_real)))
+    styles = []
+    for _, decoy, _, _ in groups:
+        if decoy:
+            styles.append(dict(color="black", linestyle="--", linewidth=2.0))
+        else:
+            colour, linestyle = next(real)
+            styles.append(dict(color=colour, linestyle=linestyle, linewidth=1.4))
+    return styles
 
 
 IDS_PLOT = "ids_vs_channel_qvalue.png"

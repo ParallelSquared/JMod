@@ -37,11 +37,22 @@ CHANNEL_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4",
 
 
 def channel_colors(n):
-    """The colours of *n* channels, in channel order: CHANNEL_COLORS's first
-    *n*.  More channels than it has colours are all BLUE: a generated or
-    repeated colour would claim an identity the reader cannot check, so the
-    channel is told by its label instead."""
-    return CHANNEL_COLORS[:n] if n <= len(CHANNEL_COLORS) else [BLUE] * n
+    """The colours of *n* channels, in channel order: CHANNEL_COLORS in turn,
+    starting again from the first after the last, so with more channels than
+    colours the 13th shares the 1st's."""
+    return [CHANNEL_COLORS[i % len(CHANNEL_COLORS)] for i in range(n)]
+
+
+# A line plot's channels: solid while the colours are new, then a style per time
+# channel_colors starts again, so two channels that share a colour still differ
+CHANNEL_LINESTYLES = ["-", "--", ":", "-."]
+
+
+def channel_linestyles(n):
+    """The line styles of *n* channels, in channel order, to go with
+    channel_colors: solid for the first len(CHANNEL_COLORS), dashed for the
+    next, and so on through CHANNEL_LINESTYLES (and around again)."""
+    return [CHANNEL_LINESTYLES[(i // len(CHANNEL_COLORS)) % len(CHANNEL_LINESTYLES)] for i in range(n)]
 
 
 def save_figure(path, fig=None):
