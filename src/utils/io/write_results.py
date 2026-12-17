@@ -14,16 +14,19 @@
 
 """What a run writes about its IDs: the ID counts (report_id_counts), one
 table per file of the IDs at ID_COUNT_FDR in each channel, into the log and
-Summary.txt; and the ID tables (write_results), every scored precursor, the
-filtered IDs (filtered_ids), and the narrower tables of both.  Writing only:
-every column is made before (MS1_quality: ms1_quant.add_ms1_quality)."""
+Summary.txt; the ID plots (write_id_plots), into <run>/ids/; and the ID tables
+(write_results), every scored precursor, the filtered IDs (filtered_ids), and
+the narrower tables of both.  Writing only: every column is made before
+(MS1_quality: ms1_quant.add_ms1_quality)."""
 
 import os
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
 from src import config
+from src.utils.figures import BLUE, CHANNEL_COLORS, GRID_COLOR, MUTED_COLOR, ORANGE, PANEL_SIZE, save_figure
 from src.utils.logger import logger
 
 
@@ -217,3 +220,116 @@ def write_results(fdx_quant, fdc_list_cols, results_folder):
 
     # filtered IDs with parquet columns 
     filtered[parquet_columns].to_parquet(results_folder + "/filtered_IDs.parquet", index=False)
+
+
+# The ID plots (write_id_plots), into <run>/ID_PLOT_FOLDER
+ID_PLOT_FOLDER = "ids"
+IDS_OVER_RT_PLOT = "ids_over_rt.png"
+IDS_OVER_MZ_PLOT = "ids_over_mz.png"
+IDS_BY_LAST_AA_PLOT = "ids_by_last_aa_over_rt.png"
+IDS_BY_CHARGE_PLOT = "ids_by_charge.png"
+ID_PLOT_BINS = 50
+# A last amino acid ending more than this share of the IDs gets a line of its
+# own (last_aa_lines); the rest are drawn together as "other"
+LAST_AA_MIN_SHARE = 0.10
+# K and R keep their colours from run to run; any other amino acid with a line
+# takes the next of the channel colours, the most frequent first
+LAST_AA_COLORS = {"K": BLUE, "R": ORANGE}
+OTHER_AA_COLOR = MUTED_COLOR
+
+
+def write_id_plots(ids, results_folder):
+    """The run's IDs over the gradient, over precursor m/z, by their last amino
+    acid over the gradient, and by precursor charge, into
+    <results_folder>/ID_PLOT_FOLDER.  *ids* is the run's scored IDs (pandas);
+    the plots count identified_precursors.  Nothing if no precursor passes."""
+    precursors = identified_precursors(ids)
+    if precursors.empty:
+        logger.info("ID plots: no precursor passes the FDR, so no ID plots")
+        return
+    folder = os.path.join(results_folder, ID_PLOT_FOLDER)
+    os.makedirs(folder, exist_ok=True)
+    plot_ids_over_rt(precursors, folder)
+    plot_ids_over_mz(precursors, folder)
+    plot_ids_by_last_aa_over_rt(precursors, folder)
+    plot_ids_by_charge(precursors, folder)
+
+
+def identified_precursors(ids):
+    """The filtered IDs of *ids* (filtered_ids), one row per untagged precursor
+    however many channels it was found in (on timeplex, one per time channel,
+    whose RTs differ): its row with the lowest Qvalue."""
+    keys = ["untag_prec"] + (["time_channel"] if "time_channel" in ids.columns else [])
+    passing = ids[filtered_ids(ids)]
+    return passing.sort_values("Qvalue", kind="stable").drop_duplicates(subset=keys)
+
+
+def _id_axes(title, xlabel, ylabel="Precursors"):
+    fig, ax = plt.subplots(figsize=PANEL_SIZE)
+    ax.set_title(title)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(axis="y", color=GRID_COLOR, linewidth=0.8)
+    ax.set_axisbelow(True)
+    return fig, ax
+
+
+def _id_histogram(values, title, xlabel, folder, name):
+    fig, ax = _id_axes(f"{title} (n = {len(values):,})", xlabel)
+    ax.hist(values, bins=ID_PLOT_BINS, color=BLUE, edgecolor="white", linewidth=0.5)
+    fig.tight_layout()
+    save_figure(os.path.join(folder, name), fig)
+
+
+def plot_ids_over_rt(precursors, folder):
+    """The precursors' RTs, a histogram.  Into *folder*/IDS_OVER_RT_PLOT."""
+    _id_histogram(precursors["rt"].astype(float), "IDs over the gradient", "RT", folder, IDS_OVER_RT_PLOT)
+
+
+def plot_ids_over_mz(precursors, folder):
+    """The precursors' m/z, a histogram.  Into *folder*/IDS_OVER_MZ_PLOT."""
+    _id_histogram(precursors["mz"].astype(float), "IDs over precursor m/z", "Precursor m/z", folder,
+                  IDS_OVER_MZ_PLOT)
+
+
+def last_aa_lines(last):
+    """[(amino acid, colour)] of the last amino acids *last* (one per ID) that
+    end more than LAST_AA_MIN_SHARE of them, the most frequent first: K and R
+    in LAST_AA_COLORS, any other in the next channel colour not taken."""
+    counts = pd.Series(last).value_counts()
+    shown = [aa for aa, n in counts.items() if n > LAST_AA_MIN_SHARE * len(last)]
+    spare = iter(c for c in CHANNEL_COLORS if c not in LAST_AA_COLORS.values())
+    return [(aa, LAST_AA_COLORS[aa] if aa in LAST_AA_COLORS else next(spare)) for aa in shown]
+
+
+def plot_ids_by_last_aa_over_rt(precursors, folder):
+    """The precursors' RTs, one line for those ending in each of last_aa_lines
+    and one for the rest, over the same bins.  Into *folder*/IDS_BY_LAST_AA_PLOT."""
+    rt = precursors["rt"].astype(float).to_numpy()
+    last = precursors["stripped_seq"].astype(str).str[-1].to_numpy()
+    edges = np.histogram_bin_edges(rt, bins=ID_PLOT_BINS)
+    fig, ax = _id_axes("IDs by last amino acid over the gradient", "RT")
+    lines = last_aa_lines(last)
+    groups = [(aa, colour, last == aa) for aa, colour in lines]
+    groups.append(("other", OTHER_AA_COLOR, ~np.isin(last, [aa for aa, _ in lines])))
+    for label, colour, mask in groups:
+        if mask.any():
+            counts, _ = np.histogram(rt[mask], bins=edges)
+            ax.stairs(counts, edges, color=colour, linewidth=2, label=f"{label} (n = {mask.sum():,})")
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    save_figure(os.path.join(folder, IDS_BY_LAST_AA_PLOT), fig)
+
+
+def plot_ids_by_charge(precursors, folder):
+    """The precursors at each charge, a bar each, labelled with its count.  Into
+    *folder*/IDS_BY_CHARGE_PLOT."""
+    counts = precursors["z"].astype(int).value_counts().sort_index()
+    fig, ax = _id_axes(f"IDs by precursor charge (n = {counts.sum():,})", "Precursor charge")
+    bars = ax.bar(counts.index, counts.to_numpy(), color=BLUE, width=0.7)
+    ax.bar_label(bars, labels=[f"{n:,}" for n in counts.to_numpy()], padding=2, fontsize=8)
+    ax.set_xticks(counts.index)
+    ax.margins(y=0.1)
+    fig.tight_layout()
+    save_figure(os.path.join(folder, IDS_BY_CHARGE_PLOT), fig)

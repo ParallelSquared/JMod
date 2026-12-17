@@ -16,7 +16,16 @@ import numpy as np
 import pandas as pd
 
 from src.fdr.fdr_protein import compute_protein_FDR
-from src.utils.io.write_results import id_counts, id_table_lines, report_id_counts
+import os
+
+import pytest
+from PIL import Image
+
+from src.utils.figures import FIGURE_DPI, PANEL_SIZE
+from src.utils.io import write_results
+from src.utils.io.write_results import (IDS_BY_CHARGE_PLOT, IDS_BY_LAST_AA_PLOT, IDS_OVER_MZ_PLOT, IDS_OVER_RT_PLOT,
+                                        ID_PLOT_FOLDER, id_counts, id_table_lines, identified_precursors,
+                                        report_id_counts, write_id_plots)
 
 
 
@@ -156,3 +165,86 @@ def test_id_table_one_per_file_and_silac():
     assert lines[1].split() == ["channel", "SILAC", "Precursors", "Proteins"]
     assert [line.split()[:2] for line in lines[2:5]] == [["0", "0"], ["0", "1"], ["0", "-"]]   # no label: "-"
     assert id_table_lines(id_counts(df.iloc[:0])) == ["IDs at 1% FDR: none"]
+
+
+def _scored_ids(n=200, seed=0):
+    """A run's scored IDs: each precursor in two channels (d0, d4) and the decoy
+    channel, some decoys, some failing the FDR."""
+    rng = np.random.default_rng(seed)
+    seqs = [("PEPTIDE" + "ACDE"[i % 4] * (i % 5) + "KRAG"[i % 4]) for i in range(n)]
+    rows = []
+    for i, seq in enumerate(seqs):
+        z = 2 + i % 3
+        for channel, decoy_channel in ((0, False), (4, False), (8, True)):
+            rows.append({"untag_prec": f"{seq}{z}", "stripped_seq": seq, "z": z, "channel": channel,
+                         "is_decoy_channel": decoy_channel, "is_decoy": i % 10 == 0,
+                         "Qvalue": 0.001 * (i % 20),          # i % 20 >= 10 fails 0.01
+                         "rt": 10 + 20 * rng.random() + 0.01 * channel, "mz": 400 + 3 * i + channel})
+    return pd.DataFrame(rows)
+
+
+class TestIdentifiedPrecursors:
+    def test_each_passing_target_precursor_once(self):
+        ids = _scored_ids()
+        precursors = identified_precursors(ids)
+        expected = {f"{s}{z}" for s, z, d, q in
+                    zip(ids.stripped_seq, ids.z, ids.is_decoy, ids.Qvalue) if not d and q < 0.01}
+        assert set(precursors["untag_prec"]) == expected
+        assert precursors["untag_prec"].is_unique
+        assert not precursors["is_decoy_channel"].any() and not precursors["is_decoy"].any()
+
+    def test_timeplex_keeps_each_time_channel(self):
+        ids = pd.concat([_scored_ids().assign(time_channel=t) for t in (0, 1)])
+        precursors = identified_precursors(ids)
+        assert len(precursors) == 2 * identified_precursors(_scored_ids())["untag_prec"].nunique()
+
+
+class TestWriteIdPlots:
+    def test_the_four_plots_at_the_panel_size(self, tmp_path):
+        write_id_plots(_scored_ids(), str(tmp_path))
+        written = set(os.listdir(tmp_path / ID_PLOT_FOLDER))
+        assert written == {IDS_OVER_RT_PLOT, IDS_OVER_MZ_PLOT, IDS_BY_LAST_AA_PLOT, IDS_BY_CHARGE_PLOT}
+        for name in written:
+            with Image.open(tmp_path / ID_PLOT_FOLDER / name) as png:
+                # cropped to what is drawn: about the panel, never bigger
+                assert png.width <= PANEL_SIZE[0] * FIGURE_DPI + 1
+                assert png.height <= PANEL_SIZE[1] * FIGURE_DPI + 1
+                assert png.width / png.height == pytest.approx(PANEL_SIZE[0] / PANEL_SIZE[1], rel=0.15)
+
+    def test_nothing_without_passing_precursors(self, tmp_path):
+        write_id_plots(_scored_ids().assign(Qvalue=0.5), str(tmp_path))
+        assert not os.path.exists(tmp_path / ID_PLOT_FOLDER)
+
+    def test_last_aa_plot_a_line_per_frequent_amino_acid_and_the_rest(self, tmp_path, monkeypatch):
+        labels = []
+        real_legend = write_results.plt.Axes.legend
+
+        def legend(ax, *args, **kwargs):
+            labels.extend(ax.get_legend_handles_labels()[1])
+            return real_legend(ax, *args, **kwargs)
+
+        monkeypatch.setattr(write_results.plt.Axes, "legend", legend)
+        # K, R and D each end over 10% of the 100; A and G under it, so "other"
+        seqs = ["PEPK"] * 59 + ["PEPR"] * 25 + ["PEPD"] * 11 + ["PEPA"] * 3 + ["PEPG"] * 2
+        precursors = pd.DataFrame({"stripped_seq": seqs, "rt": np.linspace(10, 30, len(seqs))})
+        write_results.plot_ids_by_last_aa_over_rt(precursors, str(tmp_path))
+        assert labels == ["K (n = 59)", "R (n = 25)", "D (n = 11)", "other (n = 5)"]
+
+
+class TestLastAaLines:
+    def _lines(self, counts):
+        return write_results.last_aa_lines(np.array([aa for aa, n in counts.items() for _ in range(n)]))
+
+    def test_over_ten_percent_most_frequent_first(self):
+        lines = self._lines({"R": 30, "K": 50, "D": 11, "E": 9})
+        assert [aa for aa, _ in lines] == ["K", "R", "D"]
+
+    def test_exactly_ten_percent_is_not_over_it(self):
+        assert [aa for aa, _ in self._lines({"K": 90, "R": 10})] == ["K"]
+
+    def test_k_and_r_keep_their_colours_and_others_take_the_next_channel_colours(self):
+        from src.utils.figures import BLUE, CHANNEL_COLORS, ORANGE
+        assert self._lines({"R": 40, "K": 30, "D": 15, "E": 15}) == [
+            ("R", ORANGE), ("K", BLUE), ("D", CHANNEL_COLORS[2]), ("E", CHANNEL_COLORS[3])]
+        # without K or R, the first other still takes the next colour, not K's
+        assert self._lines({"A": 100}) == [("A", CHANNEL_COLORS[2])]

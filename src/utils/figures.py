@@ -16,6 +16,9 @@ from src.utils.logger import logger
 
 # Every figure JMod writes is saved at this resolution
 FIGURE_DPI = 150
+# The shape of a panel in the run's report, 4:3 (inches): the figures that go
+# in it are made at this size
+PANEL_SIZE = (5.0, 3.75)
 # The figures only --debug makes all go in <run>/DEBUG_FOLDER (debug_folder),
 # apart from those every run makes
 DEBUG_FOLDER = os.path.join("debug", "plots")

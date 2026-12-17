@@ -42,7 +42,7 @@ from src.utils import temp_dir
 import polars as pl
 import pyarrow.parquet as pq
 from src.utils.io.read_output import apex_prior_scales, get_large_prec, get_parquet_schema
-from src.utils.io.write_results import report_id_counts, write_results
+from src.utils.io.write_results import report_id_counts, write_id_plots, write_results
 from src import iso_functions as iso_f
 from src.mass_tags import tag_library, available_tags, set_config_tag, resolve_decoy_channel
 from src.row_features import add_row_features
@@ -687,7 +687,6 @@ def _create_results_folder(mzml_file, results_parent):
         try:
             os.mkdir(results_folder_path)
             os.mkdir(os.path.join(results_folder_path, "first_search"))
-            os.mkdir(os.path.join(results_folder_path, "first_search/fine_tuning"))
             os.mkdir(os.path.join(results_folder_path, "scoring"))
             os.mkdir(os.path.join(results_folder_path, "outputs"))
         except FileNotFoundError as e:
@@ -1328,8 +1327,8 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     (get_large_prec), the per-row columns (row_features), the run-level score
     and q-value (fdr.score_run.score_ids), the MS1 quant (ms1_quant), the
     channel FDR (fdr.score_run.channel_fdr), the protein FDR
-    (fdr.fdr_protein.protein_fdr), the filtered IDs' MS1_quality (ms1_quant), the ID counts and the ID tables
-    (utils.io.write_results).
+    (fdr.fdr_protein.protein_fdr), the filtered IDs' MS1_quality (ms1_quant), the ID counts, the ID
+    plots and the ID tables (utils.io.write_results).
     """
     logger.info("")
     logger.info("Selecting apex scans and scoring")
@@ -1349,6 +1348,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     ids = protein_fdr(ids, ratio)
     ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
+    write_id_plots(ids, results_folder)
     write_results(ids, list_cols, results_folder)
     merge_main_search(decoylib_search_path,
                       os.path.join(runState.results_folder, "outputs", "decoylibsearch_coeffs.parquet"))
