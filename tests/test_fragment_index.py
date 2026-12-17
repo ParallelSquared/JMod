@@ -113,3 +113,44 @@ class TestBuildFromFlatArrays:
         assert len(sizes) > 1
         assert all(size <= 3 or n == 1 for size, n in zip(sizes, index.part_n_precursors))
         assert sorted(index.all_prec_global_idx.tolist()) == list(range(len(keys)))
+
+
+class TestAfterReorderSpectra:
+    """A run reorders the library's spectrum data by its calibrated RT
+    (reorder_spectra) before building the index: the index must come out the
+    same as from the library as loaded, and still name each precursor by its
+    library index."""
+
+    @staticmethod
+    def _library_and_rt_mz():
+        from src.models.spec_lib import spec_lib
+        store = spec_lib.create_decoy_lib(
+            SpectrumLibraryStore.from_tsv(os.path.join(FIXTURE_DIR, "library_edgecases.tsv")),
+            rules="rev")
+        store.finalize_spectra()
+        store.bulk_set_top_n(10)
+        n = len(store.spectrum_offsets)
+        # an RT order unlike the library's, so the reorder moves every part
+        rt = np.random.default_rng(0).permutation(n) * 10.0
+        rt_mz = np.column_stack([rt, np.asarray(store.prec_mz, dtype=np.float64)])
+        return store.freeze(), rt_mz
+
+    def test_index_and_queries_match_the_unreordered_library(self):
+        loaded, rt_mz = self._library_and_rt_mz()
+        reordered, _ = self._library_and_rt_mz()
+        n = len(rt_mz)
+        before = FragmentIndex.build(loaded, rt_mz, 10)
+        before_frag_mz = loaded.top_n_frag_mz(np.arange(n))
+        assert reordered.reorder_spectra(rt_mz[:, 0])
+        assert not np.array_equal(reordered.spectrum_offsets, loaded.spectrum_offsets)
+        after = FragmentIndex.build(reordered, rt_mz, 10)
+
+        for got, want in zip(reordered.top_n_frag_mz(np.arange(n)), before_frag_mz):
+            assert got.tobytes() == want.tobytes()
+        for field, value in vars(before).items():
+            if isinstance(value, np.ndarray):
+                assert getattr(after, field).tobytes() == value.tobytes(), field
+        for i in range(n):
+            hits = _query_with_own_fragments(after, reordered, rt_mz, i)
+            assert i in hits
+            assert hits == _query_with_own_fragments(before, loaded, rt_mz, i)

@@ -1137,6 +1137,10 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal
         rt_mz = np.column_stack([rt_mz, aligned_library_im(spectrumLibrary, im_cal)])
         # Apply decoy m/z offset to decoy entries
         rt_mz[n_targets:, 1] -= config.decoy_mz_offset
+        # This run's RT order for the fragment data, so the entries a
+        # spectrum's RT window selects sit together in memory
+        if spectrumLibrary.reorder_spectra(rt_mz[:, 0]):
+            logger.info("Library spectra ordered by retention time")
         search_library = spectrumLibrary
 
     del iRT

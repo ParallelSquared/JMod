@@ -13,6 +13,7 @@
 #  limitations under the License.
 
 import numpy as np
+from numba import njit
 from collections import Counter
 import os
 from src.utils.errors import JModError
@@ -39,12 +40,162 @@ _STANDARD_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
 # change so stale caches are re-parsed instead of silently loaded.
 # 6: both the N-term semantics change and the dtype narrowing shipped as 5
 # 7: U/O/J dropped from the accepted residues
-STORE_VERSION = 7
+# 8: precursors in library retention time order (was first appearance)
+STORE_VERSION = 8
 
 
 class StaleStoreCacheError(ValueError):
     """Raised by :meth:`SpectrumLibraryStore.load` when the .npz cache was
     written by a different (or unstamped) parser version."""
+
+
+# Most a reorder keeps in its ring buffer, in elements (256 MB of float32);
+# an entry that moves further is copied aside as it is read (the stash)
+_REORDER_RING_LIMIT = 1 << 26
+
+
+@njit(nogil=True, cache=False)
+def _reorder_walk(offsets, lengths, order, src_order, base, cap, lagging):
+    """Step through a reorder as _reorder_segments_jit does, reading the old
+    data a whole entry at a time in *src_order* (the entries by old offset).
+
+    Returns (the furthest any entry's old data starts behind the read position
+    when the entry is written, how many entries with data lag more than
+    *cap*), and fills *lagging*, when it is long enough, with those entries."""
+    r = base
+    w = base
+    j = 0
+    worst = 0
+    n_lagging = 0
+    for i in range(len(order)):
+        e = order[i]
+        start = offsets[e]
+        n = np.int64(lengths[e])
+        end = max(start + n, w + n)
+        while r < end:
+            se = src_order[j]
+            r = offsets[se] + np.int64(lengths[se])
+            j += 1
+        if r - start > worst:
+            worst = r - start
+        if n > 0 and r - start > cap:
+            if n_lagging < len(lagging):
+                lagging[n_lagging] = e
+            n_lagging += 1
+        w += n
+    return worst, n_lagging
+
+
+@njit(nogil=True, cache=False)
+def _reorder_segments_jit(arr, offsets, lengths, order, src_order, base, ring,
+                          stash_starts, stash_at, stash):
+    """Rewrite *arr*'s entries, contiguous from *base*, in *order*, in place.
+
+    The read position r runs ahead through the old data, an entry at a time
+    in *src_order*, copying it into *ring* (element p at p % len(ring), a
+    power of two); each entry is written at w once r has passed both its old
+    data and the place it goes, so nothing is overwritten before it is read.
+    Entries that fall further behind than the ring holds (_reorder_walk) are
+    also copied into *stash* as they are read: *stash_starts* are their old
+    offsets, sorted, and *stash_at* where each begins in *stash*."""
+    mask = len(ring) - 1
+    r = base
+    w = base
+    j = 0
+    q = 0
+    for i in range(len(order)):
+        e = order[i]
+        start = offsets[e]
+        n = np.int64(lengths[e])
+        end = max(start + n, w + n)
+        while r < end:
+            se = src_order[j]
+            s0 = offsets[se]
+            sn = np.int64(lengths[se])
+            for k in range(sn):
+                ring[(s0 + k) & mask] = arr[s0 + k]
+            while q < len(stash_starts) and stash_starts[q] < s0:
+                q += 1
+            if sn > 0 and q < len(stash_starts) and stash_starts[q] == s0:
+                at = stash_at[q]
+                for k in range(sn):
+                    stash[at + k] = arr[s0 + k]
+            r = s0 + sn
+            j += 1
+        s = np.searchsorted(stash_starts, start)
+        if n > 0 and s < len(stash_starts) and stash_starts[s] == start:
+            at = stash_at[s]
+            for k in range(n):
+                arr[w + k] = stash[at + k]
+        else:
+            for k in range(n):
+                arr[w + k] = ring[(start + k) & mask]
+        w += n
+
+
+def _reorder_plan(offsets, lengths, order, src_order, base, ring_limit=_REORDER_RING_LIMIT):
+    """The ring length and stash (_reorder_segments_jit) for a reorder: a ring
+    long enough for every entry, up to *ring_limit*, and the rest stashed.
+    Returns (ring length, stash_starts, stash_at, stash length)."""
+    none = np.empty(0, dtype=np.int64)
+    worst, _ = _reorder_walk(offsets, lengths, order, src_order, base, np.int64(1 << 62), none)
+    cap = min(1 << (max(int(worst), 1) - 1).bit_length(), ring_limit)
+    _, n_lagging = _reorder_walk(offsets, lengths, order, src_order, base, np.int64(cap), none)
+    lagging = np.empty(n_lagging, dtype=np.int64)
+    if n_lagging:
+        _reorder_walk(offsets, lengths, order, src_order, base, np.int64(cap), lagging)
+    starts = offsets[lagging]
+    by_start = np.argsort(starts)
+    stash_lengths = lengths[lagging][by_start].astype(np.int64)
+    stash_at = np.concatenate(([0], np.cumsum(stash_lengths)[:-1])).astype(np.int64) if n_lagging else none
+    return cap, starts[by_start], stash_at, int(stash_lengths.sum())
+
+
+def _segment_gather(offsets, lengths):
+    """Positions of the segments at *offsets* with *lengths*, one after another."""
+    lengths = np.asarray(lengths, dtype=np.int64)
+    if not len(lengths):
+        return np.empty(0, dtype=np.int64)
+    starts = np.concatenate(([0], np.cumsum(lengths[:-1])))
+    return (np.repeat(np.asarray(offsets, dtype=np.int64) - starts, lengths)
+            + np.arange(int(lengths.sum()), dtype=np.int64))
+
+
+def _reorder_part(offsets, lengths, arrays, order, a, b, ring_limit=_REORDER_RING_LIMIT):
+    """reorder_spectra for one part (entries a to b) of one set of arrays
+    sharing *offsets* and *lengths*.  Returns whether anything moved."""
+    part_offsets = offsets[a:b]
+    src_order = a + np.argsort(part_offsets, kind="stable")
+    if np.array_equal(order, src_order):
+        return False
+    part_lengths = lengths[a:b].astype(np.int64)
+    total = int(part_lengths.sum())
+    if total == 0:
+        return False
+    base = int(part_offsets.min())
+    if int((part_offsets + part_lengths).max()) - base != total:
+        raise RuntimeError("Library spectra are not contiguous; cannot reorder them in place")
+    offsets_i64 = np.ascontiguousarray(offsets, dtype=np.int64)
+    order = np.ascontiguousarray(order, dtype=np.int64)
+    src_order = np.ascontiguousarray(src_order, dtype=np.int64)
+    cap, stash_starts, stash_at, stash_len = _reorder_plan(
+        offsets_i64, lengths, order, src_order, base, ring_limit)
+    for arr in arrays:
+        frozen = not arr.flags.writeable      # freeze() made it read-only
+        arr.flags.writeable = True
+        _reorder_segments_jit(arr, offsets_i64, lengths, order, src_order, base,
+                              np.empty(cap, dtype=arr.dtype), stash_starts, stash_at,
+                              np.empty(stash_len, dtype=arr.dtype))
+        if isinstance(arr, np.memmap):
+            arr.flush()
+        arr.flags.writeable = not frozen
+    new = np.empty(b - a, dtype=offsets.dtype)
+    new[order - a] = base + np.concatenate(([0], np.cumsum(part_lengths[order - a][:-1])))
+    frozen = not offsets.flags.writeable
+    offsets.flags.writeable = True
+    offsets[a:b] = new
+    offsets.flags.writeable = not frozen
+    return True
 
 
 def _source_stamp(source):
@@ -638,8 +789,16 @@ class SpectrumLibraryStore:
             return self.target_view()
 
         from src.utils.frag_encoding import is_isotope
-        spec_total = int(self.spectrum_lengths[:n].sum())
-        keep = ~is_isotope(self.frag_names_data[:spec_total])
+        spec_lengths = self.spectrum_lengths[:n].astype(np.int64)
+        spec_total = int(spec_lengths.sum())
+        in_order = np.concatenate(([0], np.cumsum(spec_lengths[:-1])))
+        if np.array_equal(self.spectrum_offsets[:n], in_order):
+            take = slice(0, spec_total)
+        else:
+            # a run's reorder_spectra moved them: each target's peaks, by index
+            take = _segment_gather(self.spectrum_offsets[:n], spec_lengths)
+        frag_codes = self.frag_names_data[take]
+        keep = ~is_isotope(frag_codes)
         lengths = self.frag_lengths[:n].astype(self.spectrum_lengths.dtype)
         if int(keep.sum()) != int(lengths.sum()):
             raise RuntimeError(
@@ -648,11 +807,11 @@ class SpectrumLibraryStore:
         offsets = np.zeros(n, dtype=self.spectrum_offsets.dtype)
         if n > 1:
             np.cumsum(lengths[:-1], out=offsets[1:])
-        return self._copy_targets(spectrum=(self.spectrum_mz[:spec_total][keep],
-                                            self.spectrum_int[:spec_total][keep],
+        return self._copy_targets(spectrum=(self.spectrum_mz[take][keep],
+                                            self.spectrum_int[take][keep],
                                             offsets,
                                             lengths,
-                                            self.frag_names_data[:spec_total][keep]))
+                                            frag_codes[keep]))
 
     def freeze(self):
         """Make every column read-only.
@@ -819,6 +978,9 @@ class SpectrumLibraryStore:
             new_frag_offsets[1:] = np.cumsum(frag_counts[:-1])
 
         pre = self.spectrum_perm is not None
+        # finalized spectra are read through their own offsets: a run's
+        # reorder_spectra lays them out apart from the frag arrays
+        spec_gather = gather if pre else _segment_gather(self.spectrum_offsets[kept], frag_counts)
         return SpectrumLibraryStore(
             key_to_idx=None,
             mod_seq=self.mod_seq[kept],
@@ -831,11 +993,11 @@ class SpectrumLibraryStore:
             protein_name=self.protein_name[kept],
             genes=self.genes[kept],
             uniprot_id=self.uniprot_id[kept],
-            spectrum_mz=None if pre else self.spectrum_mz[gather],
-            spectrum_int=None if pre else self.spectrum_int[gather],
+            spectrum_mz=None if pre else self.spectrum_mz[spec_gather],
+            spectrum_int=None if pre else self.spectrum_int[spec_gather],
             spectrum_offsets=None if pre else new_frag_offsets.copy(),
             spectrum_lengths=None if pre else frag_counts.astype(np.int32),
-            frag_names_data=None if pre else self.frag_names_data[gather],
+            frag_names_data=None if pre else self.frag_names_data[spec_gather],
             spectrum_perm=self.spectrum_perm[gather] if pre else None,
             frag_mz=self.frag_mz[gather],
             frag_int=self.frag_int[gather],
@@ -896,16 +1058,17 @@ class SpectrumLibraryStore:
             spectrum_int[lo:hi] = self.frag_int[g]
             frag_names_data[lo:hi] = self.frag_keys_data[g]
         if use_mmap:
-            # flush the filled maps, reopen read-only (clean file-backed
-            # pages), and move the frag-side arrays onto disk the same way
+            # flush the filled maps and reopen them (file-backed pages,
+            # writable for each run's reorder_spectra), and move the
+            # frag-side arrays onto disk the same way, read-only
             for name, arr in (("spectrum_mz", spectrum_mz),
                               ("spectrum_int", spectrum_int),
                               ("frag_names_data", frag_names_data)):
                 arr.flush()
             del spectrum_mz, spectrum_int, frag_names_data
-            spectrum_mz = np.load(os.path.join(memmap_dir, "spectrum_mz.npy"), mmap_mode='r')
-            spectrum_int = np.load(os.path.join(memmap_dir, "spectrum_int.npy"), mmap_mode='r')
-            frag_names_data = np.load(os.path.join(memmap_dir, "frag_names_data.npy"), mmap_mode='r')
+            spectrum_mz = np.load(os.path.join(memmap_dir, "spectrum_mz.npy"), mmap_mode='r+')
+            spectrum_int = np.load(os.path.join(memmap_dir, "spectrum_int.npy"), mmap_mode='r+')
+            frag_names_data = np.load(os.path.join(memmap_dir, "frag_names_data.npy"), mmap_mode='r+')
             for name in ("frag_mz", "frag_int", "frag_keys_data"):
                 path = os.path.join(memmap_dir, name + ".npy")
                 np.save(path, getattr(self, name))
@@ -917,6 +1080,36 @@ class SpectrumLibraryStore:
         self.spectrum_lengths = self.frag_lengths.copy()
         self.spectrum_perm = None
         return self
+
+    def reorder_spectra(self, rt):
+        """Lay the spectrum data (spectrum_mz, spectrum_int, frag_names_data)
+        and top_n data out in the order of *rt*, each entry's retention time,
+        in place.  Targets and decoys are ordered separately, each in its own
+        part of the arrays (targets first, as _copy_targets reads them).
+
+        Only the data moves: an entry keeps its index, and its offsets point
+        to the new place, so everything indexed by entry is unchanged.  A
+        spectrum's candidates, selected by RT, then sit close together in
+        memory rather than across the whole library.  A part already in
+        order is left alone; otherwise each array is streamed through once,
+        holding as much as entries move, up to _REORDER_RING_LIMIT, plus the
+        data of entries that move further (_reorder_plan); the library's RT
+        order at load (_read_from_tsv_or_parquet) keeps both small.
+        Returns whether anything moved.
+        """
+        rt = np.asarray(rt)
+        n, nt = len(self.spectrum_offsets), self.n_targets
+        moved = False
+        for a, b in ((0, nt), (nt, n)):
+            if b - a < 2:
+                continue
+            order = a + np.argsort(rt[a:b], kind="stable")
+            for offsets, lengths, arrays in (
+                    (self.spectrum_offsets, self.spectrum_lengths,
+                     (self.spectrum_mz, self.spectrum_int, self.frag_names_data)),
+                    (self.top_n_offsets, self.top_n_lengths, (self.top_n_data,))):
+                moved |= _reorder_part(offsets, lengths, arrays, order, a, b)
+        return moved
 
     def get_frags(self, idx):
         """Reconstruct the ``frags`` dict on-the-fly from original frag data.
@@ -2772,8 +2965,12 @@ class SpectrumLibraryStore:
             progress.close()
             return cls._empty()
 
-        # First-appearance precursor order, then contiguous _pidx
-        prec_df = (prec_df.sort("_first_ridx").drop("_first_ridx")
+        # Precursors in library retention time order (first appearance breaks
+        # ties), then contiguous _pidx.  Every array is laid out in this order,
+        # so the entries a spectrum's RT window selects sit close together in
+        # memory; each run then reorders the fragment data by its calibrated
+        # RT (reorder_spectra), which this order keeps short
+        prec_df = (prec_df.sort("_iRT", "_first_ridx").drop("_first_ridx")
                    .with_row_index("_pidx"))
 
         # Duplicate fragment keys (identical type+number+loss+charge):

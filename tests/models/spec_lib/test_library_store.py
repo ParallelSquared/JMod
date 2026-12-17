@@ -821,7 +821,8 @@ class TestFinalizeBitIdentity:
 
 class TestMemmapFinalize:
     """finalize_spectra(memmap_dir=...) must produce byte-identical arrays,
-    backed by read-only .npy maps."""
+    backed by .npy maps: the spectrum side writable until freeze(), for each
+    run's reorder_spectra, the fragment side read-only."""
 
     def test_memmap_matches_ram(self, tmp_path):
         ram = parse_fixture("library_edgecases", "tsv").finalize_spectra()
@@ -832,7 +833,9 @@ class TestMemmapFinalize:
             a, e = np.asarray(getattr(mm, field)), np.asarray(getattr(ram, field))
             assert a.dtype == e.dtype and a.tobytes() == e.tobytes(), field
             assert isinstance(getattr(mm, field), np.memmap), field
-            assert not getattr(mm, field).flags.writeable, field
+            assert getattr(mm, field).flags.writeable == field.startswith(("spectrum", "frag_names")), field
+        mm.freeze()
+        assert not mm.spectrum_mz.flags.writeable
         assert os.path.exists(os.path.join(str(tmp_path), "spectrum_mz.npy"))
 
     def test_threshold_keeps_small_stores_in_ram(self, tmp_path):
@@ -1076,3 +1079,123 @@ class TestTargetViewProxy:
         # independent arrays
         clone.iRT[0] += 1.0
         assert clone.iRT[0] != combined.iRT[0]
+
+
+# ---- Library order: library RT at load, each run's RT for the spectrum data ----
+
+
+def test_parsed_precursors_are_in_library_rt_order():
+    for fmt in FORMATS:
+        store = parse_fixture("library_edgecases", fmt)
+        assert np.all(np.diff(np.asarray(store.iRT)) >= 0), fmt
+
+
+class TestReorderSpectra:
+    """reorder_spectra moves each entry's spectrum and top_n data to its
+    place in the given RT order, targets and decoys apart, and changes
+    nothing an entry index reads."""
+
+    @staticmethod
+    def _store(memmap_dir=None):
+        store = spec_lib.create_decoy_lib(_edgecases_store(), rules="rev")
+        if memmap_dir is None:
+            store.finalize_spectra()
+        else:
+            store.finalize_spectra(memmap_dir=memmap_dir, memmap_threshold=0)
+        store.bulk_set_top_n(3)
+        return store.freeze()
+
+    @staticmethod
+    def _entries(store):
+        def seg(data, offsets, lengths, i):
+            return np.asarray(data)[offsets[i]:offsets[i] + lengths[i]].tobytes()
+        return [(store.get_spectrum(i).tobytes(),
+                 seg(store.frag_names_data, store.spectrum_offsets, store.spectrum_lengths, i),
+                 seg(store.top_n_data, store.top_n_offsets, store.top_n_lengths, i))
+                for i in range(len(store.spectrum_offsets))]
+
+    @staticmethod
+    def _assert_laid_out_in(store, rt):
+        nt, n = store.n_targets, len(store.spectrum_offsets)
+        for a, b in ((0, nt), (nt, n)):
+            order = a + np.argsort(rt[a:b], kind="stable")
+            for offsets in (store.spectrum_offsets, store.top_n_offsets):
+                assert np.all(np.diff(offsets[order]) >= 0)
+        # targets' data first, as _copy_targets reads it
+        target_total = int(store.spectrum_lengths[:nt].sum())
+        assert int((store.spectrum_offsets[:nt] + store.spectrum_lengths[:nt]).max()) == target_total
+
+    def test_entries_keep_their_data_in_the_new_layout(self):
+        store = self._store()
+        before = self._entries(store)
+        rt = np.random.default_rng(0).uniform(0, 30, len(before))
+        assert store.reorder_spectra(rt)
+        assert self._entries(store) == before
+        self._assert_laid_out_in(store, rt)
+        assert not store.spectrum_mz.flags.writeable and not store.spectrum_offsets.flags.writeable
+
+    def test_a_second_run_reorders_from_the_first_runs_layout(self):
+        store = self._store()
+        before = self._entries(store)
+        rng = np.random.default_rng(1)
+        store.reorder_spectra(rng.uniform(0, 30, len(before)))
+        rt = rng.uniform(0, 30, len(before))
+        store.reorder_spectra(rt)
+        assert self._entries(store) == before
+        self._assert_laid_out_in(store, rt)
+
+    def test_a_layout_already_in_order_is_left_alone(self):
+        store = self._store()
+        rt = np.random.default_rng(2).uniform(0, 30, len(store.spectrum_offsets))
+        store.reorder_spectra(rt)
+        assert not store.reorder_spectra(rt)
+        identity = np.arange(len(store.spectrum_offsets), dtype=float)
+        assert not self._store().reorder_spectra(identity)
+
+    def test_memory_maps_are_rewritten_in_place(self, tmp_path):
+        store = self._store(str(tmp_path))
+        before = self._entries(store)
+        rt = np.random.default_rng(3).uniform(0, 30, len(before))
+        assert store.reorder_spectra(rt)
+        assert self._entries(store) == before
+        on_disk = np.load(os.path.join(str(tmp_path), "spectrum_mz.npy"))
+        assert on_disk.tobytes() == np.asarray(store.spectrum_mz).tobytes()
+
+    def test_take_entries_after_a_reorder(self):
+        store = _edgecases_store().finalize_spectra()
+        before = [store.get_spectrum(i).tobytes() for i in range(len(store.mod_seq))]
+        store.reorder_spectra(np.arange(len(before), dtype=float)[::-1])
+        kept = np.array([2, 0, 3])
+        taken = store.take_entries(kept)
+        assert [taken.get_spectrum(i).tobytes() for i in range(len(kept))] == [before[k] for k in kept]
+
+    def test_monoisotopic_targets_after_a_reorder(self):
+        store = iso_library(_with_decoys(), tag=None, n_iso=3)
+        store.bulk_set_top_n(3)
+        before = store.monoisotopic_targets()
+        store.reorder_spectra(np.random.default_rng(4).uniform(0, 30, len(store.spectrum_offsets)))
+        after = store.monoisotopic_targets()
+        for i in range(store.n_targets):
+            np.testing.assert_array_equal(after.get_spectrum(i), before.get_spectrum(i))
+
+
+@pytest.mark.parametrize("ring_limit", [1 << 20, 4, 1])
+@pytest.mark.parametrize("seed", range(5))
+def test_reorder_kernel_matches_a_gather_for_any_order(seed, ring_limit):
+    """Any order, with a ring big enough for every entry or so small that
+    most of them go through the stash."""
+    from src.models.spec_lib.library_store import _reorder_plan, _reorder_segments_jit
+    rng = np.random.default_rng(seed)
+    lengths = rng.integers(0, 6, 40).astype(np.int32)
+    base = 7                                           # the part starts mid-array
+    offsets = base + np.concatenate(([0], np.cumsum(lengths[:-1]))).astype(np.int64)
+    arr = rng.normal(size=base + int(lengths.sum())).astype(np.float32)
+    order = rng.permutation(40).astype(np.int64) if seed else np.arange(40)[::-1].copy()
+    src_order = np.argsort(offsets, kind="stable").astype(np.int64)
+    expected = np.concatenate([arr[:base]] + [arr[offsets[e]:offsets[e] + lengths[e]] for e in order])
+    cap, stash_starts, stash_at, stash_len = _reorder_plan(offsets, lengths, order, src_order, base,
+                                                           ring_limit)
+    assert cap <= ring_limit
+    _reorder_segments_jit(arr, offsets, lengths, order, src_order, base, np.empty(cap, arr.dtype),
+                          stash_starts, stash_at, np.empty(stash_len, arr.dtype))
+    assert arr.tobytes() == expected.tobytes()
