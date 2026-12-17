@@ -1201,7 +1201,11 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
         logger.info(f"MS2 tolerance set to the MS1 tolerance: {config.args.ppm} ppm")
 
     spectra_to_fit = DIAspectra.ms2scans
-    all_keys = list(spectrumLibrary)
+    # Timeplex's per-channel library keys hold the time channel, which no
+    # library array does; otherwise fit_to_lib2 names each row from the
+    # library's mod_seq and prec_z (137M key tuples were ~13 GB on a full
+    # entrapment library)
+    all_keys = list(spectrumLibrary) if config.args.timeplex else None
 
     # Build fragment index (single unified index for targets + decoys)
     if not config.args.timeplex:

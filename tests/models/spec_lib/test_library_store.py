@@ -980,12 +980,23 @@ class TestKeyIndex:
         assert [i for _, i in store.key_to_idx.items()] == list(range(len(keys)))
 
     def test_iteration_order_is_row_order_with_decoys(self):
-        # fit_to_lib2 takes all_keys = list(library) and uses all_keys' positions
-        # as library indices directly, on the combined target + decoy store
+        # Timeplex's fit_to_lib2 takes all_keys = list(library) and uses its
+        # positions as library indices, on the combined target + decoy store
         from src.models.spec_lib.spec_lib import create_decoy_lib
         store = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
         keys = list(store)
         assert store.resolve_indices(keys) == list(range(len(keys)))
+
+    def test_mod_seq_and_prec_z_rows_are_the_keys(self):
+        # Otherwise fit_to_lib2 names its rows from mod_seq and prec_z at the
+        # library indices, which must give each row's key
+        from src.models.spec_lib.spec_lib import create_decoy_lib
+        store = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
+        idx = np.array([len(store) - 1, 0, 3, 3], dtype=np.uint32)
+        keys = list(store)
+        assert store.mod_seq[idx].tolist() == [keys[i][0] for i in idx]
+        z = store.prec_z[idx].astype(np.float64)
+        assert z.dtype == np.float64 and z.tolist() == [keys[i][1] for i in idx]
 
     def test_collision_verify_scan(self, monkeypatch):
         # Force every hash equal: lookups must still resolve via the verify scan

@@ -2869,7 +2869,7 @@ def fit_to_lib2(dia_spec,
                        dia_int=dia_spectrum[:, 1])
 
     # window_idxs are library indices: the fragment index returns positions in
-    # all_keys, which is list(library)
+    # the library
     ref_passing, ref_flat_rows, ref_flat_cols, ref_flat_vals, ref_flat_offsets, ref_ms1_error, \
         ref_all_coords, ref_all_norm_int, ref_frag_offsets, ref_prec_im, ref_cand_idx, \
         ref_ent_angle, ref_topn, ref_frac = create_entries_direct(
@@ -3073,7 +3073,14 @@ def fit_to_lib2(dia_spec,
     unique_mz, unique_row_offsets = _take_segments_jit(unique_mz, unique_offsets, nz)
     unique_obs, _ = _take_segments_jit(unique_obs, unique_offsets, nz)
 
-    keys = [all_keys[i] for i in lib_idxs]
+    if all_keys is None:
+        seq = library.mod_seq[lib_idxs].tolist()
+        z = library.prec_z[lib_idxs].astype(np.float64)
+    else:
+        # Timeplex: (sequence, charge, time channel), the per-channel library's keys
+        keys = [all_keys[i] for i in lib_idxs]
+        seq = [k[0] for k in keys]
+        z = np.array([k[1] for k in keys], dtype=np.float64)
 
     # Decoy entries have protein info copied from their parent target
     if proteins is not None:
@@ -3086,8 +3093,8 @@ def fit_to_lib2(dia_spec,
         coeff=lib_coefficients[nz],
         spec_id=spec_idx,
         ms1_spec_id=ms1_spec.scan_num,
-        seq=[k[0] for k in keys],
-        z=np.array([k[1] for k in keys], dtype=np.float64),
+        seq=seq,
+        z=z,
         time_channel=(np.array([k[2] for k in keys], dtype=np.float64)
                       if config.args.timeplex else None),
         window_mz=prec_mz,
