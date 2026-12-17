@@ -434,6 +434,35 @@ class TestMakeLibrary:
         assert finished.combined == [] and not (finished.dir / "mbr_library").exists()
 
 
+class TestProcessRunReport:
+    """process_run ends every run, finished or failed, with its report page."""
+
+    def _run(self, monkeypatch, tmp_path, search):
+        written = []
+        monkeypatch.setattr(run_jmod, "_search_run", search)
+        monkeypatch.setattr(run_jmod, "_write_run_config", lambda runState: None)
+        monkeypatch.setattr(run_jmod.run_report, "write_run_report",
+                            lambda runState, finished: written.append((runState.results_folder, finished)))
+        data = tmp_path / "a.mzML"
+        data.write_text("")
+        runState = run_jmod.RunState()
+        runState.file_name = str(data)
+        return runState, written
+
+    def test_a_finished_run(self, monkeypatch, tmp_path):
+        runState, written = self._run(monkeypatch, tmp_path, lambda *args: None)
+        run_jmod.process_run(runState, None, None, None, None, str(tmp_path / "out"), str(tmp_path / "tmp"))
+        assert written == [(runState.results_folder, True)]
+
+    def test_a_failed_run_still_gets_one(self, monkeypatch, tmp_path):
+        def search(*args):
+            raise JModError("stopped")
+        runState, written = self._run(monkeypatch, tmp_path, search)
+        with pytest.raises(JModError, match="stopped"):
+            run_jmod.process_run(runState, None, None, None, None, str(tmp_path / "out"), str(tmp_path / "tmp"))
+        assert written == [(runState.results_folder, False)]
+
+
 class TestCreateResultsFolder:
     def test_unexplained_folder_error_is_raised(self, monkeypatch, tmp_path):
         # A FileNotFoundError that is neither a missing parent nor a long path

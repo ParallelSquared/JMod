@@ -527,12 +527,12 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
     ├── filtered_IDs.parquet
     ├── filtered_precursors.parquet
     ├── Summary.txt
+    ├── report.pdf            (the run's figures, one page)
     ├── first_search/
     │   └── firstSearch.tsv
     ├── channel_fdr/          (with a decoy channel)
     │   ├── channel_features.parquet
-    │   ├── feature_importance.csv
-    │   └── [channel_fdr_plots].png
+    │   └── feature_importance.csv
     ├── outputs/
     │   ├── all_IDs_filtered.parquet
     │   ├── all_precursors.parquet
@@ -541,8 +541,7 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
     │   └── params.txt
     ├── scoring/
     │   ├── plex_set_features.parquet   (two or more channels)
-    │   ├── feature_importance.csv
-    │   └── [scoring_plots].png
+    │   └── feature_importance.csv
     └── debug/                (with --debug)
         └── plots/
             └── [debug_plots].png

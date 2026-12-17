@@ -38,7 +38,7 @@ from src.models.spec_lib import spec_lib
 from src.spectral_fitting import fit_to_lib2, hits_to_arrow, protein_column
 from src.rt_alignment import MZRTfit, MZRTfit_timeplex, aligned_library_im
 from src.utils.misc_functions import datestamped
-from src.utils import temp_dir
+from src.utils import run_report, temp_dir
 import polars as pl
 import pyarrow.parquet as pq
 from src.utils.io.read_output import apex_prior_scales, get_large_prec, get_parquet_schema
@@ -607,7 +607,8 @@ def process_run(runState, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, res
     folder and the fitted values are added to it here.  The results folder
     goes in *results_parent* (see _create_results_folder).  The run's temp
     files go in a folder of its own in *temp_folder*, deleted when the run
-    ends, finished or failed.
+    ends, finished or failed.  Then too its figures are put on its report page,
+    <results folder>/report.pdf (run_report.write_run_report).
     """
     # Every run starts from the same seed, so its results do not depend on its
     # position in the list
@@ -620,11 +621,15 @@ def process_run(runState, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, res
     _write_run_config(runState)
     logger.info(f"Results will be saved to {os.path.abspath(runState.results_folder)}")
     run_temp_folder = temp_dir.run_folder(temp_folder, runState.results_folder)
+    finished = False
     try:
         _search_run(runState, mzml_file, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path,
                     run_temp_folder)
+        finished = True
     finally:
         temp_dir.remove(run_temp_folder)
+        # The run's report page, a failed run's too (whatever it got to plot)
+        run_report.write_run_report(runState, finished=finished)
 
 
 def _search_run(runState, mzml_file, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path,

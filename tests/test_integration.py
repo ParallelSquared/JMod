@@ -229,6 +229,19 @@ class TestJModIntegration:
         assert len(combined) > 0, "The combined table is empty"
         assert set(combined['run_idx']) == {1}
 
+    def test_the_run_report_holds_its_figures(self, pipeline_results):
+        """The run's figures go on its report page and are deleted: none is left
+        outside debug/plots, so a figure made every run without a slot in
+        run_report.LAYOUT fails here."""
+        from src.utils.figures import DEBUG_FOLDER
+        from src.utils.run_report import RUN_REPORT
+        results_folder = pipeline_results['results_folder']
+        assert os.path.getsize(os.path.join(results_folder, RUN_REPORT)) > 0
+        debug = os.path.normpath(os.path.join(results_folder, DEBUG_FOLDER))
+        left = [os.path.join(root, f) for root, _, files in os.walk(results_folder) for f in files
+                if f.endswith('.png') and not os.path.normpath(root).startswith(debug)]
+        assert not left, f"Figures not on the run report: {left}"
+
 
 @pytest.fixture(scope="class")
 def silac_pipeline_results(request):
