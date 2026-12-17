@@ -17,8 +17,6 @@ import sys
 import numpy as np
 import pandas as pd
 import re
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import tqdm
 import src.config as config
@@ -50,6 +48,7 @@ from src.utils.misc_functions import within_tol,moving_average, \
 
 from src.rt_predictor import JmodRTPredictor
 from src.utils.io.read_output import names, dtypes
+from src.utils.figures import save_figure
 
 from src.utils.logger import logger
 
@@ -715,9 +714,9 @@ def empirical_fit(output_df, results_folder=None):
         plt.scatter(f.anchor_x, f.anchor_y, color="red", s=8, edgecolor="none")
         plt.title(str(feature_percentile))
         if results_folder is not None:
-            plt.savefig(results_folder + f"/first_search/Percentile_{feature_percentile}.png",
-                        dpi=600, bbox_inches="tight")
-        plt.close()
+            save_figure(results_folder + f"/first_search/Percentile_{feature_percentile}.png")
+        else:
+            plt.close()
 
         first_rt_diffs = f(output_df.lib_rt) - output_df.rt
 
@@ -1250,8 +1249,7 @@ def plot_im_prediction(obs_im, pred_im, results_folder=None, label="JRIF"):
                  f"median |error| {np.median(np.abs(obs - pred)):.4f})")
     ax.legend()
     fig.tight_layout()
-    fig.savefig(results_folder + "/first_search/IMfit.png", dpi=600, bbox_inches="tight")
-    plt.close(fig)
+    save_figure(results_folder + "/first_search/IMfit.png", fig)
 
 
 def plot_im_error_mixture(im_error, results_folder=None, grid_delta=0.00127,
@@ -1302,9 +1300,7 @@ def plot_im_error_mixture(im_error, results_folder=None, grid_delta=0.00127,
     plt.ylabel("density")
     plt.title(title)
     plt.tight_layout()
-    plt.savefig(results_folder + "/first_search/" + filename,
-                dpi=600, bbox_inches="tight")
-    plt.close()
+    save_figure(results_folder + "/first_search/" + filename)
 
 
 def plot_im_error_vs_intensity(frag_mobility_lists, frag_intensity_lists,
@@ -1385,9 +1381,7 @@ def plot_im_error_vs_intensity(frag_mobility_lists, frag_intensity_lists,
     ax.set_title(f"IM error vs fragment intensity (n={devs.size})")
     ax.legend(loc="upper right", fontsize=8)
     fig.tight_layout()
-    fig.savefig(results_folder + "/first_search/im_error_vs_intensity.png",
-                dpi=600, bbox_inches="tight")
-    plt.close(fig)
+    save_figure(results_folder + "/first_search/im_error_vs_intensity.png", fig)
 
 
 def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
@@ -1433,9 +1427,7 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     ax.set_title(f"IM alignment (n={lib.size})")
     ax.legend()
     fig.tight_layout()
-    fig.savefig(results_folder + "/first_search/IMfit.png",
-                dpi=600, bbox_inches="tight")
-    plt.close(fig)
+    save_figure(results_folder + "/first_search/IMfit.png", fig)
 
     # Panel 2: residuals vs library IM, with the tolerance band -- the analogue of
     # RtResidual.png.  Structure here (a trend rather than a flat band) is what
@@ -1459,9 +1451,7 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     ax.set_title("IM alignment residuals vs library 1/K0")
     ax.legend()
     fig.tight_layout()
-    fig.savefig(results_folder + "/first_search/IMresidual.png",
-                dpi=600, bbox_inches="tight")
-    plt.close(fig)
+    save_figure(results_folder + "/first_search/IMresidual.png", fig)
 
     # Panel 3: residuals after alignment, with the Laplace + uniform mixture.
     # The residuals are a sharp core (correctly aligned PSMs) on a flat background
@@ -1518,9 +1508,7 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     ax.set_title("IM alignment residuals")
     ax.legend()
     fig.tight_layout()
-    fig.savefig(results_folder + "/first_search/IMdiff.png",
-                dpi=600, bbox_inches="tight")
-    plt.close(fig)
+    save_figure(results_folder + "/first_search/IMdiff.png", fig)
 
 
 def plot_rt_residuals_mixture(residuals,
@@ -1592,19 +1580,9 @@ def plot_rt_residuals_mixture(residuals,
 
     if results_folder is not None:
         if feat == "_empirical_final":
-            plt.savefig(
-            results_folder + f"/first_search/rt_residuals{feat}.png",
-            dpi=600,
-            bbox_inches="tight",
-            )
-            plt.close()
+            save_figure(results_folder + f"/first_search/rt_residuals{feat}.png")
         else:
-            plt.savefig(
-                results_folder + f"/first_search/rt_residuals_p{feat}.png",
-                dpi=600,
-                bbox_inches="tight",
-            )
-            plt.close()
+            save_figure(results_folder + f"/first_search/rt_residuals_p{feat}.png")
 
     else:
         plt.close()
@@ -1659,8 +1637,7 @@ def alignment_plots(filtered_output,
         plt.ylabel("Observed RT")
         # plt.show()
         if results_folder is not None:
-            plt.savefig(results_folder+"/first_search/OriginalRTfit.png",dpi=600,bbox_inches="tight")
-            plt.close()
+            save_figure(results_folder+"/first_search/OriginalRTfit.png")
         
         
         ##plot RT alignment
@@ -1672,8 +1649,7 @@ def alignment_plots(filtered_output,
         plt.ylabel("Observed RT")
         # plt.show()
         if results_folder is not None:
-            plt.savefig(results_folder+"/first_search/RTfit.png",dpi=600,bbox_inches="tight")
-            plt.close()
+            save_figure(results_folder+"/first_search/RTfit.png")
         
         
         plt.subplots()
@@ -1693,8 +1669,7 @@ def alignment_plots(filtered_output,
         plt.ylabel("RT Residuals")
         # plt.show()
         if results_folder is not None:
-            plt.savefig(results_folder+"/first_search/RtResidual.png",dpi=600,bbox_inches="tight")
-            plt.close()
+            save_figure(results_folder+"/first_search/RtResidual.png")
         
         
         plt.subplots()
@@ -1709,8 +1684,7 @@ def alignment_plots(filtered_output,
         plt.legend()
         # plt.show()
         if results_folder is not None:
-            plt.savefig(results_folder+"/first_search/RTdiff.png",dpi=600,bbox_inches="tight")
-            plt.close()
+            save_figure(results_folder+"/first_search/RTdiff.png")
         
 
         ##plot mz rt alignment
@@ -1722,8 +1696,7 @@ def alignment_plots(filtered_output,
         plt.ylabel("m/z difference (relative)")
         # plt.show()
         if results_folder is not None:
-            plt.savefig(results_folder+"/first_search/MZrtfit.png",dpi=600,bbox_inches="tight")
-            plt.close()
+            save_figure(results_folder+"/first_search/MZrtfit.png")
         
 
         ##plot mz alignment
@@ -1735,8 +1708,7 @@ def alignment_plots(filtered_output,
         plt.ylabel("m/z difference (relative)")
         # plt.show()
         if results_folder is not None:
-            plt.savefig(results_folder+"/first_search/MZfit.png",dpi=600,bbox_inches="tight")
-            plt.close()
+            save_figure(results_folder+"/first_search/MZfit.png")
         
         
         
@@ -1754,8 +1726,7 @@ def alignment_plots(filtered_output,
         plt.legend()
         # plt.show()
         if results_folder is not None:
-            plt.savefig(results_folder+"/first_search/MZdiff.png",dpi=600,bbox_inches="tight")
-            plt.close()
+            save_figure(results_folder+"/first_search/MZdiff.png")
     
     
         plt.close("all")
@@ -1765,7 +1736,6 @@ def alignment_plots(filtered_output,
 def cdf_plots(emp_data,emp_p,percentile,boundary,pred_data=None,pred_p=None,results_folder=None):  
         ### Plot the CDFs with elbow points
         
-        plt.subplots()
         plt.figure(figsize=(8, 5))
         plt.plot(emp_data, emp_p, label="Original CDF", linestyle='-')
         
@@ -1800,9 +1770,9 @@ def cdf_plots(emp_data,emp_p,percentile,boundary,pred_data=None,pred_p=None,resu
         plt.legend()
         plt.title("Finding an optimal RT library")
         if results_folder is not None:
-            plt.savefig(results_folder+"/first_search/RTelbows.png",dpi=600,bbox_inches="tight")
-        
-        plt.close()
+            save_figure(results_folder+"/first_search/RTelbows.png")
+        else:
+            plt.close()
         
         plt.close("all")
 
@@ -2439,7 +2409,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         plt.xlabel("Library RT")
         plt.ylabel("Observed RT")
         # plt.show()
-        plt.savefig(results_folder+"/OriginalRTfit.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/OriginalRTfit.png")
         
         
         ##plot RT alignment
@@ -2450,7 +2420,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         plt.xlabel("Updated Library RT")
         plt.ylabel("Observed RT")
         # plt.show()
-        plt.savefig(results_folder+"/RTfit.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/RTfit.png")
         
         
         plt.subplots()
@@ -2469,7 +2439,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         plt.xlabel("Updated Library RT")
         plt.ylabel("RT Residuals")
         # plt.show()
-        plt.savefig(results_folder+"/RtResidual.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/RtResidual.png")
         
         
         plt.subplots()
@@ -2483,7 +2453,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         plt.ylabel("Frequency")
         plt.legend()
         # plt.show()
-        plt.savefig(results_folder+"/RTdiff.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/RTdiff.png")
         
         
         
@@ -2491,7 +2461,6 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         
         ### Plot the CDFs with elbow points
         
-        plt.subplots()
         plt.figure(figsize=(8, 5))
         plt.plot(emp_data, emp_p, label="Original CDF", linestyle='-')
         
@@ -2524,7 +2493,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         plt.ylabel("Cumulative Probability")
         plt.legend()
         plt.title("Finding an optimal RT library")
-        plt.savefig(results_folder+"/RTelbows.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/RTelbows.png")
         
         
         ##plot mz rt alignment
@@ -2535,7 +2504,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         plt.xlabel("Updated RT")
         plt.ylabel("m/z difference (relative)")
         # plt.show()
-        plt.savefig(results_folder+"/MZrtfit.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/MZrtfit.png")
         
         
 
@@ -2547,7 +2516,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         plt.xlabel("m/z")
         plt.ylabel("m/z difference (relative)")
         # plt.show()
-        plt.savefig(results_folder+"/MZfit.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/MZfit.png")
         
         
         
@@ -2563,7 +2532,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         plt.xlabel("m/z difference (relative)")
         plt.ylabel("Frequency")
         # plt.show()
-        plt.savefig(results_folder+"/MZdiff.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/MZdiff.png")
     
     plt.close("all")
     # """
@@ -2721,7 +2690,7 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
     plt.ylabel("Observed RT")
     # plt.show()
     if results_folder is not None:
-        plt.savefig(results_folder+"/OriginalRTfit.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/OriginalRTfit.png")
         
     ### want this later
     plt.subplots()
@@ -2736,7 +2705,7 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
     plt.xlabel("Updated Library RT")
     plt.ylabel("Observed RT")
     if results_folder is not None:
-        plt.savefig(results_folder+"/RTfit.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/RTfit.png")
     
     plt.subplots()
     for idx in range(n_timeplex):
@@ -2750,7 +2719,7 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
     plt.ylabel("Frequency") 
     # plt.show()
     if results_folder is not None:
-        plt.savefig(results_folder+"/RTdiff.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/RTdiff.png")
     
     
     plt.subplots()
@@ -2769,7 +2738,7 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
     plt.xlabel("RT difference")
     plt.ylabel("Frequency") 
     if results_folder is not None:
-        plt.savefig(results_folder+"/Rterrors.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/Rterrors.png")
     
     
     plt.subplots()
@@ -2778,7 +2747,7 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
     plt.plot(np.linspace(-5,5,100),gaussian(np.linspace(-5,5,100), rt_amplitude, rt_mean, rt_stddev),label="Updated RT fit")
     plt.legend()
     plt.xlabel("RT alignment errors")
-    plt.savefig(results_folder+"/RtAlignmentErrors.png",dpi=600,bbox_inches="tight")
+    save_figure(results_folder+"/RtAlignmentErrors.png")
     # plt.show()
     
     fig, ax = plt.subplots(nrows = n_timeplex, figsize=(7.2, 3.6*n_timeplex))        
@@ -2795,11 +2764,10 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
     # plt.ylabel("RT Residuals")
     # plt.show()
     if results_folder is not None:
-        plt.savefig(results_folder+"/RtResidual.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/RtResidual.png")
     
     
     # Plot the CDFs with elbow points
-    plt.subplots()
     plt.figure(figsize=(8, 5))
     plt.plot(emp_data, emp_p, label="Original CDF", linestyle='-')
     plt.plot(pred_data, pred_p, label="Finetuned CDF", linestyle='-')
@@ -2830,7 +2798,7 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
     plt.legend()
     plt.title("Finding an optimal RT library")
     if results_folder is not None:
-        plt.savefig(results_folder+"/RTelbows.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/RTelbows.png")
     
     
     
@@ -2842,7 +2810,7 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
     plt.xlabel("Updated RT")
     plt.ylabel("m/z difference (relative)")
     # plt.show()
-    plt.savefig(results_folder+"/MZrtfit.png",dpi=600,bbox_inches="tight")
+    save_figure(results_folder+"/MZrtfit.png")
     
     ##plot mz alignment
     plt.subplots()
@@ -2853,7 +2821,7 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
     plt.ylabel("m/z difference (relative)")
     # plt.show()
     if results_folder is not None:
-        plt.savefig(results_folder+"/MZfit.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/MZfit.png")
     
     
     ## plot mz alignment
@@ -2869,7 +2837,7 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
     plt.ylabel("Frequency")
     # plt.show()
     if results_folder is not None:
-        plt.savefig(results_folder+"/MZdiff.png",dpi=600,bbox_inches="tight")
+        save_figure(results_folder+"/MZdiff.png")
 """
 
 def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,results_folder=None,ms2=False):
@@ -3387,8 +3355,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("Library RT")
         plt.ylabel("Observed RT")
         # plt.show()
-        plt.savefig(results_folder+"/first_search/OriginalRTfit.png",dpi=600,bbox_inches="tight")
-        plt.close()
+        save_figure(results_folder+"/first_search/OriginalRTfit.png")
             
         ### want this later
         plt.subplots()
@@ -3402,8 +3369,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.legend(markerscale=10)
         plt.xlabel("Updated Library RT")
         plt.ylabel("Observed RT")
-        plt.savefig(results_folder+"/first_search/RTfit.png",dpi=600,bbox_inches="tight")
-        plt.close()
+        save_figure(results_folder+"/first_search/RTfit.png")
         
         plt.subplots()
         for idx in range(n_timeplex):
@@ -3416,8 +3382,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("RT difference")
         plt.ylabel("Frequency") 
         # plt.show()
-        plt.savefig(results_folder+"/first_search/RTdiff.png",dpi=600,bbox_inches="tight")
-        plt.close()
+        save_figure(results_folder+"/first_search/RTdiff.png")
         
         
         plt.subplots()
@@ -3435,8 +3400,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.legend()  
         plt.xlabel("RT difference")
         plt.ylabel("Frequency") 
-        plt.savefig(results_folder+"/first_search/Rterrors.png",dpi=600,bbox_inches="tight")
-        plt.close()
+        save_figure(results_folder+"/first_search/Rterrors.png")
         
         
         plt.subplots()
@@ -3445,8 +3409,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.plot(np.linspace(-5,5,100),gaussian(np.linspace(-5,5,100), rt_amplitude, rt_mean, rt_stddev),label="Updated RT fit")
         plt.legend()
         plt.xlabel("RT alignment errors")
-        plt.savefig(results_folder+"/first_search/RtAlignmentErrors.png",dpi=600,bbox_inches="tight")
-        plt.close()
+        save_figure(results_folder+"/first_search/RtAlignmentErrors.png")
         # plt.show()
         
         fig, ax = plt.subplots(nrows = n_timeplex, figsize=(7.2, 3.6*n_timeplex))        
@@ -3462,12 +3425,10 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("Updated Library RT")
         # plt.ylabel("RT Residuals")
         # plt.show()
-        plt.savefig(results_folder+"/first_search/RtResidual.png",dpi=600,bbox_inches="tight")
-        plt.close()
+        save_figure(results_folder+"/first_search/RtResidual.png")
         
         
         # Plot the CDFs with elbow points
-        plt.subplots()
         plt.figure(figsize=(8, 5))
         plt.plot(emp_data, emp_p, label="Original CDF", linestyle='-')
         plt.plot(pred_data, pred_p, label="Finetuned CDF", linestyle='-')
@@ -3497,8 +3458,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.ylabel("Cumulative Probability")
         plt.legend()
         plt.title("Finding an optimal RT library")
-        plt.savefig(results_folder+"/first_search/RTelbows.png",dpi=600,bbox_inches="tight")
-        plt.close()
+        save_figure(results_folder+"/first_search/RTelbows.png")
         
         
         
@@ -3510,8 +3470,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("Updated RT")
         plt.ylabel("m/z difference (relative)")
         # plt.show()
-        plt.savefig(results_folder+"/first_search/MZrtfit.png",dpi=600,bbox_inches="tight")
-        plt.close()
+        save_figure(results_folder+"/first_search/MZrtfit.png")
         
         ##plot mz alignment
         plt.subplots()
@@ -3521,8 +3480,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("m/z")
         plt.ylabel("m/z difference (relative)")
         # plt.show()
-        plt.savefig(results_folder+"/first_search/MZfit.png",dpi=600,bbox_inches="tight")
-        plt.close()
+        save_figure(results_folder+"/first_search/MZfit.png")
         
         
         ## plot mz alignment
@@ -3537,8 +3495,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("m/z difference (relative)")
         plt.ylabel("Frequency")
         # plt.show()
-        plt.savefig(results_folder+"/first_search/MZdiff.png",dpi=600,bbox_inches="tight")
-        plt.close()
+        save_figure(results_folder+"/first_search/MZdiff.png")
 
         plt.close("all")
     

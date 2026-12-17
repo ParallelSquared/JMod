@@ -7,16 +7,14 @@ decoy channel set apart.
 """
 import os
 
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.colors import to_rgb
 import numpy as np
 import polars as pl
 
 from src.fdr.report import plot_feature_importance
+from src.utils.figures import channel_colors, save_figure
 from src.utils.logger import logger
-
-DPI = 120
 
 
 def _by_channel(features, column):
@@ -33,24 +31,14 @@ def _by_channel(features, column):
 
 
 def _styles(groups):
-    """The real channels on one colour ramp, the decoy channel a dashed black line,
-    so "the real channels together, the decoy apart" reads without the legend."""
+    """The real channels in the channel colours (figures.channel_colors, as in
+    the experiment's plots), the decoy channel a dashed black line, so "the
+    real channels together, the decoy apart" reads without the legend."""
     real = [g for g in groups if not g[1]]
-    ramp = plt.get_cmap("viridis")(np.linspace(0.05, 0.85, max(len(real), 1)))
-    colours = iter(ramp)
+    colours = iter(channel_colors(len(real)))
     return [dict(color="black", linestyle="--", linewidth=2.0) if decoy
             else dict(color=next(colours), linestyle="-", linewidth=1.4)
             for _, decoy, _, _ in groups]
-
-
-def _save(fig, path):
-    try:
-        fig.savefig(path, dpi=DPI)
-    except OSError as error:
-        # e.g. the file is open in a viewer on Windows
-        logger.warning(f"Channel FDR: could not write {path} ({error})")
-    finally:
-        plt.close(fig)
 
 
 IDS_PLOT = "ids_vs_channel_qvalue.png"
@@ -84,7 +72,7 @@ def plot_ids_vs_channel_qvalue(features, folder, fdr_threshold=0.01):
     ax.legend(fontsize=8, loc="lower right")       # the curves start high: that corner is empty
     fig.suptitle("IDs vs Channel_Qvalue")
     fig.tight_layout()
-    _save(fig, os.path.join(folder, IDS_PLOT))
+    save_figure(os.path.join(folder, IDS_PLOT), fig)
 
 
 def _has_channel_qvalues(features):
@@ -100,12 +88,12 @@ def retained_counts(features, fdr_threshold):
 
 def _lighter(colour, amount=0.55):
     """*colour* mixed towards white by *amount*."""
-    return tuple(c + (1 - c) * amount for c in colour[:3])
+    return tuple(c + (1 - c) * amount for c in to_rgb(colour))
 
 
 def _is_dark(colour):
     """Whether white text reads on *colour* (by its luma); else black."""
-    r, g, b = colour[:3]
+    r, g, b = to_rgb(colour)
     return 0.299 * r + 0.587 * g + 0.114 * b < 0.6
 
 
@@ -133,7 +121,7 @@ def plot_ids_retained(features, folder, fdr_threshold=0.01):
     ax.legend(fontsize=8, loc="upper right", ncol=2)
     fig.suptitle(f"IDs retained at Channel_Qvalue <= {fdr_threshold:g}")
     fig.tight_layout()
-    _save(fig, os.path.join(folder, RETAINED_PLOT))
+    save_figure(os.path.join(folder, RETAINED_PLOT), fig)
 
 
 SCORE_PLOT = "channel_score_by_channel.png"
@@ -214,7 +202,7 @@ def plot_channel_scores(features, folder, fdr_threshold=0.01):
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=8, frameon=False)
     fig.suptitle("ChannelScore", fontsize=11)
     fig.tight_layout(rect=(0, 0.06, 1, 1))
-    _save(fig, os.path.join(folder, SCORE_PLOT))
+    save_figure(os.path.join(folder, SCORE_PLOT), fig)
 
 
 def plot_channel_fdr(features, folder, importance=None, fdr_threshold=0.01):

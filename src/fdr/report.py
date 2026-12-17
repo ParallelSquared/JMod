@@ -24,12 +24,11 @@ the same files (write_scoring_report).
 
 import os
 
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 
+from src.utils.figures import save_figure
 from src.utils.logger import logger
 
 FOLDER = "scoring"
@@ -45,7 +44,6 @@ N_PLOTTED_FEATURES = 30
 # (model.feature_importance's table)
 IMPORTANCE_COLUMN = "share_of_gain"
 IMPORTANCE_SPREAD_COLUMN = "share_of_gain_sd"
-IMPORTANCE_DPI = 120
 
 
 def write_scoring_report(table, importance, folder, fdr_threshold, unit):
@@ -93,7 +91,7 @@ def plot_ids_vs_qvalue(table, folder, fdr_threshold=0.01, unit="plex set"):
     ax.legend(fontsize=8, loc="lower right")
     ax.set_title(f"{unit.capitalize()}s vs Qvalue")
     fig.tight_layout()
-    _save(fig, os.path.join(folder, IDS_PLOT))
+    save_figure(os.path.join(folder, IDS_PLOT), fig)
 
 
 def plot_score(table, folder, bins=50, unit="plex set"):
@@ -108,15 +106,13 @@ def plot_score(table, folder, bins=50, unit="plex set"):
     ax.set_ylabel(f"{unit.capitalize()}s")
     ax.legend()
     fig.tight_layout()
-    _save(fig, os.path.join(folder, SCORE_PLOT))
+    save_figure(os.path.join(folder, SCORE_PLOT), fig)
 
 
 # plot_feature_distributions: each panel's x range is this percentile range
 # over every group, so a long tail does not squeeze the rest
 _DISTRIBUTION_CLIP = (0.5, 99.5)
 _DISTRIBUTION_COLUMNS = 6
-# A 30-panel figure is about 20 x 14 inches: 300 dpi would be 6000 pixels wide
-_DISTRIBUTION_DPI = 110
 # Each group's colour and line style: the IDs, the other targets, the decoys
 _GROUP_STYLES = {"IDs": ("#1baf7a", "-"), "non-ID targets": ("#2a78d6", "--"), "decoys": ("#eb6834", "-")}
 
@@ -202,7 +198,7 @@ def plot_feature_distributions(table, importance, folder, fdr_threshold=0.01, n=
     axes[0].legend(fontsize=7, frameon=False, loc="upper left")
     fig.suptitle(f"Top {unit} features: ECDFs ({ids_label}; x: {clip})", y=1.0)
     fig.tight_layout()
-    _save(fig, os.path.join(folder, ECDF_PLOT), dpi=_DISTRIBUTION_DPI)
+    save_figure(os.path.join(folder, ECDF_PLOT), fig)
 
     fig, axes = _feature_grid(len(top))
     for rank, (ax, feature) in enumerate(zip(axes, top), start=1):
@@ -216,7 +212,7 @@ def plot_feature_distributions(table, importance, folder, fdr_threshold=0.01, n=
     axes[0].legend(fontsize=7, frameon=False)
     fig.suptitle(f"Top {unit} features: density ({ids_label}; clipped to {clip})", y=1.0)
     fig.tight_layout()
-    _save(fig, os.path.join(folder, HIST_PLOT), dpi=_DISTRIBUTION_DPI)
+    save_figure(os.path.join(folder, HIST_PLOT), fig)
 
 
 IMPORTANCE_PLOT = "feature_importance.png"
@@ -240,15 +236,5 @@ def plot_feature_importance(importance, folder, top=TOP_FEATURES):
     ax.set_xlabel("Share of gain, mean +/- SD over the CV folds")
     fig.tight_layout()
     path = os.path.join(folder, IMPORTANCE_PLOT)
-    _save(fig, path, dpi=IMPORTANCE_DPI)
+    save_figure(path, fig)
     return path
-
-
-def _save(fig, path, dpi=300):
-    try:
-        fig.savefig(path, dpi=dpi)
-    except OSError as error:
-        # e.g. the file is open in a viewer on Windows
-        logger.warning(f"Scoring: could not write {path} ({error})")
-    finally:
-        plt.close(fig)

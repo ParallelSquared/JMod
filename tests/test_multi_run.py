@@ -137,10 +137,10 @@ class TestProteinsLostToGlobalQ:
                            "Protein_Qvalue": [0.001] * len(rows),
                            "Protein_Global_Qvalue": [0.5 if p != "P3" else 0.001 for p in protein]})
         units = _Units(df, [1, 2])
-        with patch("src.multi_run._save") as save:
+        with patch("src.multi_run.save_figure") as save:
             plot_lost_to_global_q(proteins_per_run(df, units, 0.01), _PROTEIN_LEVEL, units, 0.01, "out",
                                   precursors_per_protein(df, 0.01))
-        ax = save.call_args.args[0].axes[0]
+        ax = save.call_args.args[1].axes[0]
         # One stack per precursor count, each over the columns for 1 and 2 runs
         assert [[bar.get_height() for bar in stack] for stack in ax.containers] == [
             [0, 1], [0, 0], [0, 0], [1, 0]]
@@ -155,9 +155,9 @@ class TestProteinsLostToGlobalQ:
                            "plex_Area": [8.0, 4.0], "Qvalue": [0.001] * 2,
                            "Channel_Qvalue": [0.001, 0.5], "Global_Qvalue": [0.5] * 2})
         units = _Units(df, [1])
-        with patch("src.multi_run._save") as save:
+        with patch("src.multi_run.save_figure") as save:
             plot_lost_to_global_q(precursors_per_run(df, units, 0.01), _PRECURSOR_LEVEL, units, 0.01, "out")
-        ax = save.call_args.args[0].axes[0]
+        ax = save.call_args.args[1].axes[0]
         assert [bar.get_height() for bar in ax.containers[0]] == [0, 1]
         assert "Qvalue < 0.01" in ax.get_xlabel()
 
@@ -174,9 +174,9 @@ def _two_run_ids(**columns):
 
 def _panel_titles_of(plot, df):
     units = _Units(df, [1, 2])
-    with patch("src.multi_run._save") as save:
+    with patch("src.multi_run.save_figure") as save:
         plot(precursors_per_run(df, units, 0.01), units, 0.01, "out")
-    return [ax.get_title() for ax in save.call_args.args[0].axes if ax.get_title()]
+    return [ax.get_title() for ax in save.call_args.args[1].axes if ax.get_title()]
 
 
 class TestIntensityPlotsSayWhichIds:

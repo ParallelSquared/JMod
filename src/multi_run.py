@@ -17,7 +17,6 @@ import os
 from typing import NamedTuple
 
 import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Patch
@@ -31,6 +30,8 @@ from src.fdr.model import target_decoy_qvalues
 from src.utils.logger import logger
 from src.utils.parse_peptides import untag_sequences
 from src.utils.errors import JModError
+from src.utils.figures import (BLUE, BLUE_RAMP, DARK_BLUE, GRID_COLOR, LIGHT_BLUE, MUTED_COLOR, ORANGE,
+                               SURFACE_COLOR, TEXT_COLOR, channel_colors, save_figure)
 from src.utils.misc_functions import datestamped
 
 # The first pass's IDs that go into the match-between-runs library are those
@@ -39,24 +40,6 @@ from src.utils.misc_functions import datestamped
 
 # A run is aligned to the reference only if they share at least this many precursors
 _MIN_SHARED_FOR_ALIGNMENT = 20
-
-# Chart colours, from a validated palette: blue and orange categorical slots,
-# a lighter blue for the second part of a stack, the blue sequential ramp for
-# the heatmap, and recessive greys for text, reference lines and gridlines
-_BLUE = "#2a78d6"
-_LIGHT_BLUE = "#9ec5f4"
-_DARK_BLUE = "#184f95"
-_ORANGE = "#eb6834"
-_BLUE_RAMP = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"]
-_TEXT_COLOR = "#0b0b0b"
-_MUTED_COLOR = "#52514e"
-_GRID_COLOR = "#e4e3df"
-_SURFACE_COLOR = "#ffffff"
-# One colour per channel of a run, in this fixed order: the palette's eight
-# categorical slots and a ninth, purple, validated with them (adjacent pairs,
-# light surface).  More channels than this fall back to _BLUE for all
-_CHANNEL_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4",
-                   "#008300", "#4a3aa7", "#e34948", "#9b4dca"]
 
 
 class _Level(NamedTuple):
@@ -103,7 +86,7 @@ _ID_LEVELS = [("qvalue_pass", "dark"), ("retained", "full"), (None, "light")]
 
 # The proteins' plot_lost_to_global_q stacks each column by 1, 2, 3 and this
 # many or more precursors, light to dark
-_PRECURSOR_STACK_COLORS = [_BLUE_RAMP[1], _BLUE_RAMP[2], _BLUE_RAMP[4], _BLUE_RAMP[6]]
+_PRECURSOR_STACK_COLORS = [BLUE_RAMP[1], BLUE_RAMP[2], BLUE_RAMP[4], BLUE_RAMP[6]]
 
 
 def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_threshold):
@@ -375,8 +358,7 @@ class _Units:
 
         # The colour of each channel of a run, by its innermost channel
         innermost = sorted({ch[-1] for ch in self.channels}) if self.columns else [None]
-        colors = _CHANNEL_COLORS if len(innermost) <= len(_CHANNEL_COLORS) else [_BLUE] * len(innermost)
-        self.inner_colors = dict(zip(innermost, colors))
+        self.inner_colors = dict(zip(innermost, channel_colors(len(innermost))))
         self.channel_colors = [self.inner_colors[ch[-1] if ch else None] for ch in self.channels]
         self.colors = self.channel_colors * len(run_idxs)
 
@@ -559,19 +541,19 @@ def plot_ids_per_run(per_run, level, units, fdr_threshold, results_dir):
         ax.bar(x, counts[at_rank, np.arange(units.n_units)], width=width,
                color=[_shade(units.colors[u], levels[i].shade) for u, i in enumerate(at_rank)],
                # A thin surface-coloured edge keeps the levels and neighbouring columns apart
-               edgecolor=_SURFACE_COLOR, linewidth=0.8)
+               edgecolor=SURFACE_COLOR, linewidth=0.8)
     if not units.columns:
         _label_columns(ax, x, counts.max(axis=0), "{:,}")
     _style_axes(ax, units.run_idxs)
     _unit_axis(ax, units, x)
     ax.yaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.set_ylabel(f"{noun}s", color=_MUTED_COLOR)
-    ax.set_title(f"{noun}s Per Run", loc="center", color=_TEXT_COLOR)
+    ax.set_ylabel(f"{noun}s", color=MUTED_COLOR)
+    ax.set_title(f"{noun}s Per Run", loc="center", color=TEXT_COLOR)
     # The levels' shades, shown in the channels' first colour
-    level_handles = [Patch(facecolor=_shade(units.channel_colors[0], lvl.shade), edgecolor=_SURFACE_COLOR,
+    level_handles = [Patch(facecolor=_shade(units.channel_colors[0], lvl.shade), edgecolor=SURFACE_COLOR,
                            linewidth=0.8, label=f"{lvl.label} < {fdr_threshold:g}") for lvl in levels]
     _legend(ax, below=True, handles=level_handles)
-    _save(fig, results_dir, level.ids_file)
+    save_figure(os.path.join(results_dir, level.ids_file), fig)
 
 
 def plot_summed_intensity_per_run(precursors, units, results_dir):
@@ -583,15 +565,15 @@ def plot_summed_intensity_per_run(precursors, units, results_dir):
 
     fig, ax = plt.subplots(figsize=(_figure_width(units.n_units), 4))
     x, width = _unit_positions(fig, units)
-    ax.bar(x, log2_summed, width=width, color=units.colors, edgecolor=_SURFACE_COLOR, linewidth=0.8)
+    ax.bar(x, log2_summed, width=width, color=units.colors, edgecolor=SURFACE_COLOR, linewidth=0.8)
     _label_columns(ax, x, log2_summed, "{:.1f}", vertical=bool(units.columns))
     _style_axes(ax, units.run_idxs)
     _unit_axis(ax, units, x)
     if log2_summed.max() > 0:
         ax.set_ylim(top=log2_summed.max() * 1.1)  # room above the column labels
-    ax.set_ylabel("log2 sum plex_Area", color=_MUTED_COLOR)
-    ax.set_title("Summed intensity per run", loc="center", color=_TEXT_COLOR)
-    _save(fig, results_dir, "10_summed_intensity_per_run.png")
+    ax.set_ylabel("log2 sum plex_Area", color=MUTED_COLOR)
+    ax.set_title("Summed intensity per run", loc="center", color=TEXT_COLOR)
+    save_figure(os.path.join(results_dir, "10_summed_intensity_per_run.png"), fig)
 
 
 def _id_panels(precursors, units, fdr_threshold):
@@ -607,9 +589,9 @@ def _id_panels(precursors, units, fdr_threshold):
 
 def _panel_titles(fig, axes, title, panels):
     """*title* over the figure, and over each panel which IDs it shows."""
-    fig.suptitle(title, color=_TEXT_COLOR)
+    fig.suptitle(title, color=TEXT_COLOR)
     for ax, (ids_label, _) in zip(axes, panels):
-        ax.set_title(ids_label, loc="center", fontsize=9, color=_MUTED_COLOR)
+        ax.set_title(ids_label, loc="center", fontsize=9, color=MUTED_COLOR)
 
 
 def plot_intensity_per_run(precursors, units, fdr_threshold, results_dir):
@@ -641,9 +623,9 @@ def plot_intensity_per_run(precursors, units, fdr_threshold, results_dir):
             boxes["medians"][u].set_color(_shade(color, "dark"))
         _style_axes(ax, units.run_idxs, zero_baseline=False)
         _unit_axis(ax, units, x)
-    axes[0].set_ylabel("log2 plex_Area", color=_MUTED_COLOR)
+    axes[0].set_ylabel("log2 plex_Area", color=MUTED_COLOR)
     _panel_titles(fig, axes, "Intensity per run", panels)
-    _save(fig, results_dir, "05_intensity_per_run.png")
+    save_figure(os.path.join(results_dir, "05_intensity_per_run.png"), fig)
 
 
 def plot_lost_to_global_q(per_run, level, units, fdr_threshold, results_dir, n_precursors=None):
@@ -660,7 +642,7 @@ def plot_lost_to_global_q(per_run, level, units, fdr_threshold, results_dir, n_p
     )
     lost = per_key.filter(~pl.col("retained"))
     if n_precursors is None:
-        stacks = [(None, lost, _BLUE)]
+        stacks = [(None, lost, BLUE)]
     else:
         lost = lost.join(n_precursors, on=level.key, how="left")
         n_stacks = len(_PRECURSOR_STACK_COLORS)
@@ -676,7 +658,7 @@ def plot_lost_to_global_q(per_run, level, units, fdr_threshold, results_dir, n_p
         by_n_units = dict(part.group_by("n_units").len().iter_rows())
         stack_counts = np.array([by_n_units.get(n, 0) for n in x])
         ax.bar(x, stack_counts, bottom=counts, width=_bar_width(fig, units.n_units), color=color,
-               edgecolor=_SURFACE_COLOR, linewidth=0.8, label=label)
+               edgecolor=SURFACE_COLOR, linewidth=0.8, label=label)
         counts += stack_counts
     _label_columns(ax, x, counts, "{:,}")
     if n_precursors is not None:
@@ -685,14 +667,14 @@ def plot_lost_to_global_q(per_run, level, units, fdr_threshold, results_dir, n_p
     ax.yaxis.set_major_locator(MaxNLocator(integer=True))
     if not counts.any():
         ax.set_ylim(0, 1)
-        ax.text(0.5, 0.5, "None", transform=ax.transAxes, ha="center", va="center", color=_MUTED_COLOR)
+        ax.text(0.5, 0.5, "None", transform=ax.transAxes, ha="center", va="center", color=MUTED_COLOR)
     ax.set_xlabel(f"Number of {units.plural.title()} with {level.run_q} < {fdr_threshold:g}",
-                  color=_MUTED_COLOR)
-    ax.set_ylabel(f"{level.noun.capitalize()}s", color=_MUTED_COLOR)
+                  color=MUTED_COLOR)
+    ax.set_ylabel(f"{level.noun.capitalize()}s", color=MUTED_COLOR)
     ax.set_title(f"{level.noun.capitalize()}s failing {level.global_q} < {fdr_threshold:g}: "
                  f"{lost.height:,} of {per_key.height:,}",
-                 loc="center", color=_TEXT_COLOR)
-    _save(fig, results_dir, level.lost_file)
+                 loc="center", color=TEXT_COLOR)
+    save_figure(os.path.join(results_dir, level.lost_file), fig)
 
 
 def plot_best_score_run(global_qs, level, units, results_dir):
@@ -710,24 +692,24 @@ def plot_best_score_run(global_qs, level, units, results_dir):
 
     fig, axes = plt.subplots(2, 1, sharex=True, figsize=(_figure_width(units.n_units), 6))
     x, width = _unit_positions(fig, units)
-    for ax, is_decoy, name, color in ((axes[0], False, "Targets", _BLUE),
-                                      (axes[1], True, "Decoys", _ORANGE)):
+    for ax, is_decoy, name, color in ((axes[0], False, "Targets", BLUE),
+                                      (axes[1], True, "Decoys", ORANGE)):
         subset = in_every_unit.filter(pl.col("is_decoy") == is_decoy)
         shares = 100 * units.counts(subset) / max(subset.height, 1)
 
-        ax.bar(x, shares, width=width, color=color, edgecolor=_SURFACE_COLOR, linewidth=0.8)
-        ax.axhline(even_share, color=_MUTED_COLOR, linewidth=1)
+        ax.bar(x, shares, width=width, color=color, edgecolor=SURFACE_COLOR, linewidth=0.8)
+        ax.axhline(even_share, color=MUTED_COLOR, linewidth=1)
         ax.annotate("even share", xy=(1, even_share), xycoords=("axes fraction", "data"),
                     xytext=(0, 3), textcoords="offset points", ha="right", va="bottom",
-                    fontsize=8, color=_MUTED_COLOR)
+                    fontsize=8, color=MUTED_COLOR)
         _style_axes(ax, units.run_idxs)
         ax.tick_params(axis="x", which="both", length=0)  # the panels share _unit_axis's ticks
-        ax.set_ylabel(f"% of {level.noun}s", color=_MUTED_COLOR)
+        ax.set_ylabel(f"% of {level.noun}s", color=MUTED_COLOR)
         ax.set_title(f"{name} ({subset.height:,} scored in all {units.plural})",
-                     loc="left", fontsize=10, color=_TEXT_COLOR)
+                     loc="left", fontsize=10, color=TEXT_COLOR)
     _unit_axis(axes[1], units, x)
-    fig.suptitle(f"Run each {level.noun}'s best score came from", color=_TEXT_COLOR)
-    _save(fig, results_dir, level.best_run_file)
+    fig.suptitle(f"Run each {level.noun}'s best score came from", color=TEXT_COLOR)
+    save_figure(os.path.join(results_dir, level.best_run_file), fig)
 
 
 def plot_data_completeness(per_run, level, units, fdr_threshold, results_dir):
@@ -747,16 +729,16 @@ def plot_data_completeness(per_run, level, units, fdr_threshold, results_dir):
         n_units = passing.group_by(level.key).agg(pl.col("unit").n_unique())["unit"].to_numpy()
         at_least = np.array([(n_units >= i).sum() for i in k])
         # The global q-value's line stays on top where the lines meet
-        ax.plot(k, at_least, color=_shade(_BLUE, lvl.shade), linewidth=2, marker=marker, markersize=5,
+        ax.plot(k, at_least, color=_shade(BLUE, lvl.shade), linewidth=2, marker=marker, markersize=5,
                 zorder=3 if lvl.column == "retained" else 2,
-                markeredgecolor=_SURFACE_COLOR, label=f"{lvl.label} < {fdr_threshold:g}")
+                markeredgecolor=SURFACE_COLOR, label=f"{lvl.label} < {fdr_threshold:g}")
     _style_axes(ax, k)
     ax.yaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.set_xlabel(f"Identified in at least K {units.plural}", color=_MUTED_COLOR)
-    ax.set_ylabel(f"{noun}s", color=_MUTED_COLOR)
-    ax.set_title(f"{noun} Data Completeness", loc="center", color=_TEXT_COLOR)
+    ax.set_xlabel(f"Identified in at least K {units.plural}", color=MUTED_COLOR)
+    ax.set_ylabel(f"{noun}s", color=MUTED_COLOR)
+    ax.set_title(f"{noun} Data Completeness", loc="center", color=TEXT_COLOR)
     _legend(ax, below=True)
-    _save(fig, results_dir, level.completeness_file)
+    save_figure(os.path.join(results_dir, level.completeness_file), fig)
 
 
 def _unit_correlation(ids, units, min_shared):
@@ -785,8 +767,8 @@ def plot_run_correlation(precursors, units, fdr_threshold, results_dir):
     n = units.n_units
     off_diagonal = np.concatenate([corr[~np.eye(n, dtype=bool)] for corr in corrs])
     lowest = np.nanmin(off_diagonal) if np.isfinite(off_diagonal).any() else 0.0
-    cmap = LinearSegmentedColormap.from_list("blues", _BLUE_RAMP)
-    cmap.set_bad(_GRID_COLOR)
+    cmap = LinearSegmentedColormap.from_list("blues", BLUE_RAMP)
+    cmap.set_bad(GRID_COLOR)
 
     size = min(12, max(5, 3 + 0.1 * n))
     fig, axes = plt.subplots(1, len(panels), squeeze=False, figsize=(len(panels) * size + 1, size))
@@ -801,7 +783,7 @@ def plot_run_correlation(precursors, units, fdr_threshold, results_dir):
             set_labels([units.labels[i] for i in ticks])
         if units.columns:
             ax.tick_params(axis="x", labelrotation=90)  # run·channel labels are too wide to sit side by side
-        ax.tick_params(colors=_MUTED_COLOR, length=0)
+        ax.tick_params(colors=MUTED_COLOR, length=0)
         for spine in ax.spines.values():
             spine.set_visible(False)
         if n <= 12:
@@ -810,16 +792,16 @@ def plot_run_correlation(precursors, units, fdr_threshold, results_dir):
                 for j in range(n):
                     if np.isfinite(corr[i, j]):
                         ax.text(j, i, f"{corr[i, j]:.2f}", ha="center", va="center", fontsize=8,
-                                color=_SURFACE_COLOR if corr[i, j] > midpoint else _TEXT_COLOR)
-        ax.set_xlabel(units.axis_name, color=_MUTED_COLOR)
-    axes[0].set_ylabel(units.axis_name, color=_MUTED_COLOR)
+                                color=SURFACE_COLOR if corr[i, j] > midpoint else TEXT_COLOR)
+        ax.set_xlabel(units.axis_name, color=MUTED_COLOR)
+    axes[0].set_ylabel(units.axis_name, color=MUTED_COLOR)
     # One colour bar: the panels share its scale
     colorbar = fig.colorbar(image, ax=list(axes), fraction=0.046 / len(panels), pad=0.04 / len(panels))
-    colorbar.set_label("Pearson r", color=_MUTED_COLOR)
-    colorbar.ax.tick_params(colors=_MUTED_COLOR, length=0)
+    colorbar.set_label("Pearson r", color=MUTED_COLOR)
+    colorbar.ax.tick_params(colors=MUTED_COLOR, length=0)
     colorbar.outline.set_visible(False)
     _panel_titles(fig, axes, "Run-to-run correlation of log2 plex_Area", panels)
-    _save(fig, results_dir, "06_run_correlation.png")
+    save_figure(os.path.join(results_dir, "06_run_correlation.png"), fig)
 
 
 def plot_library_size_by_run(targets, fdr_threshold, qvalue_column, mbr_dir):
@@ -846,20 +828,20 @@ def plot_library_size_by_run(targets, fdr_threshold, qvalue_column, mbr_dir):
     x = np.arange(1, len(order) + 1)
     fig, ax = plt.subplots(figsize=(_figure_width(len(order)), 4))
     finals = {}
-    for column, color in ((global_q, _BLUE), (run_q, _LIGHT_BLUE)):
+    for column, color in ((global_q, BLUE), (run_q, LIGHT_BLUE)):
         seen, library_size = set(), []
         for r in order:
             seen |= ids_by_run[column][r]
             library_size.append(len(seen))
         finals[column] = library_size[-1]
         ax.plot(x, library_size, color=color, linewidth=2, marker="o" if len(order) <= 30 else None,
-                markersize=5, markeredgecolor=_SURFACE_COLOR, zorder=3 if column == global_q else 2,
+                markersize=5, markeredgecolor=SURFACE_COLOR, zorder=3 if column == global_q else 2,
                 label=f"{column} < {fdr_threshold:g}")
     # Each line's final size beside its last point; the larger above, the smaller below
     for column, size in finals.items():
         above = size >= max(finals.values())
         ax.annotate(f"{size:,}", xy=(x[-1], size), xytext=(6, 3 if above else -3), textcoords="offset points",
-                    ha="left", va="bottom" if above else "top", fontsize=8, color=_MUTED_COLOR)
+                    ha="left", va="bottom" if above else "top", fontsize=8, color=MUTED_COLOR)
 
     _style_axes(ax, x)
     ax.set_xlim(0.4, len(order) + 0.9)  # room for the final sizes on the right
@@ -867,11 +849,11 @@ def plot_library_size_by_run(targets, fdr_threshold, qvalue_column, mbr_dir):
     ax.yaxis.set_major_locator(MaxNLocator(integer=True))
     step = math.ceil(len(order) / 30)  # at most about 30 run labels
     ax.set_xticks(x[::step], [str(r) for r in order[::step]])
-    ax.set_xlabel("Run", color=_MUTED_COLOR)
-    ax.set_ylabel("Untagged Precursors", color=_MUTED_COLOR)
-    ax.set_title("MBR library size by run", loc="center", color=_TEXT_COLOR)
+    ax.set_xlabel("Run", color=MUTED_COLOR)
+    ax.set_ylabel("Untagged Precursors", color=MUTED_COLOR)
+    ax.set_title("MBR library size by run", loc="center", color=TEXT_COLOR)
     _legend(ax, below=True)
-    _save(fig, mbr_dir, "library_size_by_run.png")
+    save_figure(os.path.join(mbr_dir, "library_size_by_run.png"), fig)
 
 
 def _greedy_run_order(ids_by_run):
@@ -897,21 +879,21 @@ def plot_rt_alignment(rt, delta, kept, curve, name, lowess_dir):
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
     for ax, values, title in ((axes[0], delta, "Before"), (axes[1], residual, "After correction")):
-        ax.scatter(rt, values, s=2, alpha=0.4, color=_BLUE, linewidths=0)
-        ax.axhline(0, color=_MUTED_COLOR, linewidth=1)
+        ax.scatter(rt, values, s=2, alpha=0.4, color=BLUE, linewidths=0)
+        ax.axhline(0, color=MUTED_COLOR, linewidth=1)
         ax.spines[["top", "right"]].set_visible(False)
-        ax.spines[["left", "bottom"]].set_color(_GRID_COLOR)
-        ax.tick_params(colors=_MUTED_COLOR, length=0)
-        ax.grid(axis="y", color=_GRID_COLOR, linewidth=0.8)
+        ax.spines[["left", "bottom"]].set_color(GRID_COLOR)
+        ax.tick_params(colors=MUTED_COLOR, length=0)
+        ax.grid(axis="y", color=GRID_COLOR, linewidth=0.8)
         ax.set_axisbelow(True)
-        ax.set_xlabel(f"RT, {name}", color=_MUTED_COLOR)
-        ax.set_title(title, loc="left", fontsize=10, color=_TEXT_COLOR)
-    axes[0].plot(curve[:, 0], curve[:, 1], color=_ORANGE, linewidth=2, label="LOWESS fit")
-    axes[0].set_ylabel("RT difference (reference - run)", color=_MUTED_COLOR)
-    axes[0].legend(loc="upper right", frameon=False, fontsize=9, labelcolor=_MUTED_COLOR)
+        ax.set_xlabel(f"RT, {name}", color=MUTED_COLOR)
+        ax.set_title(title, loc="left", fontsize=10, color=TEXT_COLOR)
+    axes[0].plot(curve[:, 0], curve[:, 1], color=ORANGE, linewidth=2, label="LOWESS fit")
+    axes[0].set_ylabel("RT difference (reference - run)", color=MUTED_COLOR)
+    axes[0].legend(loc="upper right", frameon=False, fontsize=9, labelcolor=MUTED_COLOR)
     fig.suptitle(f"RT alignment of {name} to the reference ({int(kept.sum()):,} shared precursors)",
-                 x=0.01, ha="left", color=_TEXT_COLOR)
-    _save(fig, lowess_dir, name.replace(", ", "_").replace(" ", "_") + ".png")
+                 x=0.01, ha="left", color=TEXT_COLOR)
+    save_figure(os.path.join(lowess_dir, name.replace(", ", "_").replace(" ", "_") + ".png"), fig)
 
 
 def _figure_width(n_columns):
@@ -964,10 +946,10 @@ def _unit_axis(ax, units, x):
     channel beneath its group while they fit.  The innermost channel is shown
     by colour only (plot_channel_colors is the key)."""
     if not units.columns:
-        ax.set_xlabel("Run", color=_MUTED_COLOR)
+        ax.set_xlabel("Run", color=MUTED_COLOR)
         return
-    ax.tick_params(axis="x", which="both", colors=_MUTED_COLOR, length=0)
-    ax.set_xlabel(units.axis_name, color=_MUTED_COLOR)
+    ax.tick_params(axis="x", which="both", colors=MUTED_COLOR, length=0)
+    ax.set_xlabel(units.axis_name, color=MUTED_COLOR)
     ax.set_xticks(units.run_idxs, [str(r) for r in units.run_idxs])
     if len(units.columns) == 1 or units.n_units > 60:
         return
@@ -978,7 +960,7 @@ def _unit_axis(ax, units, x):
         if i == len(outer) or outer[i] != outer[start]:
             ax.annotate(outer[start][-1], xy=((x[start] + x[i - 1]) / 2, 0),
                         xycoords=("data", "axes fraction"), xytext=(0, -3), textcoords="offset points",
-                        ha="center", va="top", fontsize=7, color=_MUTED_COLOR)
+                        ha="center", va="top", fontsize=7, color=MUTED_COLOR)
             start = i
     ax.tick_params(axis="x", which="major", pad=14)
 
@@ -996,9 +978,9 @@ def plot_channel_colors(units, results_dir):
     legend = fig.legend(handles=ordered, loc="center", ncol=n_columns, frameon=False, fontsize=9,
                         title="Channel colours", title_fontsize=10)
     for label in legend.get_texts():
-        label.set_color(_MUTED_COLOR)
-    legend.get_title().set_color(_TEXT_COLOR)
-    _save(fig, results_dir, "00_channel_colors.png")
+        label.set_color(MUTED_COLOR)
+    legend.get_title().set_color(TEXT_COLOR)
+    save_figure(os.path.join(results_dir, "00_channel_colors.png"), fig)
 
 
 def _label_columns(ax, x, values, fmt, vertical=False):
@@ -1012,7 +994,7 @@ def _label_columns(ax, x, values, fmt, vertical=False):
         ax.set_ylim(top=max(v for _, v in nonzero) * 1.2)
     for xi, v in nonzero:
         ax.annotate(fmt.format(v), xy=(xi, v), xytext=(0, 2), textcoords="offset points",
-                    ha="center", va="bottom", fontsize=8, color=_MUTED_COLOR,
+                    ha="center", va="bottom", fontsize=8, color=MUTED_COLOR,
                     rotation=90 if vertical else 0)
 
 
@@ -1034,7 +1016,7 @@ def _legend(ax, below=False, handles=None):
     else:
         legend = ax.legend(loc="upper left", bbox_to_anchor=(1, 1), frameon=False, fontsize=9)
     for text in legend.get_texts():
-        text.set_color(_MUTED_COLOR)
+        text.set_color(MUTED_COLOR)
 
 
 def _shade(color, shade):
@@ -1045,8 +1027,8 @@ def _shade(color, shade):
     """
     if shade == "full":
         return color
-    if color == _BLUE:
-        return {"dark": _DARK_BLUE, "light": _LIGHT_BLUE}[shade]
+    if color == BLUE:
+        return {"dark": DARK_BLUE, "light": LIGHT_BLUE}[shade]
     rgb = np.array(matplotlib.colors.to_rgb(color))
     rgb = rgb * 0.6 if shade == "dark" else rgb + (1 - rgb) * 0.55
     return matplotlib.colors.to_hex(rgb)
@@ -1058,13 +1040,7 @@ def _style_axes(ax, x, zero_baseline=True):
         ax.set_ylim(bottom=0)
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.spines[["top", "right"]].set_visible(False)
-    ax.spines[["left", "bottom"]].set_color(_GRID_COLOR)
-    ax.tick_params(colors=_MUTED_COLOR, length=0)
-    ax.grid(axis="y", color=_GRID_COLOR, linewidth=0.8)
+    ax.spines[["left", "bottom"]].set_color(GRID_COLOR)
+    ax.tick_params(colors=MUTED_COLOR, length=0)
+    ax.grid(axis="y", color=GRID_COLOR, linewidth=0.8)
     ax.set_axisbelow(True)
-
-
-def _save(fig, results_dir, file_name):
-    path = os.path.join(results_dir, file_name)
-    fig.savefig(path, dpi=300, bbox_inches="tight")
-    plt.close(fig)

@@ -48,6 +48,7 @@ import pandas as pd
 
 from src.utils.logger import logger
 from src.utils.errors import JModError
+from src.utils.figures import save_figure
 from src.utils.parse_peptides import split_nterm
 
 # Tag name (substring of massTag.name) -> chemistry suffix of the JRIF
@@ -270,8 +271,6 @@ class JmodRTPredictor:
         if not results_folder:
             return
         try:
-            import matplotlib
-            matplotlib.use("Agg")
             import matplotlib.pyplot as plt
 
             observed = holdout[rt_col].to_numpy()
@@ -287,11 +286,7 @@ class JmodRTPredictor:
             plt.xlabel("Observed RT (held out)")
             plt.ylabel("Predicted RT")
             plt.title(f"{self.report.get('mode', 'calibrated')}  n={len(observed)}  MAE={mae:.3f}")
-            plt.savefig(
-                Path(results_folder) / "first_search" / "fine_tuning" / "RT_finetune_ObsvsPred.png",
-                dpi=600, bbox_inches="tight",
-            )
-            plt.close()
+            save_figure(Path(results_folder) / "first_search" / "fine_tuning" / "RT_finetune_ObsvsPred.png")
         except Exception as e:
             logger.warning(f"Could not draw the RT calibration QC plot: {type(e).__name__}: {e}")
 
