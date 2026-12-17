@@ -1170,6 +1170,52 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
+    'tP_decoy_placement': {
+        # How the tP_decoy time channel is set up. 'ch0' (default, as before): channel 0's RT minus the ch0->ch1 gap,
+        # with channel 0's RT window and RT spread. 'mean': channel 0's RT minus the MEAN gap between adjacent real
+        # channels, with the mean RT window and mean RT spread of the real channels, so it copies no single channel.
+        # Use with --raw_rt_error_features off, otherwise the scoring model can tell the decoy channel by its scale.
+        'flags': ('--tP_decoy_placement',),
+        'default': 'ch0',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'raw_rt_error_features': {
+        # 'on' (default, as before): the scoring model sees the RT error in minutes (rt_error, sq_rt_error) as well as
+        # the RT error divided by its time channel's spread. 'off': only the scaled ones. Raw and scaled together tell
+        # the model which time channel a row is from (12/14/2026: with the tP_decoy channel on channel 0's scale, the
+        # model punished RT error in time channel 0 only). Only applied when the scaled inputs exist.
+        'flags': ('--raw_rt_error_features',),
+        'default': 'on',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'abs_rt_features': {
+        # Whether the scoring model may see where in the run a row elutes. 'on' (default): as before. 'off_second':
+        # the absolute retention-time inputs (predicted RT, library RT) are left out of the second, sibling-informed
+        # scoring pass only. 'off': left out of every pass. RT errors and RT differences always stay. Reason
+        # (12/13/2026, Astral 9-plex x 3-timePlex): with the tP_decoy channel the second pass held time channel 0
+        # back only over the retention-time range the decoy channel covers.
+        'flags': ('--abs_rt_features',),
+        'default': 'on',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     'implied_rt_features': {
         # timePlex: in a second scoring pass, measure the row's own channel (MS2 fragment projection and MS1 M0)
         # at the RT its first-pass-confident sibling channels imply, plus its RT residual relative to them

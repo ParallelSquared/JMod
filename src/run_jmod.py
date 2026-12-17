@@ -1050,18 +1050,20 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_spl
                         f"{_n_fixed} of {n_entries:,} entries; min adjacent gap now "
                         f"{np.nanmin(np.diff(per_ch, axis=1)):.3f} min")
 
-        # --tP_decoy_channel: a tP_decoy time channel one local channel-spacing BEFORE channel 0 (channel 0's
-        # curve shifted down by the ch0->ch1 gap), searched with the same library and channel 0's window.
-        # Nothing elutes there, so every hit in it is false (see src/tP_decoy.py).
+        # --tP_decoy_channel: a tP_decoy time channel one channel-spacing BEFORE channel 0. Nothing elutes there, so
+        # every hit in it is false (see src/tP_decoy.py). --tP_decoy_placement ch0 (default): channel 0's curve minus
+        # the ch0->ch1 gap, with channel 0's RT window and spread. 'mean': minus the mean gap between adjacent real
+        # channels, with the real channels' mean RT window and mean spread, so it copies no single channel.
         if getattr(config.args, "tP_decoy_channel", False) and K >= 2:
-            per_ch = np.column_stack([per_ch, per_ch[:, 0] - (per_ch[:, 1] - per_ch[:, 0])])
+            from src.tP_decoy import place_tP_decoy_channel
+            _mean = str(getattr(config.args, "tP_decoy_placement", "ch0") or "ch0").strip().lower() == "mean"
+            per_ch, _gap, runState.rt_per_ch_boundary, runState.rt_narrow_sigmas = place_tP_decoy_channel(
+                per_ch, runState.rt_per_ch_boundary, runState.rt_narrow_sigmas, mean=_mean)
             K += 1
-            if runState.rt_per_ch_boundary:
-                runState.rt_per_ch_boundary = list(runState.rt_per_ch_boundary) + [runState.rt_per_ch_boundary[0]]
-            if runState.rt_narrow_sigmas:
-                runState.rt_narrow_sigmas = list(runState.rt_narrow_sigmas) + [runState.rt_narrow_sigmas[0]]
-            logger.info(f"--tP_decoy_channel: tP_decoy time channel {K - 1} at channel 0 minus the local "
-                        f"ch0->ch1 gap (median {np.nanmedian(per_ch[:, 1] - per_ch[:, 0]):.2f} min)")
+            logger.info(f"--tP_decoy_channel: tP_decoy time channel {K - 1} at channel 0 minus "
+                        + (f"the mean gap between adjacent channels (median {np.nanmedian(_gap):.2f} min), RT window "
+                           f"and spread = mean of the real channels" if _mean else
+                           f"the local ch0->ch1 gap (median {np.nanmedian(_gap):.2f} min)"))
 
         plex_lib = {}
         rt_mz = []

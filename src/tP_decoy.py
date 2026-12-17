@@ -57,6 +57,21 @@ def tP_decoy_weight():
     return w if np.isfinite(w) and w > 0 else 1.0
 
 
+def place_tP_decoy_channel(per_ch, boundary, sigmas, mean=False):
+    """Append the tP_decoy time channel to the per-channel search RTs (entries x real channels) and to the per-channel
+    RT windows / RT spreads (lists, or None/empty when not in use). ``mean=False`` (--tP_decoy_placement ch0): channel
+    0's RT minus the ch0->ch1 gap, channel 0's window and spread. ``mean=True``: channel 0's RT minus the mean gap
+    between adjacent real channels, the real channels' mean window and mean spread. Returns (per_ch, gap, boundary,
+    sigmas)."""
+    per_ch = np.asarray(per_ch, dtype=float)
+    k = per_ch.shape[1]
+    gap = (per_ch[:, k - 1] - per_ch[:, 0]) / (k - 1) if mean else per_ch[:, 1] - per_ch[:, 0]
+    pick = (lambda v: float(np.nanmean(np.asarray(v, dtype=float)))) if mean else (lambda v: v[0])
+    boundary = list(boundary) + [pick(boundary)] if boundary else boundary
+    sigmas = list(sigmas) + [pick(sigmas)] if sigmas else sigmas
+    return np.column_stack([per_ch, per_ch[:, 0] - gap]), gap, boundary, sigmas
+
+
 def tP_decoy_mask(df):
     """Boolean array: rows in the tP_decoy time channel."""
     tc = tP_decoy_tc()

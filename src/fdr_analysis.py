@@ -1043,7 +1043,19 @@ def target_decoy_qvalues(scores, is_decoy, target_decoy_ratio=1.0, rows=None):
     return q
 
 
-def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder=None):
+# model inputs that say where in the run a row elutes (--abs_rt_features)
+ABS_RT_FEATURES = ("predicted_rt", "lib_rt")
+# RT error in minutes; the per-channel-scaled versions (rt_error_z_time_channel, abs_...) stay (--raw_rt_error_features)
+RAW_RT_ERROR_FEATURES = ("rt_error", "sq_rt_error")
+
+
+def abs_rt_mode():
+    """'on', 'off_second' or 'off' (--abs_rt_features); anything else counts as 'on'."""
+    v = str(getattr(config.args, "abs_rt_features", "on") or "on").strip().lower()
+    return v if v in ("on", "off_second", "off") else "on"
+
+
+def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder=None, drop_abs_rt=False):
     """
     Parameters
     ----------
@@ -1150,6 +1162,20 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
     if 'rt' in X.columns and 'rt_error' in X.columns:
         X['predicted_rt'] = X['rt'] - X['rt_error']
     X = X.drop(columns=[c for c in ['rt'] if c in X.columns])
+    # --abs_rt_features off / off_second: the model does not get to see WHERE in the run the row elutes
+    # (predicted RT, library RT). RT errors and RT differences stay.
+    if drop_abs_rt:
+        _abs = [c for c in ABS_RT_FEATURES if c in X.columns]
+        X = X.drop(columns=_abs)
+        logger.info(f"  --abs_rt_features: absolute retention-time inputs left out of this pass: {_abs}")
+
+    # --raw_rt_error_features off: the model keeps the RT error scaled by its time channel's spread and loses the
+    # RT error in minutes. Raw and scaled together give away the channel's spread, i.e. which channel the row is from.
+    if (str(getattr(config.args, "raw_rt_error_features", "on") or "on").strip().lower() == "off"
+            and "abs_rt_error_z_time_channel" in X.columns):
+        _raw = [c for c in RAW_RT_ERROR_FEATURES if c in X.columns]
+        X = X.drop(columns=_raw)
+        logger.info(f"  --raw_rt_error_features off: left out of the model: {_raw}")
 
     # Quantile-bin positional/intensity features into 100 bins
     QBIN_FEATURES = ['predicted_rt', 'mz', 'coeff', 'tic']
@@ -1799,7 +1825,7 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
         del _fm, _fi, _ap
 
     fdx = score_precursors(fdc.reset_index(drop=True), target_decoy_ratio, config.score_model, config.fdr_threshold,
-                          folder=results_folder)
+                          folder=results_folder, drop_abs_rt=(abs_rt_mode() == "off"))
 
     # --sibling_scores (timePlex): second pass with the precursor's best first-pass score in its other time
     # channels, how many are confident and how many exist. Pass-1 scores are inputs only, never features.
@@ -1835,7 +1861,7 @@ def process_data(file,spectra,library,ms1_tol,rt_tol,im_tol,target_decoy_ratio,
         logger.info(f"second scoring pass: pass 1 IDs at 1% {int(((fdx.Qvalue < 0.01) & ~fdx.is_decoy & ~_ph).sum()):,}; "
                     f"rescoring with {added}")
         fdx = score_precursors(fdc2.reset_index(drop=True), target_decoy_ratio, config.score_model, config.fdr_threshold,
-                              folder=results_folder)
+                              folder=results_folder, drop_abs_rt=(abs_rt_mode() != "on"))
         del fdc2
 
     fdx['PredVal'] = fdx['PredVal'].fillna(0)
