@@ -2,7 +2,8 @@ import matplotlib.pyplot as plt
 from PIL import Image
 
 from src.utils import figures
-from src.utils.figures import CHANNEL_COLORS, FIGURE_DPI, channel_colors, channel_linestyles, save_figure
+from src.utils.figures import (CHANNEL_COLORS, DEBUG_FOLDER, FIGURE_DPI, channel_colors, channel_linestyles,
+                               debug_folder, save_figure)
 
 
 class TestSaveFigure:
@@ -30,6 +31,14 @@ class TestSaveFigure:
         save_figure(tmp_path / "missing" / "c.png", fig)
         assert len(warnings) == 1 and "c.png" in warnings[0]
         assert not plt.fignum_exists(fig.number)
+
+
+class TestDebugFolder:
+    def test_debug_plots_in_the_run_folder_made(self, tmp_path):
+        folder = debug_folder(str(tmp_path / "run"))
+        assert folder == str(tmp_path / "run" / "debug" / "plots") == str(tmp_path / "run" / DEBUG_FOLDER)
+        assert (tmp_path / "run" / "debug" / "plots").is_dir()
+        assert debug_folder(str(tmp_path / "run")) == folder     # a second call: already there
 
 
 class TestChannelColors:

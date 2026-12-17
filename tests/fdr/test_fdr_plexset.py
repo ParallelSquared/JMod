@@ -9,8 +9,9 @@ from src.fdr import fdr_plexset
 from src.fdr.fdr_plexset import (FEATURE_FILE, FIRST_MODEL_OUTPUTS, fit_plex_scoring, model_columns,
                               run_plex_scoring, set_features)
 from src.fdr.model import MIN_DECOYS
-from src.fdr.report import (ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, SCORE_PLOT,
-                                plot_feature_distributions)
+from src import config
+from src.fdr.report import (ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, IMPORTANCE_PLOT,
+                            SCORE_PLOT, plot_feature_distributions, write_scoring_report)
 
 
 def _rows(**columns):
@@ -347,7 +348,7 @@ class TestRunPlexScoring:
         assert q.tolist()[:3] == [0.5, 0.5, 0.5]
         written = pl.read_parquet(os.path.join(tmp_path, FOLDER, FEATURE_FILE))
         # the shared scoring report, beside the table in the run's one scoring folder
-        for name in (FEATURE_IMPORTANCE_FILE, IDS_PLOT, SCORE_PLOT):
+        for name in (FEATURE_IMPORTANCE_FILE, SCORE_PLOT):
             assert os.path.exists(os.path.join(tmp_path, FOLDER, name))
         assert written["Qvalue"].to_list() == [0.5, 0.5] and written["PredVal"].to_list() == [0.0, 1.0]
 
@@ -389,3 +390,25 @@ class TestPlotFeatureDistributions:
         plot_feature_distributions(self._features().drop("Qvalue"), self._importance("good"),
                                    str(tmp_path))
         assert not os.listdir(tmp_path)
+
+
+class TestScoringReportFigures:
+    """The feature importance and the score always, in scoring/; IDs vs Qvalue
+    and the top features' distributions only with --debug, in debug/plots/."""
+
+    def _write(self, tmp_path, debug, monkeypatch):
+        monkeypatch.setattr(config.args, "debug", debug)
+        features = TestPlotFeatureDistributions._features().with_columns(
+            PredVal=pl.Series(np.linspace(0, 1, 40)))
+        write_scoring_report(features, TestPlotFeatureDistributions._importance("good", "sparse"),
+                             str(tmp_path / FOLDER), 0.01, unit="plex set")
+
+    def test_without_debug(self, tmp_path, monkeypatch):
+        self._write(tmp_path, False, monkeypatch)
+        assert set(os.listdir(tmp_path / FOLDER)) == {FEATURE_IMPORTANCE_FILE, IMPORTANCE_PLOT, SCORE_PLOT}
+        assert not (tmp_path / "debug").exists()
+
+    def test_with_debug(self, tmp_path, monkeypatch):
+        self._write(tmp_path, True, monkeypatch)
+        assert set(os.listdir(tmp_path / FOLDER)) == {FEATURE_IMPORTANCE_FILE, IMPORTANCE_PLOT, SCORE_PLOT}
+        assert set(os.listdir(tmp_path / "debug" / "plots")) == {IDS_PLOT, ECDF_PLOT, HIST_PLOT}

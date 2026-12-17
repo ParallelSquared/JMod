@@ -1,10 +1,13 @@
 """What the figures JMod writes share: the backend, the resolution, the colours,
-and save_figure, which every figure is written through.
+save_figure, which every figure is written through, and debug_folder, where
+the figures only --debug makes go.
 
 Importing this module selects matplotlib's Agg backend: JMod only writes
 figures to files, never shows them, and Agg needs no display (a run in a
 thread, a worker process or over SSH).
 """
+import os
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -13,6 +16,9 @@ from src.utils.logger import logger
 
 # Every figure JMod writes is saved at this resolution
 FIGURE_DPI = 150
+# The figures only --debug makes all go in <run>/DEBUG_FOLDER (debug_folder),
+# apart from those every run makes
+DEBUG_FOLDER = os.path.join("debug", "plots")
 
 # Chart colours, from a validated palette: blue and orange categorical slots,
 # a lighter blue for the second part of a stack, the blue sequential ramp for
@@ -66,3 +72,11 @@ def save_figure(path, fig=None):
         logger.warning(f"Could not write the figure {path} ({error})")
     finally:
         plt.close(fig)
+
+
+def debug_folder(run_folder):
+    """Where the --debug figures of the run in *run_folder* go:
+    <run>/DEBUG_FOLDER, made if missing."""
+    folder = os.path.join(run_folder, DEBUG_FOLDER)
+    os.makedirs(folder, exist_ok=True)
+    return folder

@@ -48,7 +48,7 @@ import pandas as pd
 
 from src.utils.logger import logger
 from src.utils.errors import JModError
-from src.utils.figures import save_figure
+from src.utils.figures import debug_folder, save_figure
 from src.utils.parse_peptides import split_nterm
 
 # Tag name (substring of massTag.name) -> chemistry suffix of the JRIF
@@ -286,7 +286,8 @@ class JmodRTPredictor:
             plt.xlabel("Observed RT (held out)")
             plt.ylabel("Predicted RT")
             plt.title(f"{self.report.get('mode', 'calibrated')}  n={len(observed)}  MAE={mae:.3f}")
-            save_figure(Path(results_folder) / "first_search" / "fine_tuning" / "RT_finetune_ObsvsPred.png")
+            # A --debug figure
+            save_figure(Path(debug_folder(results_folder)) / "RT_finetune_ObsvsPred.png")
         except Exception as e:
             logger.warning(f"Could not draw the RT calibration QC plot: {type(e).__name__}: {e}")
 

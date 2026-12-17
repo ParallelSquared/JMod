@@ -20,6 +20,7 @@ model sees.
 """
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from src.mass_tags import massTag
@@ -172,6 +173,15 @@ class TestPredictSeqs:
         assert np.isfinite(out[[0, 2]]).all()
         assert np.isnan(out[1])
         assert any("cannot be represented" in r.getMessage() for r in app_log)
+
+
+class TestQcPlot:
+    def test_a_debug_figure_in_debug_plots(self, handle, tmp_path):
+        holdout = pd.DataFrame({"mod_seq": ["PEPTIDEK", "SAMPLER", "AAAGELQEDSGLCVLAR"],
+                                "RT": [10.0, 20.0, 30.0]})
+        handle.qc_plot(holdout, str(tmp_path))
+        assert (tmp_path / "debug" / "plots" / "RT_finetune_ObsvsPred.png").exists()
+        assert not (tmp_path / "first_search").exists()
 
 
 class TestIMCheckpoint:

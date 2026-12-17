@@ -303,6 +303,21 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
+    # Also make the diagnostic figures, into <run>/debug/plots (figures.debug_folder):
+    # the first search's per-percentile RT fits and residuals, final RT residual
+    # fit, RT elbows, RT fine-tuning check, IM residuals and IM error vs fragment
+    # intensity, and the scoring's IDs vs Qvalue and top-feature distributions
+    'debug': {
+        'flags': ('--debug',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     'ms2_align': {
         'flags': ('--ms2_align',),
         'default': False,

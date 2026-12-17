@@ -48,7 +48,7 @@ from src.utils.misc_functions import within_tol,moving_average, \
 
 from src.rt_predictor import JmodRTPredictor
 from src.utils.io.read_output import names, dtypes
-from src.utils.figures import save_figure
+from src.utils.figures import debug_folder, save_figure
 
 from src.utils.logger import logger
 
@@ -706,17 +706,16 @@ def empirical_fit(output_df, results_folder=None):
                         grid_size=1000,
                         post_smooth_frac=0.01)
 
-        plt.subplots()
-        plt.scatter(output_df.lib_rt[cor_filter],
-                    output_df.rt[cor_filter], s=1,alpha=.2)
-        plt.scatter(output_df.lib_rt[cor_filter],
-                    f(output_df.lib_rt[cor_filter]),edgecolor="none", s=1)
-        plt.scatter(f.anchor_x, f.anchor_y, color="red", s=8, edgecolor="none")
-        plt.title(str(feature_percentile))
-        if results_folder is not None:
-            save_figure(results_folder + f"/first_search/Percentile_{feature_percentile}.png")
-        else:
-            plt.close()
+        # The fit at each percentile tried (--debug)
+        if results_folder is not None and config.args.debug:
+            plt.subplots()
+            plt.scatter(output_df.lib_rt[cor_filter],
+                        output_df.rt[cor_filter], s=1,alpha=.2)
+            plt.scatter(output_df.lib_rt[cor_filter],
+                        f(output_df.lib_rt[cor_filter]),edgecolor="none", s=1)
+            plt.scatter(f.anchor_x, f.anchor_y, color="red", s=8, edgecolor="none")
+            plt.title(str(feature_percentile))
+            save_figure(debug_folder(results_folder) + f"/Percentile_{feature_percentile}.png")
 
         first_rt_diffs = f(output_df.lib_rt) - output_df.rt
 
@@ -742,15 +741,15 @@ def empirical_fit(output_df, results_folder=None):
         num = weights * p_in
         partial_posterior = num[0] / num.sum()
 
-        # rt error + mixture plot, saved per percentile
-        # if results_folder is not None:
-        plot_rt_residuals_mixture(
-            residuals=res,
-            feat=feature_percentile,
-            weights=weights,
-            sigmas=sigmas,
-            results_folder=results_folder
-        )
+        # rt error + mixture plot, saved per percentile (--debug)
+        if config.args.debug:
+            plot_rt_residuals_mixture(
+                residuals=res,
+                feat=feature_percentile,
+                weights=weights,
+                sigmas=sigmas,
+                results_folder=results_folder
+            )
         
 
         logger.info(
@@ -1381,7 +1380,7 @@ def plot_im_error_vs_intensity(frag_mobility_lists, frag_intensity_lists,
     ax.set_title(f"IM error vs fragment intensity (n={devs.size})")
     ax.legend(loc="upper right", fontsize=8)
     fig.tight_layout()
-    save_figure(results_folder + "/first_search/im_error_vs_intensity.png", fig)
+    save_figure(debug_folder(results_folder) + "/im_error_vs_intensity.png", fig)
 
 
 def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
@@ -1429,29 +1428,30 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     fig.tight_layout()
     save_figure(results_folder + "/first_search/IMfit.png", fig)
 
-    # Panel 2: residuals vs library IM, with the tolerance band -- the analogue of
+    # Panel 2 (--debug): residuals vs library IM, with the tolerance band -- the analogue of
     # RtResidual.png.  Structure here (a trend rather than a flat band) is what
     # would show a single global fit is not enough, e.g. a per-charge dependence.
-    resid_vs_x = obs - im_spl(lib)
-    fig, ax = plt.subplots(figsize=(6, 4))
-    ax.scatter(lib, resid_vs_x, s=1,
-               alpha=min(1.0, 5.0 / ((lib.size // 1000) + 1)))
-    lo_x, hi_x = float(lib.min()), float(lib.max())
-    ax.plot([lo_x, hi_x], [0, 0], color="r", linestyle="--", alpha=.5)
-    if np.isfinite(acc_tol):
-        ax.plot([lo_x, hi_x], [acc_tol] * 2, color="g", linestyle="--",
-                alpha=.5, label=f"library IM accuracy = {acc_tol:.4f}")
-        ax.plot([lo_x, hi_x], [-acc_tol] * 2, color="g", linestyle="--", alpha=.5)
-    span = np.percentile(np.abs(resid_vs_x[np.isfinite(resid_vs_x)]), 98)
-    if np.isfinite(acc_tol):
-        span = max(span, acc_tol * 1.5)
-    ax.set_ylim(-span, span)
-    ax.set_xlabel("library 1/K0")
-    ax.set_ylabel("IM residual (observed - aligned)")
-    ax.set_title("IM alignment residuals vs library 1/K0")
-    ax.legend()
-    fig.tight_layout()
-    save_figure(results_folder + "/first_search/IMresidual.png", fig)
+    if config.args.debug:
+        resid_vs_x = obs - im_spl(lib)
+        fig, ax = plt.subplots(figsize=(6, 4))
+        ax.scatter(lib, resid_vs_x, s=1,
+                   alpha=min(1.0, 5.0 / ((lib.size // 1000) + 1)))
+        lo_x, hi_x = float(lib.min()), float(lib.max())
+        ax.plot([lo_x, hi_x], [0, 0], color="r", linestyle="--", alpha=.5)
+        if np.isfinite(acc_tol):
+            ax.plot([lo_x, hi_x], [acc_tol] * 2, color="g", linestyle="--",
+                    alpha=.5, label=f"library IM accuracy = {acc_tol:.4f}")
+            ax.plot([lo_x, hi_x], [-acc_tol] * 2, color="g", linestyle="--", alpha=.5)
+        span = np.percentile(np.abs(resid_vs_x[np.isfinite(resid_vs_x)]), 98)
+        if np.isfinite(acc_tol):
+            span = max(span, acc_tol * 1.5)
+        ax.set_ylim(-span, span)
+        ax.set_xlabel("library 1/K0")
+        ax.set_ylabel("IM residual (observed - aligned)")
+        ax.set_title("IM alignment residuals vs library 1/K0")
+        ax.legend()
+        fig.tight_layout()
+        save_figure(debug_folder(results_folder) + "/IMresidual.png", fig)
 
     # Panel 3: residuals after alignment, with the Laplace + uniform mixture.
     # The residuals are a sharp core (correctly aligned PSMs) on a flat background
@@ -1578,11 +1578,14 @@ def plot_rt_residuals_mixture(residuals,
     plt.title(f"RT Residuals After Alignment {feat}")
     plt.tight_layout()
 
+    # A --debug figure.  The final fit (_empirical_final, _fine_tuned_final) by
+    # name, a percentile tried as p<percentile>
     if results_folder is not None:
-        if feat == "_empirical_final":
-            save_figure(results_folder + f"/first_search/rt_residuals{feat}.png")
+        folder = debug_folder(results_folder)
+        if isinstance(feat, str):
+            save_figure(folder + f"/rt_residuals{feat}.png")
         else:
-            save_figure(results_folder + f"/first_search/rt_residuals_p{feat}.png")
+            save_figure(folder + f"/rt_residuals_p{feat}.png")
 
     else:
         plt.close()
@@ -1770,7 +1773,7 @@ def cdf_plots(emp_data,emp_p,percentile,boundary,pred_data=None,pred_p=None,resu
         plt.legend()
         plt.title("Finding an optimal RT library")
         if results_folder is not None:
-            save_figure(results_folder+"/first_search/RTelbows.png")
+            save_figure(debug_folder(results_folder) + "/RTelbows.png")
         else:
             plt.close()
         
@@ -1950,7 +1953,8 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         ## use observed rt for calibration
         grouped_df =  pd.DataFrame({'mod_seq':[s for s in filtered_seq_rt],"RT":[filtered_seq_rt[s] for s in filtered_seq_rt]})
         rt_model, holdout = JmodRTPredictor.calibrate(grouped_df, tag=mass_tag)
-        rt_model.qc_plot(holdout, results_folder)
+        if config.args.debug:
+            rt_model.qc_plot(holdout, results_folder)
 
 
         all_emp_diffs = (emp_rt_spl(output_df.lib_rt)-np.array(output_df.rt))[cor_filter]
@@ -2020,13 +2024,14 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
             order = np.argsort(sigmas)
             sigmas = sigmas[order]
 
-            plot_rt_residuals_mixture(
-                residuals=all_pred_diffs,
-                feat="_fine_tuned_final",
-                weights=weights,
-                sigmas=sigmas,
-                results_folder=results_folder
-            )
+            if config.args.debug:
+                plot_rt_residuals_mixture(
+                    residuals=all_pred_diffs,
+                    feat="_fine_tuned_final",
+                    weights=weights,
+                    sigmas=sigmas,
+                    results_folder=results_folder
+                )
 
             # Combine elution width and GMM sigma, take 4th standard deviation
             boundary = 4 * sigmas[0] + 8 * elution_sd
@@ -2049,13 +2054,14 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
             order = np.argsort(sigmas)
             sigmas = sigmas[order]
 
-            plot_rt_residuals_mixture(
-                residuals=all_emp_diffs,
-                feat="_empirical_final",
-                weights=weights,
-                sigmas=sigmas,
-                results_folder=results_folder
-            )
+            if config.args.debug:
+                plot_rt_residuals_mixture(
+                    residuals=all_emp_diffs,
+                    feat="_empirical_final",
+                    weights=weights,
+                    sigmas=sigmas,
+                    results_folder=results_folder
+                )
 
             # Combine elution width and GMM sigma, take 4th standard deviation
             boundary = 4 * sigmas[0] + 8 * elution_sd
@@ -2081,13 +2087,14 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
             all_emp_diffs, limit=np.nextafter(np.abs(all_emp_diffs).max(), np.inf))
         # Fit 2-component zero-mean GMM to residuals
         weights, sigmas = fit_zero_mean_gmm_1d(all_emp_diffs, n_components=2)
-        plot_rt_residuals_mixture(
-            residuals=all_emp_diffs,
-            feat="- Empirical Final",
-            weights=weights,
-            sigmas=sigmas,
-            results_folder=results_folder
-        )
+        if config.args.debug:
+            plot_rt_residuals_mixture(
+                residuals=all_emp_diffs,
+                feat="_empirical_final",
+                weights=weights,
+                sigmas=sigmas,
+                results_folder=results_folder
+            )
         order = np.argsort(sigmas)
         sigmas = sigmas[order]
         # Combine elution width and GMM sigma, take 4th standard deviation
@@ -2297,7 +2304,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
                                       filename="im_precision.png",
                                       xlabel="fragment 1/K0 - PSM fragment median",
                                       title="IM Precision (fragment spread)")
-                if "frag_intensities" in output_df.columns:
+                if "frag_intensities" in output_df.columns and config.args.debug:
                     plot_im_error_vs_intensity(
                         frag_lists,
                         output_df["frag_intensities"].to_numpy()[cor_filter],
@@ -2397,7 +2404,8 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
                             ms1_tol=runState.opt_ms1_tol,
                             results_folder=results_folder)
         
-        cdf_plots(emp_data,emp_p,percentile,boundary,pred_data,pred_p,results_folder=results_folder)
+        if config.args.debug:
+            cdf_plots(emp_data,emp_p,percentile,boundary,pred_data,pred_p,results_folder=results_folder)
         
         
         """
@@ -3067,7 +3075,8 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         ## modified sequence, so i[0] is it.
         grouped_df = pd.DataFrame({'mod_seq':[i[0] for i in t_seqs[0]],"RT":[i[0] for i in t_vals[0]]})[diff_bool]
         rt_model, holdout = JmodRTPredictor.calibrate(grouped_df, tag=config.tag)
-        rt_model.qc_plot(holdout, results_folder)
+        if config.args.debug:
+            rt_model.qc_plot(holdout, results_folder)
 
 
         ### recalculate RT_spls...
@@ -3428,37 +3437,38 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         save_figure(results_folder+"/first_search/RtResidual.png")
         
         
-        # Plot the CDFs with elbow points
-        plt.figure(figsize=(8, 5))
-        plt.plot(emp_data, emp_p, label="Original CDF", linestyle='-')
-        plt.plot(pred_data, pred_p, label="Finetuned CDF", linestyle='-')
-        # plt.scatter(elbow_emp_x, elbow_emp_y, color='blue', label=f'Original Elbow at {elbow_emp_x:.2f}', zorder=3)
-        # plt.scatter(elbow_pred_x, elbow_pred_y, color='red', label=f'Finetuned Elbow at {elbow_pred_x:.2f}', zorder=3)
+        # The CDFs with elbow points (--debug)
+        if config.args.debug:
+            plt.figure(figsize=(8, 5))
+            plt.plot(emp_data, emp_p, label="Original CDF", linestyle='-')
+            plt.plot(pred_data, pred_p, label="Finetuned CDF", linestyle='-')
+            # plt.scatter(elbow_emp_x, elbow_emp_y, color='blue', label=f'Original Elbow at {elbow_emp_x:.2f}', zorder=3)
+            # plt.scatter(elbow_pred_x, elbow_pred_y, color='red', label=f'Finetuned Elbow at {elbow_pred_x:.2f}', zorder=3)
         
-        emp_abs_errors_med = np.median(np.abs(all_emp_diffs[all_emp_diffs<limit]-np.median(all_emp_diffs[all_emp_diffs<limit])))
+            emp_abs_errors_med = np.median(np.abs(all_emp_diffs[all_emp_diffs<limit]-np.median(all_emp_diffs[all_emp_diffs<limit])))
 
-        plt.plot(emp_data,stats.expon.cdf(emp_data,loc=0,scale=emp_abs_errors_med/np.log(2)),linestyle="--",color=colours[0],label="Emp Expon CDF")
-        emp_exp_999 = stats.expon.ppf(percentile,scale=emp_abs_errors_med/np.log(2))
-        plt.scatter([emp_exp_999], [percentile],c=colours[0],label=f"Emp Expon {percentile}: {emp_exp_999:.2f}",marker="*")
-        plt.plot(emp_data,stats.halfnorm.cdf(emp_data,loc=0,scale=np.power(emp_abs_errors_med*1.4826,1)),linestyle=":",color=colours[0],label="Emp Norm CDF")
-        emp_gauss_999 = stats.halfnorm.ppf(percentile,scale=emp_abs_errors_med*1.4826)
-        plt.scatter([emp_gauss_999], [percentile],c=colours[0],label=f"Emp Norm {percentile}: {emp_gauss_999:.2f}")
+            plt.plot(emp_data,stats.expon.cdf(emp_data,loc=0,scale=emp_abs_errors_med/np.log(2)),linestyle="--",color=colours[0],label="Emp Expon CDF")
+            emp_exp_999 = stats.expon.ppf(percentile,scale=emp_abs_errors_med/np.log(2))
+            plt.scatter([emp_exp_999], [percentile],c=colours[0],label=f"Emp Expon {percentile}: {emp_exp_999:.2f}",marker="*")
+            plt.plot(emp_data,stats.halfnorm.cdf(emp_data,loc=0,scale=np.power(emp_abs_errors_med*1.4826,1)),linestyle=":",color=colours[0],label="Emp Norm CDF")
+            emp_gauss_999 = stats.halfnorm.ppf(percentile,scale=emp_abs_errors_med*1.4826)
+            plt.scatter([emp_gauss_999], [percentile],c=colours[0],label=f"Emp Norm {percentile}: {emp_gauss_999:.2f}")
         
-        pred_abs_errors_med = np.median(np.abs(all_pred_diffs[all_pred_diffs<limit]-np.median(all_pred_diffs[all_pred_diffs<limit])))
-        plt.plot(pred_data,stats.expon.cdf(pred_data,loc=0,scale=pred_abs_errors_med/np.log(2)),linestyle="--",color=colours[1],label="Pred Exp CDF")
-        pred_exp_999 = stats.expon.ppf(percentile,scale=pred_abs_errors_med/np.log(2))
-        plt.scatter([pred_exp_999], [percentile],c=colours[1],label=f"Pred Expon {percentile}: {pred_exp_999:.2f}",marker="*")
-        plt.plot(pred_data,stats.halfnorm.cdf(pred_data,loc=0,scale=np.power(pred_abs_errors_med*1.4826,1)),linestyle=":",color=colours[1],label="Pred Norm CDF")
-        pred_gauss_999 = stats.halfnorm.ppf(percentile,scale=pred_abs_errors_med*1.4826)
-        plt.scatter([pred_gauss_999], [percentile],c=colours[1],label=f"Pred Norm {percentile}: {pred_gauss_999:.2f}")
+            pred_abs_errors_med = np.median(np.abs(all_pred_diffs[all_pred_diffs<limit]-np.median(all_pred_diffs[all_pred_diffs<limit])))
+            plt.plot(pred_data,stats.expon.cdf(pred_data,loc=0,scale=pred_abs_errors_med/np.log(2)),linestyle="--",color=colours[1],label="Pred Exp CDF")
+            pred_exp_999 = stats.expon.ppf(percentile,scale=pred_abs_errors_med/np.log(2))
+            plt.scatter([pred_exp_999], [percentile],c=colours[1],label=f"Pred Expon {percentile}: {pred_exp_999:.2f}",marker="*")
+            plt.plot(pred_data,stats.halfnorm.cdf(pred_data,loc=0,scale=np.power(pred_abs_errors_med*1.4826,1)),linestyle=":",color=colours[1],label="Pred Norm CDF")
+            pred_gauss_999 = stats.halfnorm.ppf(percentile,scale=pred_abs_errors_med*1.4826)
+            plt.scatter([pred_gauss_999], [percentile],c=colours[1],label=f"Pred Norm {percentile}: {pred_gauss_999:.2f}")
 
-        plt.vlines(boundary,0,1,colors="r",linestyle="--",label="Boundary")
+            plt.vlines(boundary,0,1,colors="r",linestyle="--",label="Boundary")
         
-        plt.xlabel("RT Differences")
-        plt.ylabel("Cumulative Probability")
-        plt.legend()
-        plt.title("Finding an optimal RT library")
-        save_figure(results_folder+"/first_search/RTelbows.png")
+            plt.xlabel("RT Differences")
+            plt.ylabel("Cumulative Probability")
+            plt.legend()
+            plt.title("Finding an optimal RT library")
+            save_figure(debug_folder(results_folder) + "/RTelbows.png")
         
         
         

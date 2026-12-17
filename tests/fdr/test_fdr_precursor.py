@@ -50,10 +50,12 @@ def test_score_precursors_minimal_fixed(tmp_path):
 
     assert isinstance(out, pd.DataFrame)
     assert len(out) == len(fdc)
-    # the same report as the plex-set scoring's, of the last iteration's model, in scoring/
+    # the same report as the plex-set scoring's, of the last iteration's model, in scoring/;
+    # IDs vs Qvalue and the feature distributions only with --debug
     from src.fdr.report import ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, SCORE_PLOT
     written = {p.name for p in (tmp_path / FOLDER).iterdir()}
-    assert {FEATURE_IMPORTANCE_FILE, "feature_importance.png", IDS_PLOT, SCORE_PLOT, ECDF_PLOT, HIST_PLOT} <= written
+    assert {FEATURE_IMPORTANCE_FILE, "feature_importance.png", SCORE_PLOT} <= written
+    assert not {IDS_PLOT, ECDF_PLOT, HIST_PLOT} & written
     assert not [name for name in written if "XGBoost" in name]           # no per-fold plots
     importance = pd.read_csv(tmp_path / FOLDER / FEATURE_IMPORTANCE_FILE, index_col="feature")
     assert {"feature1", "feature2", "coeff_qbin"} <= set(importance.index)

@@ -28,7 +28,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 
-from src.utils.figures import save_figure
+from src import config
+from src.utils.figures import debug_folder, save_figure
 from src.utils.logger import logger
 
 FOLDER = "scoring"
@@ -48,18 +49,23 @@ IMPORTANCE_SPREAD_COLUMN = "share_of_gain_sd"
 
 def write_scoring_report(table, importance, folder, fdr_threshold, unit):
     """The scoring's files for one run into *folder*: FEATURE_IMPORTANCE_FILE
-    and its plot (report.plot_feature_importance), the IDs against
-    Qvalue, the score of the targets and the decoys, and the top features'
-    distributions.  *table* is one row per scored *unit* ("precursor" or
-    "plex set"): its is_decoy, PredVal, Qvalue and features; *importance*
-    model.feature_importance's table, or None for a model without one
-    (no importance file, nor feature distributions, which are ranked by it)."""
+    and its plot (report.plot_feature_importance) and the score of the targets
+    and the decoys; with --debug also the IDs against Qvalue and the top
+    features' distributions, into the run's debug_folder.  *table* is one row
+    per scored *unit* ("precursor" or "plex set"): its is_decoy, PredVal,
+    Qvalue and features; *importance* model.feature_importance's table, or
+    None for a model without one (no importance file, nor feature
+    distributions, which are ranked by it)."""
     os.makedirs(folder, exist_ok=True)
+    # *folder* is <run>/scoring
+    debug = debug_folder(os.path.dirname(os.path.normpath(folder))) if config.args.debug else None
     if importance is not None:
         importance.to_csv(os.path.join(folder, FEATURE_IMPORTANCE_FILE))
         plot_feature_importance(importance, folder)
-        plot_feature_distributions(table, importance, folder, fdr_threshold, unit=unit)
-    plot_ids_vs_qvalue(table, folder, fdr_threshold, unit=unit)
+        if debug:
+            plot_feature_distributions(table, importance, debug, fdr_threshold, unit=unit)
+    if debug:
+        plot_ids_vs_qvalue(table, debug, fdr_threshold, unit=unit)
     plot_score(table, folder, unit=unit)
     logger.info(f"Target {unit}s at {fdr_threshold:g} FDR: {target_count(table, fdr_threshold)}")
 

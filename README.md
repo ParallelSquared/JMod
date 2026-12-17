@@ -203,6 +203,9 @@ Some commonly used search parameters are listed below. A more extensive list of 
   inside it, clears leftovers there at startup, and deletes each run's files
   when the run ends. Keep it on local disk, not a network share
   default = the system temporary folder
+--debug
+  Create additional diagnostic figures and outputs
+  default = False
 -l, --speclib
   Spectrum library in DIANN output format (must be .tsv or .parquet)
 -t, --threads
@@ -536,10 +539,13 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
     │   ├── config.json
     │   ├── decoylibsearch_coeffs.parquet
     │   └── params.txt
-    └── scoring/
-        ├── plex_set_features.parquet   (two or more channels)
-        ├── feature_importance.csv
-        └── [scoring_plots].png
+    ├── scoring/
+    │   ├── plex_set_features.parquet   (two or more channels)
+    │   ├── feature_importance.csv
+    │   └── [scoring_plots].png
+    └── debug/                (with --debug)
+        └── plots/
+            └── [debug_plots].png
 
 ```
 

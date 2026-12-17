@@ -32,6 +32,8 @@ from src.rt_alignment import (
 
 from tests.fixtures.data import SAMPLE_LIBRARY_ENTRY, SAMPLE_MS2_SPECTRUM, SAMPLE_FEATURE
 from src.rt_alignment import fit_im_alignment, fit_im_tolerance, fit_zero_mean_laplace_uniform_1d
+from src.rt_alignment import plot_rt_residuals_mixture
+from src import config
 
 
 
@@ -184,7 +186,7 @@ class TestCdfPlots:
         cdf_plots(emp_data, emp_p, percentile=0.999, boundary=5,
                 pred_data=pred_data, pred_p=pred_p, results_folder=results_folder)
         
-        out_file = tmp_path / "first_search/RTelbows.png"
+        out_file = tmp_path / "debug/plots/RTelbows.png"   # a --debug figure
         assert out_file.exists(), "Expected output plot file to be created."
 
     def test_cdf_data_computation(self):
@@ -336,6 +338,23 @@ class TestEmpiricalFit:
     def teardown_class(cls):
         cls.temp_dir.cleanup()
 
+    @pytest.mark.parametrize("debug", [False, True])
+    def test_percentile_plots_only_with_debug(self, tmp_path, monkeypatch, debug):
+        monkeypatch.setattr(config.args, "debug", debug)
+        (tmp_path / "first_search").mkdir()
+        try:
+            empirical_fit(self.output_df, str(tmp_path))
+        except RuntimeError as e:
+            if "Optimal parameters not found" in str(e):
+                pytest.skip("")
+            raise
+        # into debug/plots, apart from the figures every run makes
+        assert not os.listdir(tmp_path / "first_search")
+        debug_dir = tmp_path / "debug" / "plots"
+        written = os.listdir(debug_dir) if debug_dir.exists() else []
+        assert bool(written) == debug
+        assert all(n.startswith(("Percentile_", "rt_residuals_p")) for n in written)
+
     def test_empirical_fit_runs_without_error(self):
         os.makedirs(os.path.join(self.test_results_dir, "first_search"), exist_ok=True)
 
@@ -384,6 +403,17 @@ def test_empirical_fit_uses_the_cleanest_percentile_when_none_converges(monkeypa
     assert cor_filter.sum() > 800
     assert q[cor_filter].min() > 0.98          # the top-2% set, not 97 or lower
     assert q[cor_filter].min() < 0.99          # nor the noisier top 1%
+
+
+@pytest.mark.parametrize("feat, name", [("_empirical_final", "rt_residuals_empirical_final.png"),
+                                        ("_fine_tuned_final", "rt_residuals_fine_tuned_final.png"),
+                                        (35, "rt_residuals_p35.png")])
+def test_rt_residuals_plot_names_the_final_fit_apart_from_the_percentiles(tmp_path, feat, name):
+    # a --debug figure, so into debug/plots
+    residuals = np.random.default_rng(0).normal(0, 1, 500)
+    plot_rt_residuals_mixture(residuals, feat, weights=np.array([0.8, 0.2]), sigmas=np.array([1.0, 5.0]),
+                              results_folder=str(tmp_path))
+    assert os.listdir(tmp_path / "debug" / "plots") == [name]
 
 
 class TestFilterRtsByDense:
