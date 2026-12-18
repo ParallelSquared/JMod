@@ -1200,6 +1200,21 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal
     # Precursors no isolation window of this run can select are never
     # candidates.  Tested on the calibrated m/z, so each tag channel and decoy
     # is judged on its own m/z.
+    # TODO: prune the library to the runs' windows before prepare_library
+    # builds it.  This filter runs after decoys, tagging, finalize and top_n
+    # have covered every precursor; on a full 5plex entrapment library 51%
+    # (71.3M of 139.6M) were outside every window, and setup ran out of memory
+    # on 9plex.  Read the windows of every run file first without loading
+    # peaks (.raw: GetScanEvents + CreateFilterFromScanEvent, GetMass +/-
+    # GetIsolationWidth/2 as get_vals_raw; mzML: isolationWindow cvParams
+    # only; .d: DiaFrameMsMsWindows in analysis.tdf), take their union, and
+    # drop each tag channel and decoy outside it during tagging, before its
+    # fragment arrays are built.  Share one window helper with get_vals_raw /
+    # get_vals so both filters read windows the same way.  The m/z here is
+    # uncalibrated, so widen the margin beyond in_windows' 50 ppm to cover the
+    # calibration shift; this filter stays, so results are unchanged.  Note
+    # it changes the global q-value: spectrumLibrary.target_decoy_ratio
+    # (_run_experiment_files) would count only precursors some window can select.
     in_window = spec_lib.in_windows(rt_mz[:, 1], ms2scans)
     _n_out = int((~in_window).sum())
     if _n_out:

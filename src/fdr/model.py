@@ -128,6 +128,10 @@ class score_model():
                      'min_child_weight': .5}
             dtrain = xgb.DMatrix(X, y, weight=sample_weight, feature_names=list(X.columns))
             m.model = xgb.train(param, dtrain=dtrain, num_boost_round=self.rounds)
+            # TODO: predict the log-odds (output_margin=True) instead of the
+            # probability: in float32 every log-odds above ~17 is exactly 1.0,
+            # so the best IDs (and the protein groups scored by them) tie.
+            # Needs a full entrapment validation
             m.__predict_fn__ = lambda X: m.model.predict(xgb.DMatrix(X, feature_names=list(X.columns)))
         else:   # "nn"
             m.model = MLPClassifier((20, 20, 4), activation="relu")
