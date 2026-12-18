@@ -52,7 +52,6 @@ _NTERM_IONS = (0, 2, 3)
 
 FEATURE_FOLDER = "channel_fdr"
 FEATURE_FILE = "channel_features.parquet"
-FEATURE_IMPORTANCE_FILE = "feature_importance.csv"
 # The channel FDR's outputs, written into the feature table after the fit
 SCORE_COLUMNS = ["ChannelScore", "Channel_Qvalue"]
 
@@ -771,7 +770,6 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
     on it (fit_channel_fdr), adds its ChannelScore and
     Channel_Qvalue to the table, and writes:
       - FEATURE_FILE: the table
-      - FEATURE_IMPORTANCE_FILE: each feature's share of the model's gain
       - IDs vs Channel_Qvalue, the IDs retained at *fdr_threshold* and the
         feature importance (report_channel.plot_channel_fdr)
       - once fitted: logit(ChannelScore) per channel, with each channel's
@@ -803,19 +801,12 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
             # the decoy channel has no q-value: null, not NaN
             features = features.with_columns(pl.Series("ChannelScore", score, dtype=pl.Float64),
                                              pl.Series("Channel_Qvalue", q, dtype=pl.Float64).fill_nan(None))
-            write_feature_importance(importance, folder)
     features.write_parquet(os.path.join(folder, FEATURE_FILE))
     if features.height:
         from src.fdr.report_channel import plot_channel_fdr, plot_channel_scores
         plot_channel_fdr(features, folder, importance=importance, fdr_threshold=fdr_threshold)
         plot_channel_scores(features, folder, fdr_threshold=fdr_threshold)
     return features
-
-
-def write_feature_importance(importance, folder):
-    """*importance* (feature_importance's table) to
-    *folder*/FEATURE_IMPORTANCE_FILE."""
-    importance.to_csv(os.path.join(folder, FEATURE_IMPORTANCE_FILE))
 
 
 def channel_qvalues(ids, features, column="Channel_Qvalue"):

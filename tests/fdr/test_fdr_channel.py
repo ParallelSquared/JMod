@@ -6,11 +6,11 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from src.fdr.fdr_channel import (FEATURE_FILE, FEATURE_FOLDER, FEATURE_IMPORTANCE_FILE,
+from src.fdr.fdr_channel import (FEATURE_FILE, FEATURE_FOLDER,
                              add_set_comparisons, build_channel_features, _FROM_EXTREME, channel_qvalues, channel_specific_mask, fit_channel_fdr,
                              model_columns, per_channel_pep, per_channel_qvalues,
                              first_of_each, frag_error_features, longest_consecutive_scans, ms1_features, ms2_cycles, null_placeholders,
-                             run_channel_fdr, tag_sites, write_feature_importance, _CARRIED_FEATURES,
+                             run_channel_fdr, tag_sites, _CARRIED_FEATURES,
                              _row_features)
 from src.fdr.model import MIN_DECOYS, N_ITERATIONS, estimate_pep, model_matrix, target_decoy_qvalues
 from src.mass_tags import available_tags
@@ -635,10 +635,6 @@ class TestRepeatedFragmentIdentities:
         assert any("more than once" in r.getMessage() for r in app_log)
 
 
-_IMPORTANCE = pd.DataFrame({"share_of_gain": [0.6, 0.4], "share_of_gain_sd": [0.05, 0.02]},
-                           index=pd.Index(["ms1_cor", "z"], name="feature"))
-
-
 class TestWriteChannelFeatures:
     def test_written_to_the_channel_fdr_folder(self, tmp_path):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
@@ -661,7 +657,6 @@ class TestWriteChannelFeatures:
         written = pl.read_parquet(tmp_path / FEATURE_FOLDER / FEATURE_FILE)
         assert written["ChannelScore"].to_list() == [None, None]
         assert written["Channel_Qvalue"].to_list() == [None, None]
-        assert not (tmp_path / FEATURE_FOLDER / FEATURE_IMPORTANCE_FILE).exists()
 
     def test_the_model_is_fitted_on_the_features_only(self):
         columns = ["seq", "z", "channel", "is_decoy_channel", "Qvalue", "untag_seq", "protein",
@@ -708,11 +703,6 @@ class TestWriteChannelFeatures:
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
         _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
         assert calls == [(os.path.join(str(tmp_path), FEATURE_FOLDER), 0.01)]
-
-    def test_feature_importance_written_to_its_file(self, tmp_path):
-        write_feature_importance(_IMPORTANCE, str(tmp_path))
-        back = pd.read_csv(tmp_path / FEATURE_IMPORTANCE_FILE, index_col="feature")
-        pd.testing.assert_frame_equal(back, _IMPORTANCE)
 
 
 class TestPerChannelQvalues:
@@ -788,7 +778,9 @@ def _fit_run(n_peptides=150, seed=0):
 
 @pytest.fixture(scope="module")
 def fitted():
-    features = _fit_run()
+    # 300 peptides: at 150 the model never separates the channels (no row reaches
+    # q <= 0.01), and then splits on the noise as often as on the signal
+    features = _fit_run(n_peptides=300)
     return features, fit_channel_fdr(features, ["signal", "noise", "constant"])
 
 
@@ -810,8 +802,9 @@ class TestFit:
         _, (_, _, importance) = fitted
         assert importance.index[0] == "signal"
         assert "constant" not in importance.index                 # left out, no information
-        assert importance["share_of_gain"].sum() == pytest.approx(1.0)
-        assert (importance["share_of_gain_sd"] >= 0).all()           # over the folds
+        assert importance["share_of_total_gain"].sum() == pytest.approx(1.0)
+        assert (importance["share_of_total_gain_sd"] >= 0).all()     # over the folds
+        assert importance["share_of_total_gain"].is_monotonic_decreasing
 
     def test_rows_out_of_the_training_mask_are_scored_but_never_trained_on(self, monkeypatch):
         import xgboost

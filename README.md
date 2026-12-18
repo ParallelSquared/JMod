@@ -531,8 +531,7 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
     ├── first_search/
     │   └── firstSearch.tsv
     ├── channel_fdr/          (with a decoy channel)
-    │   ├── channel_features.parquet
-    │   └── feature_importance.csv
+    │   └── channel_features.parquet
     ├── outputs/
     │   ├── all_IDs_filtered.parquet
     │   ├── all_precursors.parquet
@@ -540,8 +539,7 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
     │   ├── decoylibsearch_coeffs.parquet
     │   └── params.txt
     ├── scoring/
-    │   ├── plex_set_features.parquet   (two or more channels)
-    │   └── feature_importance.csv
+    │   └── plex_set_features.parquet   (two or more channels)
     └── debug/                (with --debug)
         └── plots/
             └── [debug_plots].png

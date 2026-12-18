@@ -10,7 +10,7 @@ from src.fdr.fdr_plexset import (FEATURE_FILE, FIRST_MODEL_OUTPUTS, fit_plex_sco
                               run_plex_scoring, set_features)
 from src.fdr.model import MIN_DECOYS
 from src import config
-from src.fdr.report import (ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, IMPORTANCE_PLOT,
+from src.fdr.report import (ECDF_PLOT, FOLDER, HIST_PLOT, IDS_PLOT, IMPORTANCE_PLOT,
                             SCORE_PLOT, plot_feature_distributions, write_scoring_report)
 
 
@@ -338,7 +338,7 @@ class TestRunPlexScoring:
         def fitted(features, columns, ratio):
             n = features.height
             return np.arange(n, dtype=float), np.full(n, 0.5), pd.DataFrame(
-                {"share_of_gain": [1.0], "share_of_gain_sd": [0.0]}, index=pd.Index(["x"], name="feature"))
+                {"share_of_total_gain": [1.0], "share_of_total_gain_sd": [0.0]}, index=pd.Index(["x"], name="feature"))
 
         monkeypatch.setattr(fdr_plexset, "fit_plex_scoring", fitted)
         score, q = run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
@@ -348,7 +348,7 @@ class TestRunPlexScoring:
         assert q.tolist()[:3] == [0.5, 0.5, 0.5]
         written = pl.read_parquet(os.path.join(tmp_path, FOLDER, FEATURE_FILE))
         # the shared scoring report, beside the table in the run's one scoring folder
-        for name in (FEATURE_IMPORTANCE_FILE, SCORE_PLOT):
+        for name in (IMPORTANCE_PLOT, SCORE_PLOT):
             assert os.path.exists(os.path.join(tmp_path, FOLDER, name))
         assert written["Qvalue"].to_list() == [0.5, 0.5] and written["PredVal"].to_list() == [0.0, 1.0]
 
@@ -374,7 +374,7 @@ class TestPlotFeatureDistributions:
 
     @staticmethod
     def _importance(*features):
-        return pd.DataFrame({"share_of_gain": np.linspace(1, 0.1, len(features)), "share_of_gain_sd": 0.0},
+        return pd.DataFrame({"share_of_total_gain": np.linspace(1, 0.1, len(features)), "share_of_total_gain_sd": 0.0},
                             index=pd.Index(list(features), name="feature"))
 
     def test_both_plots_written(self, tmp_path):
@@ -401,7 +401,7 @@ class TestFeatureImportancePlot:
         boxes = []
         monkeypatch.setattr(report, "save_figure", lambda path, fig: boxes.append(
             (tuple(fig.axes[0].get_position().bounds), [t.get_text() for t in fig.axes[0].get_yticklabels()])))
-        importance = pd.DataFrame({"share_of_gain": np.linspace(1, 0.1, len(names)), "share_of_gain_sd": 0.0},
+        importance = pd.DataFrame({"share_of_total_gain": np.linspace(1, 0.1, len(names)), "share_of_total_gain_sd": 0.0},
                                   index=pd.Index(names, name="feature"))
         report.plot_feature_importance(importance, str(tmp_path))
         return boxes[0]
@@ -447,10 +447,10 @@ class TestScoringReportFigures:
 
     def test_without_debug(self, tmp_path, monkeypatch):
         self._write(tmp_path, False, monkeypatch)
-        assert set(os.listdir(tmp_path / FOLDER)) == {FEATURE_IMPORTANCE_FILE, IMPORTANCE_PLOT, SCORE_PLOT}
+        assert set(os.listdir(tmp_path / FOLDER)) == {IMPORTANCE_PLOT, SCORE_PLOT}
         assert not (tmp_path / "debug").exists()
 
     def test_with_debug(self, tmp_path, monkeypatch):
         self._write(tmp_path, True, monkeypatch)
-        assert set(os.listdir(tmp_path / FOLDER)) == {FEATURE_IMPORTANCE_FILE, IMPORTANCE_PLOT, SCORE_PLOT}
+        assert set(os.listdir(tmp_path / FOLDER)) == {IMPORTANCE_PLOT, SCORE_PLOT}
         assert set(os.listdir(tmp_path / "debug" / "plots")) == {IDS_PLOT, ECDF_PLOT, HIST_PLOT}

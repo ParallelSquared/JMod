@@ -290,14 +290,18 @@ def informative_features(X, name):
 
 
 def feature_importance(model):
-    """Each feature's share of the model's gain: a table, one row per feature,
-    highest first, of its mean (IMPORTANCE_COLUMN) and standard deviation
-    (IMPORTANCE_SPREAD_COLUMN) over the CV folds' models."""
+    """Each feature's share of the CV folds' models' total gain (the gain summed
+    over the splits on it): a table, one row per feature, highest first, of its
+    mean (IMPORTANCE_COLUMN) and standard deviation (IMPORTANCE_SPREAD_COLUMN)
+    over the folds.  The total gain, not the mean gain per split, which puts a
+    feature split on once, near the root, above those the model leans on far
+    more.  A random forest's is its impurity decrease (sklearn's
+    feature_importances_), also a total over the splits."""
     rows = []
     for fold in model.models:
         if model.model_type == "xg":
-            gain = fold.model.get_score(importance_type="gain")
-            rows.append([gain.get(c, 0.0) for c in model.columns])
+            total = fold.model.get_score(importance_type="total_gain")
+            rows.append([total.get(c, 0.0) for c in model.columns])
         else:
             rows.append(list(np.asarray(fold.model.feature_importances_, dtype=float)))
     table = pd.DataFrame(rows, columns=model.columns)

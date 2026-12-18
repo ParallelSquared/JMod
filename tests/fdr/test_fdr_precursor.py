@@ -20,7 +20,12 @@ from src.utils.errors import JModError
 from src.fdr.fdr_precursor import score_precursors
 
 
-def test_score_precursors_minimal_fixed(tmp_path):
+def test_score_precursors_minimal_fixed(tmp_path, monkeypatch):
+    # the importance table the scoring report plots
+    from src.fdr import report
+    plotted, plot = [], report.plot_feature_importance
+    monkeypatch.setattr(report, "plot_feature_importance",
+                        lambda importance, folder, **kw: (plotted.append(importance), plot(importance, folder, **kw)))
     # Need enough samples for 5-fold CV with iterative negative mining.  Targets
     # are separated from decoys as in a real run (higher coeff and features,
     # smaller errors), with overlap, so the model has something to learn and its
@@ -52,13 +57,12 @@ def test_score_precursors_minimal_fixed(tmp_path):
     assert len(out) == len(fdc)
     # the same report as the plex-set scoring's, of the last iteration's model, in scoring/;
     # IDs vs Qvalue and the feature distributions only with --debug
-    from src.fdr.report import ECDF_PLOT, FEATURE_IMPORTANCE_FILE, FOLDER, HIST_PLOT, IDS_PLOT, SCORE_PLOT
+    from src.fdr.report import ECDF_PLOT, FOLDER, HIST_PLOT, IDS_PLOT, IMPORTANCE_PLOT, SCORE_PLOT
     written = {p.name for p in (tmp_path / FOLDER).iterdir()}
-    assert {FEATURE_IMPORTANCE_FILE, "feature_importance.png", SCORE_PLOT} <= written
-    assert not {IDS_PLOT, ECDF_PLOT, HIST_PLOT} & written
+    assert {IMPORTANCE_PLOT, SCORE_PLOT} <= written
     assert not [name for name in written if "XGBoost" in name]           # no per-fold plots
-    importance = pd.read_csv(tmp_path / FOLDER / FEATURE_IMPORTANCE_FILE, index_col="feature")
-    assert {"feature1", "feature2", "coeff_qbin"} <= set(importance.index)
+    assert not {IDS_PLOT, ECDF_PLOT, HIST_PLOT} & written
+    assert {"feature1", "feature2", "coeff_qbin"} <= set(plotted[0].index)
 
 
 def _precursors(n, is_decoy):

@@ -42,7 +42,7 @@ class TestChannelFdrPlots:
 
     @staticmethod
     def _importance():
-        return pd.DataFrame({"share_of_gain": [0.6, 0.3, 0.1], "share_of_gain_sd": [0.05, 0.02, 0.01]},
+        return pd.DataFrame({"share_of_total_gain": [0.6, 0.3, 0.1], "share_of_total_gain_sd": [0.05, 0.02, 0.01]},
                             index=pd.Index(["ms1_cor", "cosine_chan", "z"], name="feature"))
 
     def test_feature_importance(self, tmp_path):

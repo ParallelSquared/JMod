@@ -33,7 +33,6 @@ from src.utils.figures import BLUE, debug_folder, panel, save_figure
 from src.utils.logger import logger
 
 FOLDER = "scoring"
-FEATURE_IMPORTANCE_FILE = "feature_importance.csv"
 IDS_PLOT = "ids_vs_qvalue.png"
 SCORE_PLOT = "score.png"
 # The features with the most gain, each group's distribution of them
@@ -41,26 +40,26 @@ SCORE_PLOT = "score.png"
 ECDF_PLOT = "ecdf_top_features.png"
 HIST_PLOT = "hist_top_features.png"
 N_PLOTTED_FEATURES = 30
-# Each feature's share of the model's gain, over the CV folds: mean and spread
-# (model.feature_importance's table)
-IMPORTANCE_COLUMN = "share_of_gain"
-IMPORTANCE_SPREAD_COLUMN = "share_of_gain_sd"
+# model.feature_importance's table: each feature's share of the model's total
+# gain (the gain summed over the splits on it), over the CV folds' models: mean
+# and spread
+IMPORTANCE_COLUMN = "share_of_total_gain"
+IMPORTANCE_SPREAD_COLUMN = "share_of_total_gain_sd"
 
 
 def write_scoring_report(table, importance, folder, fdr_threshold, unit):
-    """The scoring's files for one run into *folder*: FEATURE_IMPORTANCE_FILE
-    and its plot (report.plot_feature_importance) and the score of the targets
-    and the decoys; with --debug also the IDs against Qvalue and the top
-    features' distributions, into the run's debug_folder.  *table* is one row
-    per scored *unit* ("precursor" or "plex set"): its is_decoy, PredVal,
-    Qvalue and features; *importance* model.feature_importance's table, or
-    None for a model without one (no importance file, nor feature
-    distributions, which are ranked by it)."""
+    """The scoring's figures for one run into *folder*: the feature importance
+    (report.plot_feature_importance) and the score of the targets and the
+    decoys; with --debug also the IDs against Qvalue and the top features'
+    distributions, into the run's debug_folder.  *table* is one row per scored
+    *unit* ("precursor" or "plex set"): its is_decoy, PredVal, Qvalue and
+    features; *importance* model.feature_importance's table, or None for a
+    model without one (no importance plot, nor feature distributions, which are
+    ranked by it)."""
     os.makedirs(folder, exist_ok=True)
     # *folder* is <run>/scoring
     debug = debug_folder(os.path.dirname(os.path.normpath(folder))) if config.args.debug else None
     if importance is not None:
-        importance.to_csv(os.path.join(folder, FEATURE_IMPORTANCE_FILE))
         plot_feature_importance(importance, folder)
         if debug:
             plot_feature_distributions(table, importance, debug, fdr_threshold, unit=unit)
@@ -281,8 +280,8 @@ def _short(name):
 
 def plot_feature_importance(importance, folder, top=TOP_FEATURES):
     """The *top* features of *importance* (model.feature_importance's
-    table), the most important at the top: each one's mean share of the gain
-    over the CV folds' models, with their standard deviation as error bars.  In
+    table), the most important at the top: each one's mean share of the total
+    gain over the CV folds' models, with their standard deviation as error bars.  In
     the style of the run's own scoring plots (score_model), which draw one of
     these per fold.  Into *folder*/IMPORTANCE_PLOT."""
     shown = importance.sort_values(IMPORTANCE_COLUMN, ascending=False).head(top).iloc[::-1]
@@ -295,7 +294,7 @@ def plot_feature_importance(importance, folder, top=TOP_FEATURES):
     # centred on the panel, not the bars (which start past the names), so it fits
     fig.suptitle("Feature Importance" + (f" (top {len(shown)} of {len(importance)})"
                                          if len(shown) < len(importance) else ""))
-    ax.set_xlabel("Share of gain (mean ± SD over CV folds)")
+    ax.set_xlabel("Share of total gain (mean ± SD, CV folds)")
     ax.set_xlim(left=0)                # a share is never below 0; the error bars may reach past it
     # fixed margins, not fitted to the names, so every importance plot's bars line up
     fig.subplots_adjust(left=IMPORTANCE_LEFT, right=0.96, top=0.9, bottom=0.14)
