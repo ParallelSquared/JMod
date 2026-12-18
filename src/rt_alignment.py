@@ -1244,8 +1244,7 @@ def plot_im_prediction(obs_im, pred_im, results_folder=None, label="JRIF"):
     ax.plot([lo, hi], [lo, hi], color="grey", linestyle=":", linewidth=1, label="identity")
     ax.set_xlabel(f"predicted 1/K0 ({label})")
     ax.set_ylabel("observed 1/K0 (held out)")
-    ax.set_title(f"IM prediction (n={obs.size}, "
-                 f"median |error| {np.median(np.abs(obs - pred)):.4f})")
+    ax.set_title("IM prediction")
     ax.legend()
     fig.tight_layout()
     save_figure(results_folder + "/first_search/IMfit.png", fig)
@@ -1630,12 +1629,19 @@ def alignment_plots(filtered_output,
                     rt_dist_params,
                     rt_tol,
                     ms1_tol,
-                    results_folder=None):
+                    results_folder=None,
+                    rt_choice=None):
+        """The first search's RT and m/z alignment figures, for the run's report
+        page.  *rt_choice* ("empirical" or "fine-tuned"), the RT model chosen, is
+        named in RTfit's title."""
+        # TODO: no RT unit in these titles and axes: once RT units are standardized
+        # across vendors (minutes on .raw/.mzML, seconds on .d), put the unit here.
         ##plot RT alignment
         panel()
         plt.scatter(filtered_output.lib_rt,np.array(filtered_output.rt),label="Original_RT",s=.1)
         plt.scatter(filtered_output.lib_rt,orig_spl(filtered_output.lib_rt),label="Predicted_RT",s=1)
         # plt.legend()
+        plt.title("Observed vs Library RT")
         plt.xlabel("Library RT")
         plt.ylabel("Observed RT")
         # plt.show()
@@ -1648,6 +1654,7 @@ def alignment_plots(filtered_output,
         plt.scatter(filtered_output.updated_lib_rt,np.array(filtered_output.rt),label="Original_RT",s=.1)
         plt.scatter(filtered_output.updated_lib_rt,rt_spl(filtered_output.updated_lib_rt),label="Predicted_RT",s=1)
         # plt.legend()
+        plt.title("Observed vs Updated RT" + (f": {rt_choice} chosen" if rt_choice else ""))
         plt.xlabel("Updated Library RT")
         plt.ylabel("Observed RT")
         # plt.show()
@@ -1668,6 +1675,7 @@ def alignment_plots(filtered_output,
         lims = plt.ylim()
         y_lim = min(10,np.max(np.abs(lims)))
         # plt.ylim(-y_lim,y_lim)
+        plt.title("RT Residuals")
         plt.xlabel("Updated Library RT")
         plt.ylabel("RT Residuals")
         # plt.show()
@@ -1682,6 +1690,7 @@ def alignment_plots(filtered_output,
         plt.vlines([-rt_tol,rt_tol],0,max(vals),color="r")
         # plt.vlines([-4*rt_stddev,4*rt_stddev],0,max(vals),color="g")
         plt.text(rt_tol,max(vals),np.round(rt_tol,2))
+        plt.title("RT Calibration")
         plt.xlabel("RT difference")
         plt.ylabel("Frequency")
         plt.legend()
@@ -1695,6 +1704,7 @@ def alignment_plots(filtered_output,
         plt.scatter(filtered_output.updated_lib_rt,np.array(filtered_output.mz_diffs),label="Original_MZ",s=1,alpha=min(1,5/((len(np.array(filtered_output.rt))//1000)+1)))
         plt.scatter(filtered_output.updated_lib_rt,f_rt_mz(filtered_output.updated_lib_rt),label="Predicted_MZ",s=1)
         # plt.legend()
+        plt.title(f"Precursor m/z error over RT (n = {len(np.asarray(filtered_output.rt)):,})", pad=14)   # above the 1e-5
         plt.xlabel("Updated RT")
         plt.ylabel("m/z difference (relative)")
         # plt.show()
@@ -1707,6 +1717,7 @@ def alignment_plots(filtered_output,
         plt.scatter(np.array(filtered_output.mz),(filtered_output.mz_diffs-f_rt_mz(filtered_output.updated_lib_rt)),label="Original_MZ",s=1,alpha=min(1,5/((len(np.array(filtered_output.updated_lib_rt))//1000)+1)))
         plt.scatter(filtered_output.mz,mz_spl(filtered_output.mz),label="Predicted_MZ",s=1)
         # plt.legend()
+        plt.title("Precursor m/z error over m/z, after RT correction", pad=14)
         plt.xlabel("m/z")
         plt.ylabel("m/z difference (relative)")
         # plt.show()
@@ -1724,6 +1735,7 @@ def alignment_plots(filtered_output,
         plt.vlines([-ms1_tol,ms1_tol],0,max(vals)*.8,color="r")
         # plt.vlines([-4*mz_stddev,4*mz_stddev],0,50,color="g")
         plt.text(ms1_tol,max(vals)*.8,f"{np.round(1e6*ms1_tol,2)} ppm")
+        plt.title("m/z Calibration")
         plt.xlabel("m/z difference (relative)")
         plt.ylabel("Frequency")
         plt.legend()
@@ -2015,6 +2027,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         use_predictions = pred_cdf_auc > emp_cdf_auc or return_rt_models
 
         if use_predictions:
+            rt_choice = "fine-tuned"   # named in the RT fit's title (alignment_plots)
             if pred_cdf_auc > emp_cdf_auc:
                 logger.info("Fine-tuned retention times chosen")
             else:
@@ -2044,6 +2057,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
 
         else:
             logger.info("Empirical retention times chosen")
+            rt_choice = "empirical"
             # Fit 2-component zero-mean GMM to residuals
             # TODO: when empirical wins, the RT tolerance (boundary) comes from a GMM on
             # in-sample residuals (all_emp_diffs, the rows the spline was fitted on);
@@ -2076,6 +2090,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     else:
 
         logger.info("Using Empirical w/o Fine Tuning")
+        rt_choice = "empirical"
         updatedLibrary = _OwnIRT(librarySpectra)
         all_lib_keys = list(librarySpectra)
         rt_spl = emp_rt_spl
@@ -2402,7 +2417,8 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
                             rt_dist_params=(rt_amplitude,rt_mean,rt_stddev),
                             rt_tol=runState.opt_rt_tol,
                             ms1_tol=runState.opt_ms1_tol,
-                            results_folder=results_folder)
+                            results_folder=results_folder,
+                            rt_choice=rt_choice)
         
         if config.args.debug:
             cdf_plots(emp_data,emp_p,percentile,boundary,pred_data,pred_p,results_folder=results_folder)
@@ -3120,6 +3136,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         ### compare original empirical RTs to fintuned RTs
         
         if pred_cdf_auc>emp_cdf_auc: ## Predictions are better
+            rt_choice = "fine-tuned"
             logger.info("Fine-tuned retention times chosen")
     
             boundary = fit_errors(all_pred_diffs,limit,percentile)
@@ -3135,6 +3152,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
             ## keep the library RTs the same
     
             logger.info("Empirical retention times chosen")
+            rt_choice = "empirical"
             
             boundary = fit_errors(all_emp_diffs,limit,percentile)
     
@@ -3150,6 +3168,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
     else:
     # """
         logger.info("Using Empirical w/o Fine Tuning")
+        rt_choice = "empirical"
         updatedLibrary = _OwnIRT(librarySpectra)
         all_lib_keys = list(librarySpectra)
 
@@ -3347,6 +3366,8 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         #     with open(results_folder+"/ms2_func","wb") as dill_file:
         #         dill.dump(ms2_func,dill_file)
             
+        # TODO: no RT unit in these titles and axes: once RT units are standardized
+        # across vendors (minutes on .raw/.mzML, seconds on .d), put the unit here.
         ##plot RT alignment
         filter_bool = np.logical_and.reduce([*all_diff_bools,rt_filter_bool])
         
@@ -3364,6 +3385,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("Library RT")
         plt.ylabel("Observed RT")
         # plt.show()
+        plt.title("Observed vs Library RT")
         save_figure(results_folder+"/first_search/OriginalRTfit.png")
             
         ### want this later
@@ -3378,6 +3400,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.legend(markerscale=10)
         plt.xlabel("Updated Library RT")
         plt.ylabel("Observed RT")
+        plt.title("Observed vs Updated RT" + (f": {rt_choice} chosen" if rt_choice else ""))
         save_figure(results_folder+"/first_search/RTfit.png")
         
         panel()
@@ -3391,6 +3414,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("RT difference")
         plt.ylabel("Frequency") 
         # plt.show()
+        plt.title("RT Calibration")
         save_figure(results_folder+"/first_search/RTdiff.png")
         
         
@@ -3438,6 +3462,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.legend(markerscale=10)
         plt.xlabel("Updated Library RT")
         plt.ylabel("RT Residuals")
+        plt.title("RT Residuals")
         save_figure(results_folder+"/first_search/RtResidual.png")
         
         
@@ -3484,6 +3509,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("Updated RT")
         plt.ylabel("m/z difference (relative)")
         # plt.show()
+        plt.title(f"Precursor m/z error over RT (n = {len(rts):,})", pad=14)   # above the 1e-5
         save_figure(results_folder+"/first_search/MZrtfit.png")
         
         ##plot mz alignment
@@ -3494,6 +3520,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("m/z")
         plt.ylabel("m/z difference (relative)")
         # plt.show()
+        plt.title("Precursor m/z error over m/z, after RT correction", pad=14)
         save_figure(results_folder+"/first_search/MZfit.png")
         
         
@@ -3509,6 +3536,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("m/z difference (relative)")
         plt.ylabel("Frequency")
         # plt.show()
+        plt.title("m/z Calibration")
         save_figure(results_folder+"/first_search/MZdiff.png")
 
         plt.close("all")

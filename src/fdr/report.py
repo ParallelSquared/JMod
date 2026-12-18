@@ -108,6 +108,7 @@ def plot_score(table, folder, bins=50, unit="plex set"):
     edges = np.histogram_bin_edges(score[np.isfinite(score)], bins)
     ax.hist(score[~is_decoy], edges, alpha=0.5, label=f"Targets ({int((~is_decoy).sum()):,})")
     ax.hist(score[is_decoy], edges, alpha=0.5, label=f"Decoys ({int(is_decoy.sum()):,})")
+    ax.set_title(f"{unit.capitalize()} score distribution")
     ax.set_xlabel("PredVal")
     ax.set_ylabel(f"{unit.capitalize()}s")
     ax.legend()

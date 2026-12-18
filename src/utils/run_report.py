@@ -60,8 +60,9 @@ LAYOUT = [
      "not made: no ion mobility data, or a timePlex search"),
     ("Scoring", ["scoring/score.png", "scoring/feature_importance.png", None, None],
      "not made"),
-    ("Channel FDR", ["channel_fdr/ids_vs_channel_qvalue.png", "channel_fdr/ids_retained_at_channel_qvalue.png",
-                     "channel_fdr/channel_score_by_channel.png", "channel_fdr/feature_importance.png"],
+    # the channel score and feature importance under the scoring's own
+    ("Channel FDR", ["channel_fdr/channel_score_by_channel.png", "channel_fdr/feature_importance.png",
+                     "channel_fdr/ids_vs_channel_qvalue.png", "channel_fdr/ids_retained_at_channel_qvalue.png"],
      "not made: no decoy channel"),
 ]
 COLUMNS = 4

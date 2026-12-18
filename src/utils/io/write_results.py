@@ -278,6 +278,8 @@ def _id_histogram(values, title, xlabel, folder, name):
     save_figure(os.path.join(folder, name), fig)
 
 
+# TODO: no RT unit on the ID plots' axes: once RT units are standardized across
+# vendors (minutes on .raw/.mzML, seconds on .d), put the unit here too.
 def plot_ids_over_rt(precursors, folder):
     """The precursors' RTs, a histogram.  Into *folder*/IDS_OVER_RT_PLOT."""
     _id_histogram(precursors["rt"].astype(float), "IDs over the gradient", "RT", folder, IDS_OVER_RT_PLOT)

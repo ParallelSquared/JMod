@@ -265,6 +265,25 @@ class TestAlignmentPlots:
         # Optional: assert all files exist
         assert len(list((tmp_path / 'first_search').iterdir())) == len(expected_files)
 
+    def test_each_figure_has_its_title(self, sample_filtered_output, dummy_splines, tmp_path, monkeypatch):
+        import matplotlib.pyplot as plt
+        import src.rt_alignment as rt_alignment
+        titles = {}
+
+        def save(path, fig=None):
+            titles[os.path.basename(path)] = plt.gca().get_title()
+            plt.close("all")
+
+        monkeypatch.setattr(rt_alignment, "save_figure", save)
+        orig_spl, rt_spl, f_rt_mz, mz_spl = dummy_splines
+        alignment_plots(sample_filtered_output, orig_spl, rt_spl, f_rt_mz, mz_spl, rt_dist_params=(1, 1, 1),
+                        rt_tol=1.0, ms1_tol=20e-6, results_folder=str(tmp_path), rt_choice="fine-tuned")
+        assert titles == {"OriginalRTfit.png": "Observed vs Library RT",
+                          "RTfit.png": "Observed vs Updated RT: fine-tuned chosen",
+                          "RtResidual.png": "RT Residuals", "RTdiff.png": "RT Calibration",
+                          "MZrtfit.png": "Precursor m/z error over RT (n = 10)",
+                          "MZfit.png": "Precursor m/z error over m/z, after RT correction", "MZdiff.png": "m/z Calibration"}
+
 
 class TestGetMultiplesAndFilter:
 

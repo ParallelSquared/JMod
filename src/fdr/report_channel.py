@@ -210,7 +210,7 @@ def plot_channel_scores(features, folder, fdr_threshold=0.01):
     ax.set_ylabel("logit(ChannelScore)")
     handles = [plt.Line2D([0], [0], color="black", linewidth=1.6, label=f"Channel_Qvalue = {fdr_threshold:g}")]
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=8, frameon=False)
-    fig.suptitle("ChannelScore", fontsize=11)
+    fig.suptitle("ChannelScore distribution", fontsize=11)
     fig.tight_layout(rect=(0, 0.06, 1, 1))
     save_figure(os.path.join(folder, SCORE_PLOT), fig)
 
