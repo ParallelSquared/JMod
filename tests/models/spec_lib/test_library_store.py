@@ -822,7 +822,7 @@ class TestFinalizeBitIdentity:
 class TestMemmapFinalize:
     """finalize_spectra(memmap_dir=...) must produce byte-identical arrays,
     backed by .npy maps: the spectrum side writable until freeze(), for each
-    run's reorder_spectra, the fragment side read-only."""
+    run's sort_spectra_by_rt, the fragment side read-only."""
 
     def test_memmap_matches_ram(self, tmp_path):
         ram = parse_fixture("library_edgecases", "tsv").finalize_spectra()
@@ -1119,7 +1119,7 @@ def test_parsed_precursors_are_in_library_rt_order():
 
 
 class TestReorderSpectra:
-    """reorder_spectra moves each entry's spectrum and top_n data to its
+    """sort_spectra_by_rt moves each entry's spectrum and top_n data to its
     place in the given RT order, targets and decoys apart, and changes
     nothing an entry index reads."""
 
@@ -1157,7 +1157,7 @@ class TestReorderSpectra:
         store = self._store()
         before = self._entries(store)
         rt = np.random.default_rng(0).uniform(0, 30, len(before))
-        assert store.reorder_spectra(rt)
+        assert store.sort_spectra_by_rt(rt)
         assert self._entries(store) == before
         self._assert_laid_out_in(store, rt)
         assert not store.spectrum_mz.flags.writeable and not store.spectrum_offsets.flags.writeable
@@ -1166,25 +1166,25 @@ class TestReorderSpectra:
         store = self._store()
         before = self._entries(store)
         rng = np.random.default_rng(1)
-        store.reorder_spectra(rng.uniform(0, 30, len(before)))
+        store.sort_spectra_by_rt(rng.uniform(0, 30, len(before)))
         rt = rng.uniform(0, 30, len(before))
-        store.reorder_spectra(rt)
+        store.sort_spectra_by_rt(rt)
         assert self._entries(store) == before
         self._assert_laid_out_in(store, rt)
 
     def test_a_layout_already_in_order_is_left_alone(self):
         store = self._store()
         rt = np.random.default_rng(2).uniform(0, 30, len(store.spectrum_offsets))
-        store.reorder_spectra(rt)
-        assert not store.reorder_spectra(rt)
+        store.sort_spectra_by_rt(rt)
+        assert not store.sort_spectra_by_rt(rt)
         identity = np.arange(len(store.spectrum_offsets), dtype=float)
-        assert not self._store().reorder_spectra(identity)
+        assert not self._store().sort_spectra_by_rt(identity)
 
     def test_memory_maps_are_rewritten_in_place(self, tmp_path):
         store = self._store(str(tmp_path))
         before = self._entries(store)
         rt = np.random.default_rng(3).uniform(0, 30, len(before))
-        assert store.reorder_spectra(rt)
+        assert store.sort_spectra_by_rt(rt)
         assert self._entries(store) == before
         on_disk = np.load(os.path.join(str(tmp_path), "spectrum_mz.npy"))
         assert on_disk.tobytes() == np.asarray(store.spectrum_mz).tobytes()
@@ -1192,7 +1192,7 @@ class TestReorderSpectra:
     def test_take_entries_after_a_reorder(self):
         store = _edgecases_store().finalize_spectra()
         before = [store.get_spectrum(i).tobytes() for i in range(len(store.mod_seq))]
-        store.reorder_spectra(np.arange(len(before), dtype=float)[::-1])
+        store.sort_spectra_by_rt(np.arange(len(before), dtype=float)[::-1])
         kept = np.array([2, 0, 3])
         taken = store.take_entries(kept)
         assert [taken.get_spectrum(i).tobytes() for i in range(len(kept))] == [before[k] for k in kept]
@@ -1201,7 +1201,7 @@ class TestReorderSpectra:
         store = iso_library(_with_decoys(), tag=None, n_iso=3)
         store.bulk_set_top_n(3)
         before = store.monoisotopic_targets()
-        store.reorder_spectra(np.random.default_rng(4).uniform(0, 30, len(store.spectrum_offsets)))
+        store.sort_spectra_by_rt(np.random.default_rng(4).uniform(0, 30, len(store.spectrum_offsets)))
         after = store.monoisotopic_targets()
         for i in range(store.n_targets):
             np.testing.assert_array_equal(after.get_spectrum(i), before.get_spectrum(i))

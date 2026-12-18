@@ -308,7 +308,6 @@ class TestMatchBetweenRuns:
         parent and use_emp_rt, and the input to build_mbr_library."""
         monkeypatch.setattr(config.args, "mbr", True)
         monkeypatch.setattr(config.args, "use_emp_rt", False)  # the final pass sets it
-        monkeypatch.setattr(config.args, "protein_fdr", "separate")  # and this
         runs, mbr_inputs = [], []
 
         def process_run(runState, *rest):
@@ -333,39 +332,6 @@ class TestMatchBetweenRuns:
         assert [args[1] for args in combined] == [first_pass, experiment_dir]
         assert mbr_experiment.mbr_inputs == ["combined IDs"]  # built from the first pass
         assert (tmp_path / "experiment" / "mbr_library").is_dir()
-
-    def test_the_final_pass_takes_the_mbr_protein_options(self, experiment, mbr_experiment, monkeypatch,
-                                                          tmp_path):
-        monkeypatch.setattr(config.args, "mbr_protein_fdr", "picked")
-        monkeypatch.setattr(config.args, "mbr_reuse_protein_groups", True)
-        protein_fdrs, calls = [], []
-        mbr_experiment_process = experiment.process_run
-
-        def process_run(runState, *rest):
-            protein_fdrs.append(config.args.protein_fdr)
-            mbr_experiment_process(runState, *rest)
-
-        def combine_runs(folders, parent_dir, *args, **kwargs):
-            calls.append(kwargs)
-            if parent_dir.endswith("first_pass"):  # what the first pass's combine writes
-                os.makedirs(parent_dir, exist_ok=True)
-                open(os.path.join(parent_dir, "protein_groups.parquet"), "w").close()
-            return "combined IDs"
-
-        monkeypatch.setattr(experiment, "process_run", process_run)
-        monkeypatch.setattr(experiment, "combine_runs", combine_runs)
-        experiment.main()
-        first_pass = os.path.join(str(tmp_path / "experiment"), "first_pass")
-        assert protein_fdrs == ["separate", "separate", "picked", "picked"]
-        assert [(c["protein_method"], c["protein_groups_from"]) for c in calls] == [
-            ("separate", None), ("picked", os.path.join(first_pass, "protein_groups.parquet"))]
-
-    def test_reusing_groups_the_first_pass_did_not_write_fails(self, monkeypatch, tmp_path):
-        from src import run_jmod
-        monkeypatch.setattr(config.args, "mbr_reuse_protein_groups", True)
-        with pytest.raises(JModError):
-            run_jmod._protein_options(str(tmp_path), mbr_pass=True)
-        assert run_jmod._protein_options(str(tmp_path), mbr_pass=False)["protein_groups_from"] is None
 
     def test_the_mbr_library_is_built_with_a_tag_that_has_no_decoy_channel(self, experiment, monkeypatch):
         """The MBR pass reads the input library again, so its tag is taken fresh
@@ -957,8 +923,11 @@ class TestCheckLibraryProteins:
         run_jmod.check_library_proteins(store)
         assert protein_column(store) is store.protein_group
         assert not [r for r in app_log if r.levelname == "WARNING"]
-        with pytest.raises(JModError):                      # Protein.Ids only: no groups to take
-            run_jmod.check_library_proteins(self._store(UniprotID="P1;P2"))
+        ids_only = self._store(UniprotID="P1;P2")           # no protein groups: its Protein.Ids
+        run_jmod.check_library_proteins(ids_only)
+        assert protein_column(ids_only) is ids_only.uniprot_id
+        with pytest.raises(JModError):                      # neither
+            run_jmod.check_library_proteins(self._store())
 
     def test_an_unknown_mode_fails(self, monkeypatch):
         from src import run_jmod, config
@@ -972,14 +941,6 @@ class TestCheckLibraryProteins:
         from src.utils.errors import JModError
         with pytest.raises(JModError):
             run_jmod.check_library_proteins(self._store())
-
-    @pytest.mark.parametrize("option", ["protein_fdr", "mbr_protein_fdr"])
-    def test_an_unknown_protein_fdr_fails(self, monkeypatch, option):
-        from src import run_jmod, config
-        from src.utils.errors import JModError
-        monkeypatch.setattr(config.args, option, "classic")
-        with pytest.raises(JModError):
-            run_jmod.check_library_proteins(self._store(UniprotID="P1"))
 
 
 class TestDecoyIrt:

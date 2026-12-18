@@ -218,48 +218,6 @@ default_dict = {
         'special_upload': False,
         'values': ['parsimony', 'restricted', 'library']
     },
-    # TODO: --protein_fdr, --mbr_protein_fdr and --mbr_reuse_protein_groups are
-    # here to evaluate picked protein FDR and MBR group reuse
-    # (protein_inference_plan.md): once entrapment-tested, keep what wins as
-    # the only behaviour and remove all three
-    'protein_fdr': {  ## how protein q-values rank target groups against decoy groups
-                      ## (fdr.fdr_protein.protein_run_qvalues): separate (all of them), or
-                      ## picked (a group drops when a better group of the other side has
-                      ## one of its proteins: picked protein group FDR, The et al. 2022)
-        'flags': ('--protein_fdr',),
-        'default': 'separate',
-        'takes_value': True,
-        'in_GUI': False,
-        'type': 'str',
-        'widget': '',
-        'tk_handle': None,
-        'special_upload': False,
-        'values': ['separate', 'picked']
-    },
-    'mbr_protein_fdr': {  ## --protein_fdr for the match-between-runs pass; unset, --protein_fdr's
-        'flags': ('--mbr_protein_fdr',),
-        'default': None,
-        'takes_value': True,
-        'in_GUI': False,
-        'type': 'str',
-        'widget': '',
-        'tk_handle': None,
-        'special_upload': False,
-        'values': ['separate', 'picked']
-    },
-    'mbr_reuse_protein_groups': {  ## the match-between-runs pass's combined output takes the first
-                                   ## pass's experiment protein groups, decoys through their targets'
-                                   ## groups, instead of inferring its own
-        'flags': ('--mbr_reuse_protein_groups',),
-        'default': False,
-        'takes_value': False,
-        'in_GUI': False,
-        'type': 'bool',
-        'widget': 'checkbox',
-        'tk_handle': None,
-        'special_upload': False,
-        'values': "+"
-    },
     'free_apex': {
         'flags': ('--free_apex',),
         'default': False,

@@ -117,7 +117,7 @@ class TestBuildFromFlatArrays:
 
 class TestAfterReorderSpectra:
     """A run reorders the library's spectrum data by its calibrated RT
-    (reorder_spectra) before building the index: the index must come out the
+    (sort_spectra_by_rt) before building the index: the index must come out the
     same as from the library as loaded, and still name each precursor by its
     library index."""
 
@@ -141,7 +141,7 @@ class TestAfterReorderSpectra:
         n = len(rt_mz)
         before = FragmentIndex.build(loaded, rt_mz, 10)
         before_frag_mz = loaded.top_n_frag_mz(np.arange(n))
-        assert reordered.reorder_spectra(rt_mz[:, 0])
+        assert reordered.sort_spectra_by_rt(rt_mz[:, 0])
         assert not np.array_equal(reordered.spectrum_offsets, loaded.spectrum_offsets)
         after = FragmentIndex.build(reordered, rt_mz, 10)
 

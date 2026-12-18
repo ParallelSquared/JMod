@@ -30,7 +30,7 @@ from statsmodels.nonparametric.smoothers_lowess import lowess
 from src.fdr.fdr_protein import experiment_protein_fdr
 from src.fdr.model import target_decoy_qvalues
 from src.utils.logger import logger
-from src.utils.parse_peptides import untag_sequences
+from src.utils.parse_peptides import change_seq, tag_site_residues, untag_sequences
 from src.utils.errors import JModError
 from src.utils.misc_functions import datestamped
 
@@ -108,38 +108,28 @@ _PRECURSOR_STACK_COLORS = [_BLUE_RAMP[1], _BLUE_RAMP[2], _BLUE_RAMP[4], _BLUE_RA
 
 
 def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_threshold,
-                 protein_mode="restricted", protein_method="separate", protein_groups_from=None):
+                 protein_mode="restricted"):
     """Combine the completed runs into one table, and plot it.
 
     *completed_run_folders* maps each completed run's index to its results
     folder.  Writes combined_filtered_IDs.parquet in *experiment_dir*: every
     run's IDs that pass the run-level FDR, with a global q-value per untagged
     precursor and, on the experiment's protein groups (collect_results), per
-    protein group.  Nothing is filtered on the global q-values; that is left
-    to the user.  The protein groups go in protein_groups.parquet beside it
-    (write_protein_groups): made with *protein_mode* (--protein_groups), or
-    the target groups of *protein_groups_from*, an earlier pass's such file,
-    for targets and decoys both (a decoy's protein string is its target's).
-    *protein_method* is --protein_fdr (fdr_protein.protein_run_qvalues).  The plots and run_index.txt go in an
+    protein group, made with *protein_mode* (--protein_groups).  Nothing is
+    filtered on the global q-values; that is left to the user.
+    The plots and run_index.txt go in an
     experiment_results folder beside it; those that compare runs only when
     there are enough runs to compare.  Each is datestamped if its name is
     taken.  Returns the combined table.
     """
     logger.info("")
     logger.info(f"Combining the results of {len(completed_run_folders)} run(s)")
-    protein_maps = None
-    if protein_groups_from:
-        logger.info(f"Protein groups from {os.path.abspath(protein_groups_from)}")
-        targets = read_protein_groups(protein_groups_from)[False]
-        protein_maps = {False: targets, True: targets}
-    df, untag_prec_global_qs, protein_maps = collect_results(completed_run_folders, target_decoy_ratio,
-                                                             fdr_threshold, protein_mode, protein_maps,
-                                                             protein_method)
+    df, untag_prec_global_qs, _ = collect_results(completed_run_folders, target_decoy_ratio, fdr_threshold,
+                                                  protein_mode)
 
     combined_path = datestamped(os.path.join(experiment_dir, "combined_filtered_IDs.parquet"))
     df.write_parquet(combined_path)
     logger.info(f"Combined IDs written to {os.path.abspath(combined_path)}")
-    write_protein_groups(protein_maps, datestamped(os.path.join(experiment_dir, "protein_groups.parquet")))
     proteins_path = datestamped(os.path.join(experiment_dir, "combined_proteins.parquet"))
     combined_proteins(df, fdr_threshold).write_parquet(proteins_path)
     logger.info(f"Combined proteins written to {os.path.abspath(proteins_path)}")
@@ -187,12 +177,10 @@ def write_run_index(df, completed_run_folders, results_dir):
             f.write(f"{run_idx}\t{data_files.get(run_idx, '')}\t{completed_run_folders[run_idx]}\n")
 
 
-def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein_mode="restricted",
-                    protein_maps=None, protein_method="separate"):
+def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein_mode="restricted"):
     """Every run's IDs, with a global q-value for each untagged precursor
     (global_qvalues), and on the experiment's protein groups
-    (fdr_protein.experiment_protein_fdr: made with *protein_mode*, or
-    *protein_maps*, an earlier pass's; q-values by *protein_method*) each run's
+    (fdr_protein.experiment_protein_fdr: made with *protein_mode*) each run's
     protein q-values and the groups' global one.  Each run's own groups and protein q-values are
     replaced.
 
@@ -214,8 +202,7 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein
     df = df.drop([c for c in ("protein_group", "Protein_Qvalue", "Protein_Channel_Qvalue") if c in available]
                  ).with_row_index("_row")
     proteins, protein_maps = experiment_protein_fdr(df.select("_row", *protein_inputs).collect().to_pandas(),
-                                                    fdr_threshold, protein_mode, protein_maps,
-                                                    protein_method, target_decoy_ratio)
+                                                    fdr_threshold, protein_mode, target_decoy_ratio)
     protein_columns = [c for c in ("protein_group", "Protein_Qvalue", "Protein_Channel_Qvalue",
                                    "Protein_Global_Qvalue") if c in proteins.columns]
     df = df.join(pl.from_pandas(proteins[["_row", *protein_columns]]).lazy(), on="_row", how="left")
@@ -292,30 +279,6 @@ def combined_proteins(df, fdr_threshold):
         .select(*keys, "Protein_Intensity", "N_Precursors_Global", *qvalues)
         .sort(keys)
     )
-
-
-def write_protein_groups(maps, path):
-    """The experiment's protein groups (fdr_protein.protein_group_maps) to
-    *path*: one row per protein string and side (is_decoy), with its group."""
-    pl.DataFrame(
-        [(string, decoy, group) for decoy, mapping in maps.items() for string, group in mapping.items()],
-        schema={"protein": pl.String, "is_decoy": pl.Boolean, "protein_group": pl.String}, orient="row",
-    ).write_parquet(path)
-
-
-def latest_protein_groups(directory):
-    """The newest protein_groups*.parquet (write_protein_groups, datestamped
-    when written again) in *directory*, or None."""
-    paths = [os.path.join(directory, f) for f in os.listdir(directory)
-             if f.startswith("protein_groups") and f.endswith(".parquet")] if os.path.isdir(directory) else []
-    return max(paths, key=os.path.getmtime) if paths else None
-
-
-def read_protein_groups(path):
-    """write_protein_groups' maps, from *path*."""
-    table = pl.read_parquet(path)
-    return {decoy: dict(table.filter(pl.col("is_decoy") == decoy).select("protein", "protein_group").iter_rows())
-            for decoy in (False, True)}
 
 
 def global_qvalues(df, key, target_decoy_ratio, qvalue_name):
@@ -631,9 +594,14 @@ def mbr_targets(targets, library_rts, mass_tag, SILAC, untag_prec=None):
     return mbr
 
 
+# --decoy rules that are their own inverse: applied to a decoy, they give its target
+_SELF_INVERSE_RULES = ("rev", "rev_nc", "rev_tag")
+
+
 def _composition(stripped, z):
     """Residue composition and charge, e.g. "EIKLV_2": what a decoy shares
-    with the target it was made from."""
+    with the target it was made from, under any --decoy rule that only
+    moves residues (mbr_decoys, for shuffle)."""
     return pl.Series(stripped, dtype=pl.String).str.split("").list.sort().list.join("") + "_" + z
 
 
@@ -643,9 +611,12 @@ def mbr_decoys(targets, decoy_rts, mass_tag, SILAC, rules, tag=None, tag_sites="
 
     A decoy is a function of its target's sequence alone (decoy_permutation),
     so it is the decoy create_decoy_lib makes from that target with the
-    first pass's *rules*, *tag* and *tag_sites*.  The targets with each
-    decoy's residues and charge are the candidates; their decoys are made,
-    and matched on untag_prec.
+    first pass's *rules* (--decoy), *tag* and *tag_sites*.  Each decoy's
+    target is found by applying *rules* to the decoy: rev, rev_nc and rev_tag
+    are their own inverses (rev_tag keeping the same tag sites).  shuffle,
+    seeded on the target's sequence, cannot be undone: its candidates are the
+    targets with the decoy's residues and charge (_composition).  The
+    candidates' decoys are made, and matched on untag_prec.
 
     Returns a store of the decoys found, in *decoy_rts*' order, each with its
     aligned RT as its iRT, or None when there are none.
@@ -657,10 +628,19 @@ def mbr_decoys(targets, decoy_rts, mass_tag, SILAC, rules, tag=None, tag_sites="
         untag_prec = library_untag_prec(targets, mass_tag, SILAC)
     decoy_prec = decoy_rts["untag_prec"]
     parts = decoy_prec.str.extract_groups(r"^(.*)_(\d+)$")
-    wanted = _composition(parts.struct.field("1").str.replace_all(r"\([^)]*\)", ""), parts.struct.field("2"))
-    composition = _composition(pl.Series(targets.seq, dtype=pl.String),
-                               pl.Series(targets.prec_z).cast(pl.Int64).cast(pl.String))
-    candidates = np.flatnonzero(composition.is_in(wanted.unique()).to_numpy())
+    decoy_seq, z = parts.struct.field("1"), parts.struct.field("2")
+    if rules in _SELF_INVERSE_RULES:
+        # untag_prec has no tag, so rev_tag is given the tag's residues: the
+        # positions a tagged library's tags anchor, and an untagged one's tag_sites
+        sites = tag_sites or tag_site_residues(tag)
+        target_prec = pl.Series([f"{change_seq(s, rules, tag_sites=sites)}_{c}"
+                                 for s, c in zip(decoy_seq.to_list(), z.to_list())], dtype=pl.String)
+        candidates = np.flatnonzero(untag_prec.is_in(target_prec.unique()).to_numpy())
+    else:
+        wanted = _composition(decoy_seq.str.replace_all(r"\([^)]*\)", ""), z)
+        composition = _composition(pl.Series(targets.seq, dtype=pl.String),
+                                   pl.Series(targets.prec_z).cast(pl.Int64).cast(pl.String))
+        candidates = np.flatnonzero(composition.is_in(wanted.unique()).to_numpy())
     made = SpectrumLibraryStore.from_target_with_decoys(targets.take_entries(candidates), rules,
                                                         tag=tag, tag_sites=tag_sites)
     n = made.n_targets

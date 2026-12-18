@@ -236,18 +236,6 @@ Some commonly used search parameters are listed below. A more extensive list of 
   default = restricted (each Protein.Ids string, less the proteins parsimony leaves out: precursors of A, B and A;B make 3 groups)
   other options: parsimony (groups inferred by parsimony from the library's Protein.Ids), library (the library's protein groups as written, as DIA-NN's --no-prot-inf)
 
---protein_fdr
-  How protein q-values rank target groups against decoy groups. Being evaluated; may be removed.
-  default = separate (every group)
-  other options: picked (a group drops when a better group of the other side shares a protein: picked protein group FDR, The et al. 2022)
-
---mbr_protein_fdr
-  --protein_fdr for the match-between-runs pass. Being evaluated; may be removed.
-  default = --protein_fdr's value
-
---mbr_reuse_protein_groups
-  The match-between-runs pass's combined output uses the first pass's protein groups, decoys through their targets' groups, instead of inferring its own. Being evaluated; may be removed.
-  default = False
 --free_apex
   Allow channels to be quantified in different scans. For example, useful for non-coeluting channels caused by deuterium.
   default = False

@@ -162,7 +162,7 @@ def _segment_gather(offsets, lengths):
 
 
 def _reorder_part(offsets, lengths, arrays, order, a, b, ring_limit=_REORDER_RING_LIMIT):
-    """reorder_spectra for one part (entries a to b) of one set of arrays
+    """sort_spectra_by_rt for one part (entries a to b) of one set of arrays
     sharing *offsets* and *lengths*.  Returns whether anything moved."""
     part_offsets = offsets[a:b]
     src_order = a + np.argsort(part_offsets, kind="stable")
@@ -795,7 +795,7 @@ class SpectrumLibraryStore:
         if np.array_equal(self.spectrum_offsets[:n], in_order):
             take = slice(0, spec_total)
         else:
-            # a run's reorder_spectra moved them: each target's peaks, by index
+            # a run's sort_spectra_by_rt moved them: each target's peaks, by index
             take = _segment_gather(self.spectrum_offsets[:n], spec_lengths)
         frag_codes = self.frag_names_data[take]
         keep = ~is_isotope(frag_codes)
@@ -1012,7 +1012,7 @@ class SpectrumLibraryStore:
 
         pre = self.spectrum_perm is not None
         # finalized spectra are read through their own offsets: a run's
-        # reorder_spectra lays them out apart from the frag arrays
+        # sort_spectra_by_rt lays them out apart from the frag arrays
         spec_gather = gather if pre else _segment_gather(self.spectrum_offsets[kept], frag_counts)
         return SpectrumLibraryStore(
             key_to_idx=None,
@@ -1154,7 +1154,7 @@ class SpectrumLibraryStore:
             frag_names_data[lo:hi] = self.frag_keys_data[g]
         if use_mmap:
             # flush the filled maps and reopen them (file-backed pages,
-            # writable for each run's reorder_spectra), and move the
+            # writable for each run's sort_spectra_by_rt), and move the
             # frag-side arrays onto disk the same way, read-only
             for name, arr in (("spectrum_mz", spectrum_mz),
                               ("spectrum_int", spectrum_int),
@@ -1176,7 +1176,7 @@ class SpectrumLibraryStore:
         self.spectrum_perm = None
         return self
 
-    def reorder_spectra(self, rt):
+    def sort_spectra_by_rt(self, rt):
         """Lay the spectrum data (spectrum_mz, spectrum_int, frag_names_data)
         and top_n data out in the order of *rt*, each entry's retention time,
         in place.  Targets and decoys are ordered separately, each in its own
@@ -3123,7 +3123,7 @@ class SpectrumLibraryStore:
         # ties), then contiguous _pidx.  Every array is laid out in this order,
         # so the entries a spectrum's RT window selects sit close together in
         # memory; each run then reorders the fragment data by its calibrated
-        # RT (reorder_spectra), which this order keeps short
+        # RT (sort_spectra_by_rt), which this order keeps short
         # Kept decoys follow the targets
         order = (["_decoy"] if keep_decoys else []) + ["_iRT", "_first_ridx"]
         prec_df = (prec_df.sort(order).drop("_first_ridx")
