@@ -2460,6 +2460,7 @@ def fit_to_lib2(dia_spec,
                decoy=False,
                output_folder=None,
                frag_index=None,
+               mz_lookup=None,
                ms1_rt=None,
                im_bin_ms1=None,
                split_ctx=None,
@@ -2582,6 +2583,12 @@ def fit_to_lib2(dia_spec,
             def _q(mzs, lo, hi):
                 return frag_index.query(mzs, lo, hi, prec_rt, rt_tol, atleast_m,
                                         im_gate_lo=_im_gate_lo, im_gate_hi=_im_gate_hi)
+        elif mz_lookup is not None and not ms1_mz:
+            # same candidates as the whole-library comparison below (src/mz_lookup.py)
+            def _q(mzs, lo, hi):
+                if rt_filter:
+                    return mz_lookup.closed_window(lo, hi, prec_rt, rt_tol)
+                return mz_lookup.closed_window(lo, hi)
         else:
             def _q(mzs, lo, hi):
                 sel = (rt_mz[:, 1] >= lo) & (rt_mz[:, 1] <= hi)
@@ -2608,6 +2615,12 @@ def fit_to_lib2(dia_spec,
                 prec_rt, rt_tol, atleast_m,
                 im_gate_lo=_im_gate_lo, im_gate_hi=_im_gate_hi
             )
+        elif mz_lookup is not None and not ms1_mz:
+            # same candidates as the whole-library comparison below (src/mz_lookup.py)
+            all_window_idxs = mz_lookup.centred_window(
+                prec_mz, windowWidth / 2,
+                prec_rt if rt_filter else None, rt_tol,
+                im_lo=_im_gate_lo, im_hi=_im_gate_hi)
         else:
             if ms1_mz:
                 _bool = (np.abs(rt_mz[:,1]-ms1_mz)/ms1_mz)<ms1_tol

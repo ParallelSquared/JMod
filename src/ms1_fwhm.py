@@ -18,6 +18,8 @@ This module only reads. Nothing it computes feeds scoring, FDR or
 quantification; the caller attaches the result as two columns immediately
 before the results are written.
 """
+import multiprocessing as mp
+import os
 import warnings
 
 import numpy as np
@@ -187,6 +189,43 @@ def _gaussian_fwhm(t, y, start):
     return float(SIGMA_TO_FWHM * sigma), 1.0 - float(np.sum(resid ** 2)) / ss_tot
 
 
+_STATE = None   # what _fit_groups reads; set by compute_ms1_fwhm before the workers are forked
+
+
+def _fit_groups(keys):
+    """{(seq, z[, time_channel]): (fwhm, r2)} for the channels of each precursor group in ``keys``."""
+    st = _STATE
+    fdc_group, timeplex, tag, SILAC = st["fdc_group"], st["timeplex"], st["tag"], st["SILAC"]
+    ms1_spectra, ms1_spec_idxs, ms1_rt = st["ms1_spectra"], st["ms1_spec_idxs"], st["ms1_rt"]
+    spectra, max_scans, vote_sigma, num_iso, mz_ppm = (st["spectra"], st["max_scans"], st["vote_sigma"],
+                                                       st["num_iso"], st["mz_ppm"])
+    fwhm_by_key = {}
+    for key in keys:
+        tag_group = fdc_group.get_group(key)
+        prec_seqs, prec_mzs, prec_z, _rt, _top, largest_coeff_scans, time_channel = \
+            get_seqs_and_mzs(fdc_group, timeplex, tag, key, SILAC)
+        vote_scans, _ = minmax_spec_window(largest_coeff_scans, ms1_spec_idxs, ms1_spectra,
+                                           spectra, VOTE_WINDOW)
+        voted_apex = _voted_apex(tag_group, vote_scans, vote_sigma)
+        scans, _ = minmax_spec_window(largest_coeff_scans, ms1_spec_idxs, ms1_spectra,
+                                      spectra, max_scans)
+        scans = np.asarray(scans)
+        apex_pos = int(np.searchsorted(scans, voted_apex))
+        lo = max(0, apex_pos - max_scans)
+        scans = scans[lo:apex_pos + max_scans + 1]
+        apex_pos -= lo
+
+        group_iso = [compute_isotopes(s, m, prec_z, num_iso, [tag, SILAC])
+                     for s, m in zip(prec_seqs, prec_mzs)]
+        p_lo, p_hi, coeffs = _grow_profile(ms1_spectra, ms1_spec_idxs, scans, apex_pos,
+                                           group_iso, mz_ppm)
+        t = np.array([ms1_rt[s] for s in scans[p_lo:p_hi + 1]])
+        for ci, prec_seq in enumerate(prec_seqs):
+            ch_key = (prec_seq, prec_z, time_channel) if timeplex else (prec_seq, prec_z)
+            fwhm_by_key[ch_key] = _gaussian_fwhm(t, coeffs[:, ci], apex_pos - p_lo)
+    return fwhm_by_key
+
+
 def compute_ms1_fwhm(dat, spectra, mz_ppm, mass_tag=None, SILAC=None, timeplex=False,
                      vote_sigma=1.0, elution_fwhm=None):
     """Gaussian MS1 FWHM and fit R² for each confident row of ``dat``.
@@ -225,31 +264,30 @@ def compute_ms1_fwhm(dat, spectra, mz_ppm, mass_tag=None, SILAC=None, timeplex=F
 
     group_cols = ["untag_seq", "z", "time_channel"] if timeplex else ["untag_seq", "z"]
     fdc_group = fdc.groupby(group_cols)
-    num_iso = config.num_iso_ms1
+    # One precursor group (its tag channels) at a time; the groups are independent, so they
+    # are fitted in worker processes (forked: they share the spectra), within --threads.
+    # JMOD_MS1_FWHM_WORKERS overrides the number (1 = in this process, as before).
+    global _STATE
+    _STATE = dict(fdc_group=fdc_group, timeplex=timeplex, tag=tag, SILAC=SILAC, ms1_spectra=ms1_spectra,
+                  ms1_spec_idxs=ms1_spec_idxs, ms1_rt=ms1_rt, spectra=spectra, max_scans=max_scans,
+                  vote_sigma=vote_sigma, num_iso=config.num_iso_ms1, mz_ppm=mz_ppm)
+    keys = list(fdc_group.groups)
+    nproc = int(os.environ.get("JMOD_MS1_FWHM_WORKERS", 0) or getattr(config.args, "threads", 1) or 1)
+    nproc = max(1, min(nproc, len(keys) // 2000))          # not worth forking for a small table
     fwhm_by_key = {}
-    for key in tqdm.tqdm(list(fdc_group.groups)):
-        tag_group = fdc_group.get_group(key)
-        prec_seqs, prec_mzs, prec_z, _rt, _top, largest_coeff_scans, time_channel = \
-            get_seqs_and_mzs(fdc_group, timeplex, tag, key, SILAC)
-        vote_scans, _ = minmax_spec_window(largest_coeff_scans, ms1_spec_idxs, ms1_spectra,
-                                           spectra, VOTE_WINDOW)
-        voted_apex = _voted_apex(tag_group, vote_scans, vote_sigma)
-        scans, _ = minmax_spec_window(largest_coeff_scans, ms1_spec_idxs, ms1_spectra,
-                                      spectra, max_scans)
-        scans = np.asarray(scans)
-        apex_pos = int(np.searchsorted(scans, voted_apex))
-        lo = max(0, apex_pos - max_scans)
-        scans = scans[lo:apex_pos + max_scans + 1]
-        apex_pos -= lo
-
-        group_iso = [compute_isotopes(s, m, prec_z, num_iso, [tag, SILAC])
-                     for s, m in zip(prec_seqs, prec_mzs)]
-        p_lo, p_hi, coeffs = _grow_profile(ms1_spectra, ms1_spec_idxs, scans, apex_pos,
-                                           group_iso, mz_ppm)
-        t = np.array([ms1_rt[s] for s in scans[p_lo:p_hi + 1]])
-        for ci, prec_seq in enumerate(prec_seqs):
-            ch_key = (prec_seq, prec_z, time_channel) if timeplex else (prec_seq, prec_z)
-            fwhm_by_key[ch_key] = _gaussian_fwhm(t, coeffs[:, ci], apex_pos - p_lo)
+    try:
+        if nproc > 1:
+            chunks = [keys[i::8 * nproc] for i in range(8 * nproc)]
+            with mp.get_context("fork").Pool(nproc) as pool:
+                for part in tqdm.tqdm(pool.imap_unordered(_fit_groups, chunks), total=len(chunks)):
+                    fwhm_by_key.update(part)
+        else:
+            fwhm_by_key = _fit_groups(tqdm.tqdm(keys))
+    except Exception as e:  # pragma: no cover - fork unavailable
+        logger.warning(f"MS1 FWHM: parallel run failed ({e}); running in one process")
+        fwhm_by_key = _fit_groups(tqdm.tqdm(keys))
+    finally:
+        _STATE = None
 
     row_keys = (zip(fdc["seq"], fdc["z"], fdc["time_channel"]) if timeplex
                 else zip(fdc["seq"], fdc["z"]))

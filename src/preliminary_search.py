@@ -209,8 +209,7 @@ def fit_with_features(dia_spectra, library_spectra, mass_tag, SILAC, ms1_ppm_err
     # 3. MS1 Lookup (The non-vectorized bottleneck, handled in a dedicated function)
     # Convert Polars DF to Python lists, run the loop, and convert result back to Polars.
     logger.info("Looking up MS1 data")
-    ms1_data_list = lookup_ms1_data_list(df, dia_spectra)
-    ms1_df = pl.DataFrame(ms1_data_list)
+    ms1_df = lookup_ms1_data(df, dia_spectra)   # = pl.DataFrame(lookup_ms1_data_list(df, dia_spectra))
 
     # Add the MS1 data columns back to the main DataFrame
     # Since the data was iterated in order, we can just horizontally stack (hstack)
@@ -611,6 +610,84 @@ def lookup_ms1_data_list(df: pl.DataFrame, dia_spectra):
             })
 
     return ms1_data
+
+
+def lookup_ms1_data(df: pl.DataFrame, dia_spectra) -> pl.DataFrame:
+    """lookup_ms1_data_list for every row at once: the same four columns, as a DataFrame.
+
+    lookup_ms1_data_list handles one first-search match at a time (parse the scan name, find
+    its MS1 scan, binary-search the peak nearest the theoretical m/z, append a dict); with tens
+    of millions of matches that loop was close to an hour of an Astral timePlex run.  Here the
+    rows are grouped by MS1 scan and each scan's m/z values are searched in one call.  The
+    arithmetic is that of Spectrum.closest_peak, in the same precision, so the values are the
+    same; the column types are those lookup_ms1_data_list gives for this run.
+    """
+    n = df.height
+    ms1scans = dia_spectra.ms1scans
+    if n == 0 or len(ms1scans) == 0 or any(len(s.mz) == 0 for s in ms1scans):
+        # nothing to gain, or a case the loop treats specially (an MS1 scan without peaks)
+        return pl.DataFrame(lookup_ms1_data_list(df, dia_spectra))
+
+    # the column types the loop would produce (they follow the peak arrays' types)
+    schema = pl.DataFrame(lookup_ms1_data_list(df.head(1), dia_spectra)).schema
+
+    # scan number of each row, as get_nearest_ms1_for_scan reads it
+    spec = df["spec_id"]
+    if spec.dtype == pl.Utf8:
+        scan_num = spec.str.extract(r"scan=(\d+)", 1).cast(pl.Int64, strict=False)
+        if scan_num.null_count():
+            bad = spec.filter(scan_num.is_null())[0]
+            raise ValueError(f"Could not parse scan number from ID '{bad}'")
+        scan_num = scan_num.to_numpy()
+    else:
+        scan_num = spec.to_numpy()
+    uniq, inv = np.unique(scan_num, return_inverse=True)
+    for u in uniq:
+        if int(u) not in dia_spectra.ms2_by_id:
+            raise KeyError(f"MS2 scan {int(u)} not found")
+    ms2_idx = np.fromiter((dia_spectra.ms2_by_id[int(u)] for u in uniq), dtype=np.int64, count=len(uniq))
+    ms1_idx = np.asarray(dia_spectra.ms2_to_ms1_map)[ms2_idx][inv]
+
+    theo = df["mz"].to_numpy().astype(np.float64)
+    peak_t = ms1scans[0].mz.dtype
+    # precision of `target_mz - peak` in closest_peak (a Python float minus a peak value)
+    diff_t = (1.0 - peak_t.type(0)).dtype
+    has_mob = ms1scans[0].mobility is not None
+
+    out_scan = np.empty(n, dtype=np.int64)
+    out_mz = np.empty(n, dtype=peak_t)
+    out_int = np.empty(n, dtype=ms1scans[0].intens.dtype)
+    out_mob = np.empty(n, dtype=np.float64) if has_mob else None
+
+    order = np.argsort(ms1_idx, kind="stable")
+    sorted_idx = ms1_idx[order]
+    starts = np.flatnonzero(np.r_[True, sorted_idx[1:] != sorted_idx[:-1]])
+    ends = np.r_[starts[1:], n]
+    for a, b in zip(starts, ends):
+        rows = order[a:b]
+        scan = ms1scans[int(sorted_idx[a])]
+        mz_array = scan.mz
+        t = theo[rows]
+        idx = np.searchsorted(mz_array, t)
+        last = len(mz_array) - 1
+        lo = np.clip(idx - 1, 0, last)
+        hi = np.clip(idx, 0, last)
+        td = t.astype(diff_t)
+        before_closer = np.abs(td - mz_array[lo].astype(diff_t)) <= np.abs(td - mz_array[hi].astype(diff_t))
+        closest = np.where(idx == 0, 0, np.where(idx > last, last, np.where(before_closer, lo, hi)))
+        out_scan[rows] = scan.scan_num
+        out_mz[rows] = mz_array[closest]
+        out_int[rows] = scan.intens[closest]
+        if has_mob:
+            out_mob[rows] = scan.mobility[closest]
+
+    res = pl.DataFrame({
+        "Ms1_spec_id": out_scan,
+        "closest_peak_mz_ms1": out_mz,
+        "closest_peak_intensity_ms1": out_int,
+        "precursor_mobility": out_mob if has_mob else pl.Series([None] * n, dtype=schema["precursor_mobility"]),
+    })
+    return res.with_columns(pl.col(k).cast(v) for k, v in schema.items())
 
 
 def adapt_output_df(df: pl.DataFrame, lib_rts: dict, rev_map: dict,

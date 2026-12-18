@@ -1320,8 +1320,14 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
         frag_index = FragmentIndex.build(spectrumLibrary, rt_mz, _idx_ppm, include=in_window,
                                          n_threads=min(10, os.cpu_count() or 1))
         logger.info("Fragment index built")
+        mz_lookup = None
     else:
         frag_index = None
+        # no fragment index with timePlex: find each scan's candidates through the entries
+        # sorted by precursor m/z instead of comparing the whole library (same candidates)
+        from src.mz_lookup import PrecursorMzLookup
+        mz_lookup = PrecursorMzLookup(rt_mz)
+        logger.info(f"Precursor m/z lookup built for {len(rt_mz):,} library entries")
 
     ######################################################
     ### Write search params to file
@@ -1453,6 +1459,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
                        decoy=True,
                        output_folder=results_folder_path,
                        frag_index=frag_index,
+                       mz_lookup=mz_lookup,
                        ms1_rt=_ms1_rt,
                        im_bin_ms1=_im_bin_ms1)
 
@@ -1524,7 +1531,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     # Free large objects no longer needed after search (keep spectrumLibrary
     # alive for fragment correlation features computed inside process_data).
     # _fit_kwargs holds the frag index too, so it has to go for the index to.
-    del _fit_kwargs, frag_index, _ms1_rt, _im_bin_ms1, spectra_to_fit, all_keys, split_ctx, ms1_env
+    del _fit_kwargs, frag_index, mz_lookup, _ms1_rt, _im_bin_ms1, spectra_to_fit, all_keys, split_ctx, ms1_env
     gc.collect()
 
     # Merge batch parquets into single file (streaming, one batch at a time)
