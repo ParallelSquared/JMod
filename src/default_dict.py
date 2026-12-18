@@ -160,6 +160,26 @@ default_dict = {
         'special_upload': False,
         'values': ['pc1', 'coeff']
     },
+    # Per-spectrum cap on candidates entering the fit: targets and decoys ranked
+    # together by matched top-N ions, then matched fraction of library intensity.
+    # Per channel: the search multiplies it by the plex size (tag channels, decoy
+    # channel included, times SILAC channels, times timePlex time channels, the
+    # tP_decoy channel included; spectral_fitting.plex_size), since each precursor
+    # has a copy in every channel.  None = no cap.  100 from a sweep on the
+    # uncentroided timsTOF 200 pg test on dev (precursors at 1% FDR / also in
+    # DIA-NN): 1000 -> 12,781 / 10,488, 250 -> 13,750 / 10,871,
+    # 100 -> 13,908 / 11,053.  Not yet validated on timePlex data.
+    'max_candidates': {
+        'flags': ('--max_candidates',),
+        'default': 100,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'int',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
     'apex_jitter': {
         'flags': ('--apex_jitter',),
         'default': 0,

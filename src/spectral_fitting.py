@@ -52,6 +52,18 @@ import time
 import threading
 
 
+def plex_size():
+    """Copies of each precursor in the searched library: the mass tag's channels
+    (its decoy channel included) times the SILAC label's times the timePlex time
+    channels (the tP_decoy channel included; config.n_time_channels, set when the
+    search library is built), 1 for label-free single-channel."""
+    n = 1
+    for label in (getattr(config, "tag", None), getattr(config, "SILAC", None)):
+        if label is not None:
+            n *= max(1, int(label.n_channels))
+    return n * max(1, int(getattr(config, "n_time_channels", 1) or 1))
+
+
 # ── Thread-local RandomState cache for enet_path ──
 # Constructing np.random.RandomState(42) is expensive (~2K GIL samples in profiling).
 # Each thread keeps one, reseeded to 42 per spectrum for determinism + thread safety.
@@ -1420,7 +1432,14 @@ def _create_entries_direct_jit(
     for j in range(n_passing):
         ms1_error_out[j] = ms1_error[passing[j]]
 
-    return passing, flat_rows, flat_cols, flat_vals, flat_offsets, ms1_error_out, all_coords, all_norm_int, frag_offsets, prec_im_out
+    # Ranking keys of the passing candidates, for the --max_candidates cap
+    topn_out = np.empty(n_passing, dtype=np.int32)
+    frac_out = np.empty(n_passing, dtype=np.float64)
+    for j in range(n_passing):
+        topn_out[j] = top_n_matched[passing[j]]
+        frac_out[j] = frac_matched_arr[passing[j]]
+
+    return passing, flat_rows, flat_cols, flat_vals, flat_offsets, ms1_error_out, all_coords, all_norm_int, frag_offsets, prec_im_out, topn_out, frac_out
 
 
 def create_entries_direct(centroid_breaks,
@@ -1470,12 +1489,13 @@ def create_entries_direct(centroid_breaks,
                 np.zeros(1, np.int32), [], [],
                 np.array([], dtype=np.float64),
                 np.empty(0, np.int64), np.empty(0, np.float64),
-                np.zeros(1, np.int32), np.empty(0, np.int32), [])
+                np.zeros(1, np.int32), np.empty(0, np.int32), [],
+                np.empty(0, np.int32), np.empty(0, np.float64))
 
     cand_idx_arr = np.asarray(candidate_indices, dtype=np.int64)
 
     passing, flat_rows, flat_cols, flat_vals, flat_offsets, ms1_error_out, \
-        all_coords, all_norm_int, frag_offsets, prec_im_out = \
+        all_coords, all_norm_int, frag_offsets, prec_im_out, topn_out, frac_out = \
         _create_entries_direct_jit(
             np.ascontiguousarray(centroid_breaks, dtype=np.float64),
             spec_data_mz, spec_data_int,
@@ -1519,7 +1539,32 @@ def create_entries_direct(centroid_breaks,
             pep_cand_loc,
             pep_cand_list,
             flat_rows, flat_cols, flat_vals, flat_offsets, norm_intensities, lib_peaks_matched, ms1_error_out,
-            all_coords, all_norm_int, frag_offsets, passing, prec_im_passing)
+            all_coords, all_norm_int, frag_offsets, passing, prec_im_passing, topn_out, frac_out)
+
+
+def _keep_entries(keep, entries):
+    """*entries*, a create_entries_direct result, with only the passing
+    candidates where *keep* is True, in their order.  The flat COO arrays are cut
+    to those candidates' segments and their columns renumbered; every list or
+    array with one item per passing candidate is filtered the same way.  The
+    per-candidate arrays (all_coords, all_norm_int, frag_offsets) are indexed by
+    the kept candidates' own indices, so they are left as they are."""
+    (peaks_in_dia, pep_cand, pep_cand_loc, pep_cand_list,
+     flat_rows, flat_cols, flat_vals, flat_offsets, norm_intensities, lib_peaks_matched, ms1_error,
+     all_coords, all_norm_int, frag_offsets, passing, prec_im, topn, frac) = entries
+    kept = np.flatnonzero(keep)
+    seg = [np.arange(flat_offsets[j], flat_offsets[j + 1]) for j in kept]
+    take = np.concatenate(seg) if seg else np.empty(0, dtype=np.int64)
+    lengths = np.diff(flat_offsets)[kept]
+    new_offsets = np.zeros(len(kept) + 1, dtype=flat_offsets.dtype)
+    np.cumsum(lengths, out=new_offsets[1:])
+    new_cols = np.repeat(np.arange(len(kept), dtype=flat_cols.dtype), lengths)
+    pick = lambda items: [items[j] for j in kept]
+    return (pick(peaks_in_dia), pick(pep_cand), pick(pep_cand_loc), pick(pep_cand_list),
+            flat_rows[take], new_cols, flat_vals[take], new_offsets,
+            pick(norm_intensities), pick(lib_peaks_matched), ms1_error[kept],
+            all_coords, all_norm_int, frag_offsets, passing[kept], pick(prec_im),
+            topn[kept], frac[kept])
 
 
 def _flatten_splits(row_idx_split, col_idx_split, val_split):
@@ -2676,18 +2721,7 @@ def fit_to_lib2(dia_spec,
 
     spec_frags = None
 
-    ref_peaks_in_dia,\
-    ref_pep_cand,\
-    ref_pep_cand_loc,\
-    ref_pep_cand_list,\
-    ref_flat_rows,\
-        ref_flat_cols,\
-        ref_flat_vals, \
-        ref_flat_offsets, \
-        norm_intensities, \
-        lib_peaks_matched, \
-        ref_ms1_error, \
-        ref_all_coords, ref_all_norm_int, ref_frag_offsets, ref_passing, ref_prec_im = create_entries_direct(
+    _ref_entries = create_entries_direct(
                                         centroid_breaks=centroid_breaks,
                                         spec_data_mz=_t_src[0],
                                         spec_data_int=_t_src[1],
@@ -2708,10 +2742,6 @@ def fit_to_lib2(dia_spec,
                                         mz_tol=mz_tol,
                                         im_tol=_im_tol,
                                         has_im=_has_im)
-    # Reconstruct split views where needed downstream
-    ref_spec_row_indices_split = _split_flat(ref_flat_rows, ref_flat_offsets)
-    ref_spec_col_indices_split = _split_flat(ref_flat_cols, ref_flat_offsets)
-    ref_spec_values_split = _split_flat(ref_flat_vals, ref_flat_offsets)
 
 
     ### Generate equivalent Decoy spectra
@@ -2737,18 +2767,7 @@ def fit_to_lib2(dia_spec,
 
         decoy_spec_frags = None
 
-        decoy_peaks_in_dia,\
-        decoy_pep_cand,\
-        decoy_pep_cand_loc,\
-        decoy_pep_cand_list,\
-        decoy_flat_rows,\
-            decoy_flat_cols,\
-                decoy_flat_vals, \
-                    decoy_flat_offsets, \
-                        norm_decoy_intensities, \
-                            decoy_lib_peaks_matched, \
-                                decoy_ms1_error, \
-                                    dec_all_coords, dec_all_norm_int, dec_frag_offsets, dec_passing, dec_prec_im = create_entries_direct(
+        _dec_entries = create_entries_direct(
                                                                     centroid_breaks=centroid_breaks,
                                                                     spec_data_mz=_d_src[0],
                                                                     spec_data_int=_d_src[1],
@@ -2769,6 +2788,47 @@ def fit_to_lib2(dia_spec,
                                                                     mz_tol=mz_tol,
                                                                     im_tol=_im_tol,
                                                                     has_im=_has_im)
+
+    # Per-spectrum cap on candidates entering the fit (--max_candidates, per
+    # channel: times plex_size(), which counts the timePlex time channels too).
+    # Targets and decoys are ranked together, by matched top-N ions then the
+    # matched fraction of library intensity, with the library index breaking ties
+    # so the choice is deterministic.  Same rule for both, so it is symmetric.
+    _cap = getattr(config.args, "max_candidates", None)
+    if _cap is not None:
+        _cap = int(_cap) * plex_size()
+    _n_ref = len(_ref_entries[14])
+    _n_dec = len(_dec_entries[14]) if decoy else 0
+    if _cap is not None and _n_ref + _n_dec > _cap:
+        _ref_lib = np.asarray(window_idxs, dtype=np.int64)[np.asarray(_ref_entries[0], dtype=np.int64)]
+        if decoy:
+            _dec_lib = np.asarray(decoy_window_idxs, dtype=np.int64)[np.asarray(_dec_entries[0], dtype=np.int64)]
+            _topn = np.concatenate([_ref_entries[16], _dec_entries[16]])
+            _frac = np.concatenate([_ref_entries[17], _dec_entries[17]])
+            _lib = np.concatenate([_ref_lib, _dec_lib])
+        else:
+            _topn, _frac, _lib = _ref_entries[16], _ref_entries[17], _ref_lib
+        _order = np.lexsort((_lib, -_frac, -_topn.astype(np.int64)))
+        _keep = np.zeros(len(_order), dtype=bool)
+        _keep[_order[:_cap]] = True
+        _ref_entries = _keep_entries(_keep[:_n_ref], _ref_entries)
+        if decoy:
+            _dec_entries = _keep_entries(_keep[_n_ref:], _dec_entries)
+
+    ref_peaks_in_dia, ref_pep_cand, ref_pep_cand_loc, ref_pep_cand_list, \
+        ref_flat_rows, ref_flat_cols, ref_flat_vals, ref_flat_offsets, \
+        norm_intensities, lib_peaks_matched, ref_ms1_error, \
+        ref_all_coords, ref_all_norm_int, ref_frag_offsets, ref_passing, ref_prec_im = _ref_entries[:16]
+    # Reconstruct split views where needed downstream
+    ref_spec_row_indices_split = _split_flat(ref_flat_rows, ref_flat_offsets)
+    ref_spec_col_indices_split = _split_flat(ref_flat_cols, ref_flat_offsets)
+    ref_spec_values_split = _split_flat(ref_flat_vals, ref_flat_offsets)
+
+    if decoy:
+        decoy_peaks_in_dia, decoy_pep_cand, decoy_pep_cand_loc, decoy_pep_cand_list, \
+            decoy_flat_rows, decoy_flat_cols, decoy_flat_vals, decoy_flat_offsets, \
+            norm_decoy_intensities, decoy_lib_peaks_matched, decoy_ms1_error, \
+            dec_all_coords, dec_all_norm_int, dec_frag_offsets, dec_passing, dec_prec_im = _dec_entries[:16]
         # Reconstruct split views where needed downstream
         decoy_spec_row_indices_split = _split_flat(decoy_flat_rows, decoy_flat_offsets)
         decoy_spec_col_indices_split = _split_flat(decoy_flat_cols, decoy_flat_offsets)
