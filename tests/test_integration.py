@@ -229,6 +229,14 @@ class TestJModIntegration:
         assert len(combined) > 0, "The combined table is empty"
         assert set(combined['run_idx']) == {1}
 
+    def test_the_experiment_report_holds_the_run(self, pipeline_results):
+        """The experiment's QC report: the run's page, bookmarked."""
+        from pypdf import PdfReader
+        from src.utils.run_report import EXPERIMENT_REPORT
+        reader = PdfReader(os.path.join(pipeline_results['output_dir'], EXPERIMENT_REPORT))
+        assert [item.title for item in reader.outline] == \
+            [os.path.basename(pipeline_results['results_folder']).removesuffix('_results')]
+
     def test_the_run_report_holds_its_figures(self, pipeline_results):
         """The run's figures go on its report page and are deleted: none is left
         outside debug/plots, so a figure made every run without a slot in
@@ -404,3 +412,8 @@ class TestMBRIntegration:
         n_ids = [len(pd.read_parquet(os.path.join(f, 'filtered_IDs.parquet'))) for f in run_folders]
         assert n_ids[0] > 0, "The final pass identified nothing"
         assert n_ids[0] == n_ids[1], f"IDs differ between the two final runs of the same file: {n_ids}"
+
+    def test_each_pass_has_its_experiment_report(self, mbr_pipeline_results):
+        from src.utils.run_report import EXPERIMENT_REPORT
+        for folder in (mbr_pipeline_results['first_pass_dir'], mbr_pipeline_results['output_dir']):
+            assert os.path.isfile(os.path.join(folder, EXPERIMENT_REPORT)), folder

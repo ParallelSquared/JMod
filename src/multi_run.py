@@ -33,6 +33,7 @@ from src.utils.errors import JModError
 from src.utils.figures import (BLUE, BLUE_RAMP, DARK_BLUE, GRID_COLOR, LIGHT_BLUE, MUTED_COLOR, ORANGE,
                                SURFACE_COLOR, TEXT_COLOR, channel_colors, save_figure)
 from src.utils.misc_functions import datestamped
+from src.utils.run_report import write_experiment_report
 
 # The first pass's IDs that go into the match-between-runs library are those
 # with their run-level q-value, Qvalue, below the FDR threshold.  Global_Qvalue
@@ -98,7 +99,9 @@ def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_
     precursor and per protein.  Nothing is filtered on the global q-values;
     that is left to the user.  The plots and run_index.txt go in an
     experiment_results folder beside it; those that compare runs only when
-    there are enough runs to compare.  Each is datestamped if its name is
+    there are enough runs to compare.  Then the experiment's QC report,
+    experiment_qc_report.pdf beside them: every run's search QC page
+    (run_report.write_experiment_report).  Each is datestamped if its name is
     taken.  Returns the combined table.
     """
     logger.info("")
@@ -112,7 +115,6 @@ def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_
     results_dir = datestamped(os.path.join(experiment_dir, "experiment_results"))
     os.makedirs(results_dir)
     write_run_index(df, completed_run_folders, results_dir)
-    logger.info(f"Experiment results written to {os.path.abspath(results_dir)}")
 
     # Each run's channels (mass tag, SILAC or time channels) are plotted apart
     units = _Units(df, sorted(completed_run_folders))
@@ -141,6 +143,7 @@ def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_
     # if units.n_units >= 2:
     #     plot_best_score_run(untag_prec_global_qs, _PRECURSOR_LEVEL, units, results_dir)
     #     plot_best_score_run(protein_global_qs, _PROTEIN_LEVEL, units, results_dir)
+    write_experiment_report(experiment_dir, completed_run_folders)
     return df
 
 

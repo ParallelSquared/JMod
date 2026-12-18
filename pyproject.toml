@@ -49,6 +49,8 @@ deps = [
   "matplotlib-venn",
   "upsetplot",
   "pillow",
+  # The experiment's QC report: the runs' pages in one PDF, bookmarked (src/utils/run_report.py)
+  "pypdf",
 
   # Data engineering / IO
   "pyarrow<26.0.0",

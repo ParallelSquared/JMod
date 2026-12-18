@@ -1385,7 +1385,6 @@ def merge_main_search(batch_files, merged_path):
                 for i in range(pf.metadata.num_row_groups):
                     writer.write_table(pf.read_row_group(i))
             os.remove(f)
-    logger.info(f"Copying main search output to {merged_path}")
     tmp_path = merged_path + ".partial"
     shutil.copyfile(local_path, tmp_path)
     os.replace(tmp_path, merged_path)

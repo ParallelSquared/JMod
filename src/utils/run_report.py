@@ -27,6 +27,11 @@ for pixel, so zooming in shows it as sharp as the PNG.
 The figures placed are then deleted.  Only LAYOUT's figures go in: --debug's,
 in debug/plots, never do, and a PNG LAYOUT does not name is kept and logged.  A
 figure that should be on the page needs a slot here.
+
+When the runs are combined (multi_run.combine_runs), write_experiment_report
+puts the experiment's report together, <experiment>/EXPERIMENT_REPORT: every
+run's page, bookmarked by run.  The run pages stay, so --combine_results can
+put them together again.
 """
 import os
 import sys
@@ -38,8 +43,10 @@ from PIL import Image
 
 from src.utils.figures import DEBUG_FOLDER, FIGURE_DPI, MUTED_COLOR, PANEL_SIZE, TEXT_COLOR
 from src.utils.logger import logger
+from src.utils.misc_functions import datestamped
 
 RUN_REPORT = "search_qc_report.pdf"
+EXPERIMENT_REPORT = "experiment_qc_report.pdf"
 
 # (row, its four slots: a figure's path in the run folder, or None for an empty
 # slot; what the row's note says when the run made none of them).  The
@@ -96,7 +103,6 @@ def write_run_report(runState, finished=True):
     unplaced = sorted(os.path.relpath(png, run_folder).replace("\\", "/") for png in _pngs(run_folder))
     if unplaced:
         logger.warning(f"Figures not in the run report (no slot in run_report.LAYOUT), kept: {', '.join(unplaced)}")
-    logger.info(f"Run report written to {os.path.abspath(out)}")
     return out
 
 
@@ -150,6 +156,50 @@ def _write_page(run_folder, out, finished=True):
     with _pdf_pages()(out) as pdf:
         pdf.savefig(fig)
     return placed
+
+
+def write_experiment_report(experiment_dir, run_folders):
+    """The experiment's report, <experiment_dir>/EXPERIMENT_REPORT (datestamped
+    if one is there already, as combine_runs' other files are): every run's
+    page (its RUN_REPORT; *run_folders* {run index: results folder}, in run
+    order), each run bookmarked.  The run pages are kept.  Returns the report's
+    path, or None (a warning) when it could not be written or no run has a page."""
+    from pypdf import PdfReader, PdfWriter
+
+    out = datestamped(os.path.join(experiment_dir, EXPERIMENT_REPORT))
+    part = out + ".part"
+    missing = []
+    try:
+        writer = PdfWriter()
+        bookmarks = []
+        for run_idx in sorted(run_folders):
+            run_pdf = os.path.join(run_folders[run_idx], RUN_REPORT)
+            if not os.path.isfile(run_pdf):
+                missing.append(os.path.basename(os.path.normpath(run_folders[run_idx])))
+                continue
+            bookmarks.append((_run_name(run_folders[run_idx]), len(writer.pages)))
+            for run_page in PdfReader(run_pdf).pages:
+                writer.add_page(run_page)
+        if not bookmarks:
+            logger.warning(f"No experiment report: no run has a {RUN_REPORT}")
+            return None
+        for title, page_number in bookmarks:
+            writer.add_outline_item(title, page_number)
+        writer.page_mode = "/UseOutlines"
+        with open(part, "wb") as f:
+            writer.write(f)
+        os.replace(part, out)
+    except Exception as error:
+        logger.warning(f"Could not write the experiment report {out} ({type(error).__name__}: {error})")
+        _discard(part)
+        return None
+    if missing:
+        logger.warning(f"Experiment report: no {RUN_REPORT} for {', '.join(missing)}, so not in it")
+    return out
+
+
+def _run_name(run_folder):
+    return os.path.basename(os.path.normpath(run_folder)).removesuffix("_results")
 
 
 def _figure_panel(fig, png, corner, page):

@@ -7,7 +7,8 @@ from matplotlib.figure import Figure
 from src.models.run_state import RunState
 from src.utils import run_report
 from src.utils.figures import FIGURE_DPI, PANEL_SIZE, panel, save_figure
-from src.utils.run_report import LAYOUT, RUN_REPORT, page_rows, write_run_report
+from src.utils.run_report import (EXPERIMENT_REPORT, LAYOUT, RUN_REPORT, page_rows, write_experiment_report,
+                                  write_run_report)
 
 
 def _png(run, rel):
@@ -128,24 +129,75 @@ class TestFigurePanel:
         assert page_fig.axes[0].get_position().width * page[0] == pytest.approx(PANEL_SIZE[0])
 
 
+class TestExperimentReport:
+    def _runs(self, tmp_path, n_runs=2):
+        """*n_runs* run folders with their search QC pages."""
+        runs = {}
+        for i in range(1, n_runs + 1):
+            run = tmp_path / f"file{i}_results"
+            _png(run, "first_search/RTfit.png")
+            assert write_run_report(_run_state(run))
+            runs[i] = str(run)
+        return runs
+
+    def _outline(self, path):
+        from pypdf import PdfReader
+        reader = PdfReader(path)
+        return len(reader.pages), [(item.title, reader.get_destination_page_number(item)) for item in reader.outline]
+
+    def test_each_run_page_bookmarked_in_run_order(self, tmp_path):
+        runs = self._runs(tmp_path)
+        out = write_experiment_report(str(tmp_path), runs)
+        assert out == str(tmp_path / EXPERIMENT_REPORT)
+        assert self._outline(out) == (2, [("file1", 0), ("file2", 1)])
+
+    def test_combined_again_it_is_datestamped_beside_the_first(self, tmp_path):
+        """As --combine_results does: the run pages are kept, to put together again."""
+        runs = self._runs(tmp_path)
+        first = write_experiment_report(str(tmp_path), runs)
+        assert all(os.path.isfile(os.path.join(run, RUN_REPORT)) for run in runs.values())
+        second = write_experiment_report(str(tmp_path), runs)
+        assert first != second and os.path.isfile(first) and os.path.isfile(second)
+        assert self._outline(second) == self._outline(first)
+
+    def test_a_run_without_its_page_is_left_out_and_logged(self, tmp_path, monkeypatch):
+        warnings = []
+        monkeypatch.setattr(run_report.logger, "warning", warnings.append)
+        runs = self._runs(tmp_path)
+        os.remove(os.path.join(runs[1], RUN_REPORT))
+        out = write_experiment_report(str(tmp_path), runs)
+        assert self._outline(out) == (1, [("file2", 0)])
+        assert len(warnings) == 1 and "file1_results" in warnings[0]
+
+    def test_no_run_page_no_report(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(run_report.logger, "warning", lambda message: None)
+        assert write_experiment_report(str(tmp_path), {1: str(tmp_path / "file1_results")}) is None
+        assert not (tmp_path / EXPERIMENT_REPORT).exists()
+
+
 def test_the_gil_stays_off(tmp_path):
-    """Writing the report loads no module that turns the GIL back on (lxml, by
-    way of matplotlib's PDF backend), which would slow every later run."""
+    """Writing a run's report and the experiment's loads no module that turns
+    the GIL back on (lxml, by way of matplotlib's PDF backend; pypdf is pure
+    Python), which would slow every later run."""
     import subprocess
     import sys
     import sysconfig
+    # the folder goes in by the environment: JMod's config parses the command line
     code = ("import sys, os\n"
             "from src.models.run_state import RunState\n"
             "from src.utils.figures import panel, save_figure\n"
-            "from src.utils.run_report import write_run_report\n"
-            "run = sys.argv[1]; os.makedirs(os.path.join(run, 'scoring'))\n"
+            "from src.utils.run_report import write_experiment_report, write_run_report\n"
+            "root = os.environ['JMOD_TEST_ROOT']; run = os.path.join(root, 'file_results')\n"
+            "os.makedirs(os.path.join(run, 'scoring'))\n"
             "fig, ax = panel(); ax.plot([0, 1])\n"
             "save_figure(os.path.join(run, 'scoring', 'score.png'), fig)\n"
             "state = RunState(); state.file_name = 'a.mzML'; state.results_folder = run\n"
             "assert write_run_report(state)\n"
+            "assert write_experiment_report(root, {1: run})\n"
             "print(sys._is_gil_enabled(), 'lxml.etree' in sys.modules)\n")
-    done = subprocess.run([sys.executable, "-c", code, str(tmp_path / "run")], capture_output=True, text=True,
-                          cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                          cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+                          env=dict(os.environ, JMOD_TEST_ROOT=str(tmp_path)))
     assert done.returncode == 0, done.stderr
     gil, lxml = done.stdout.split()[-2:]
     assert lxml == "False"
