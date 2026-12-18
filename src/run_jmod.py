@@ -1305,29 +1305,24 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     spectra_to_fit = DIAspectra.ms2scans
     all_keys = list(spectrumLibrary)
 
-    # Build fragment index (single unified index for targets + decoys)
-    if not config.args.timeplex:
-        from src.fragment_index import FragmentIndex
-        logger.info("Building fragment ion index")
-        # with per-peak windows the index pre-filter uses the widest one (a superset);
-        # the fit then applies each peak's own window and re-checks the fragment count
-        _idx_ppm = config.args.ppm
-        if runState.ms2_tol_curve is not None:
-            _c = runState.ms2_tol_curve
-            _wmax = float(np.max(_c[1])) * ((2500.0 / _c[2]) ** _c[3] if _c[3] else 1.0)
-            _idx_ppm = min(_wmax, _c[5])          # widest learned window, no fixed floor
-        # Entries outside this run's isolation windows are left out
-        frag_index = FragmentIndex.build(spectrumLibrary, rt_mz, _idx_ppm, include=in_window,
-                                         n_threads=min(10, os.cpu_count() or 1))
-        logger.info("Fragment index built")
-        mz_lookup = None
-    else:
-        frag_index = None
-        # no fragment index with timePlex: find each scan's candidates through the entries
-        # sorted by precursor m/z instead of comparing the whole library (same candidates)
-        from src.mz_lookup import PrecursorMzLookup
-        mz_lookup = PrecursorMzLookup(rt_mz)
-        logger.info(f"Precursor m/z lookup built for {len(rt_mz):,} library entries")
+    # Build fragment index (single unified index for targets + decoys).  With timePlex
+    # each row is one (peptide, time channel) copy with that channel's RT, so the
+    # index partitions the rows by RT like any other library; the fit then narrows
+    # each candidate to its own channel's RT window (rt_tol_row)
+    from src.fragment_index import FragmentIndex
+    logger.info("Building fragment ion index")
+    # with per-peak windows the index pre-filter uses the widest one (a superset);
+    # the fit then applies each peak's own window and re-checks the fragment count
+    _idx_ppm = config.args.ppm
+    if runState.ms2_tol_curve is not None:
+        _c = runState.ms2_tol_curve
+        _wmax = float(np.max(_c[1])) * ((2500.0 / _c[2]) ** _c[3] if _c[3] else 1.0)
+        _idx_ppm = min(_wmax, _c[5])          # widest learned window, no fixed floor
+    # Entries outside this run's isolation windows are left out
+    frag_index = FragmentIndex.build(spectrumLibrary, rt_mz, _idx_ppm, include=in_window,
+                                     n_threads=min(10, os.cpu_count() or 1))
+    logger.info("Fragment index built")
+    mz_lookup = None
 
     ######################################################
     ### Write search params to file

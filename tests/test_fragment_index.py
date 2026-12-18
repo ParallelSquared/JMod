@@ -99,3 +99,52 @@ class TestBuildFromFlatArrays:
         assert len(sizes) > 1
         assert all(size <= 3 or n == 1 for size, n in zip(sizes, index.part_n_precursors))
         assert sorted(index.all_prec_global_idx.tolist()) == list(range(len(keys)))
+
+
+class TestTimeplexStackedRows:
+    """timePlex search library: one row per (peptide, time channel), stacked channel by
+    channel (row k * n + i is peptide i in channel k, with channel k's RT), as
+    calibrate_library builds it.  The index sees each row with its own RT."""
+
+    K = 3
+    GAP = 100.0   # minutes between time channels: far wider than any query window
+
+    def _stacked(self):
+        store, keys, rt_mz = _library()
+        n = len(keys)
+        plex_lib = {}
+        for k in range(self.K):
+            for key in keys:
+                plex_lib[key + (k,)] = store[key]
+        stacked = SpectrumLibraryStore.from_dict(plex_lib)
+        rt_mz_k = np.concatenate([np.column_stack([rt_mz[:, 0] + k * self.GAP, rt_mz[:, 1]])
+                                  for k in range(self.K)])
+        return stacked, rt_mz_k, n
+
+    def _query(self, index, stacked, rt_mz_k, i, rt, rt_tol):
+        frag_mz = stacked.get_spectrum(i)[:, 0].astype(np.float64)
+        mz = rt_mz_k[i, 1]
+        return index.query(frag_mz, mz - 1.0, mz + 1.0, rt, rt_tol, 1).tolist()
+
+    def test_every_channel_copy_is_indexed(self):
+        stacked, rt_mz_k, n = self._stacked()
+        index = FragmentIndex.build(stacked, rt_mz_k, 10)
+        assert sorted(index.all_prec_global_idx.tolist()) == list(range(self.K * n))
+
+    def test_query_at_a_channels_rt_returns_that_channels_row(self):
+        stacked, rt_mz_k, n = self._stacked()
+        index = FragmentIndex.build(stacked, rt_mz_k, 10, n_threads=2)
+        for i in range(n):
+            for k in range(self.K):
+                hits = self._query(index, stacked, rt_mz_k, i, rt_mz_k[k * n + i, 0], 1.0)
+                assert k * n + i in hits
+                assert not any(h % n == i and h // n != k for h in hits)
+
+    def test_window_spanning_channels_returns_every_copy_inside_it(self):
+        stacked, rt_mz_k, n = self._stacked()
+        index = FragmentIndex.build(stacked, rt_mz_k, 10)
+        # centred between channels 0 and 1, wide enough for both, not channel 2
+        rt = rt_mz_k[0, 0] + self.GAP / 2
+        hits = self._query(index, stacked, rt_mz_k, 0, rt, self.GAP / 2 + 1.0)
+        assert {0, n}.issubset(hits)
+        assert 2 * n not in hits
