@@ -209,7 +209,7 @@ default_dict = {
                          ## less the proteins parsimony leaves out), or library (the library's
                          ## protein groups as written, as DIA-NN's --no-prot-inf)
         'flags': ('--protein_groups',),
-        'default': 'parsimony',
+        'default': 'restricted',
         'takes_value': True,
         'in_GUI': False,
         'type': 'str',

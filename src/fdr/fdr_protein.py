@@ -24,7 +24,7 @@ import pandas as pd
 import polars as pl
 
 from src.fdr.fdr_channel import per_channel_qvalues
-from src.fdr.model import target_decoy_qvalues
+from src.fdr.model import estimate_pep, target_decoy_qvalues
 from src.utils.errors import JModError
 from src.utils.logger import logger
 
@@ -90,10 +90,11 @@ def protein_groups(protein, precursor, qvalue):
     return {string: assigned[next(iter(precs))] for string, precs in string_precursors.items()}
 
 
-def protein_fdr(ids, fdr_threshold, mode="parsimony", method="separate"):
+def protein_fdr(ids, fdr_threshold, mode="restricted", method="separate", target_decoy_ratio=1.0):
     """*ids* (the run's quantified IDs) with the run's protein groups and their
     q-values: protein_group (assign_protein_groups), Protein_Qvalue
-    (protein_run_qvalues) and, where the channel FDR scored the run (a
+    (protein_run_qvalues, on the precursors' PEP: precursor_peps with
+    *target_decoy_ratio*) and, where the channel FDR scored the run (a
     ChannelScore column: with a decoy channel), Protein_Channel_Qvalue
     (protein_channel_qvalues), all on the same groups.  *mode* is
     --protein_groups (assign_protein_groups), *method* --protein_fdr
@@ -102,7 +103,8 @@ def protein_fdr(ids, fdr_threshold, mode="parsimony", method="separate"):
     logger.info("Computing Protein FDR")
     ids["run_chan"] = ids["file_name"].astype(str) + ids["channel"].astype(str)+ ids["silac_channel"].astype(str)
     ids = assign_protein_groups(ids, fdr_threshold, mode)
-    ids["Protein_Qvalue"] = protein_run_qvalues(ids, fdr_threshold, method)
+    ids["Protein_Qvalue"] = protein_run_qvalues(ids, fdr_threshold, method,
+                                                precursor_peps(ids, target_decoy_ratio))
     n = ids.loc[ids["Protein_Qvalue"] < fdr_threshold, "protein_group"].nunique()
     logger.info(f"Protein groups at {fdr_threshold:.0%} FDR: {n}")
     if "ChannelScore" in ids.columns:
@@ -111,7 +113,7 @@ def protein_fdr(ids, fdr_threshold, mode="parsimony", method="separate"):
     return ids
 
 
-def protein_group_maps(df, fdr_threshold, mode="parsimony"):
+def protein_group_maps(df, fdr_threshold, mode="restricted"):
     """Each protein string's group, targets and decoys apart: {False: the
     targets' {string: group}, True: the decoys'}, from *df*'s precursors
     (untag_prec) at Qvalue < *fdr_threshold* -- each plex set's, or label-free
@@ -142,7 +144,7 @@ def protein_group_maps(df, fdr_threshold, mode="parsimony"):
     return maps
 
 
-def assign_protein_groups(df, fdr_threshold, mode="parsimony", maps=None):
+def assign_protein_groups(df, fdr_threshold, mode="restricted", maps=None):
     """protein_group onto *df*: each row's protein string's group in *maps*
     (protein_group_maps; by default made from *df* with *fdr_threshold* and
     *mode*), a decoy row's in the decoys' map.  Null when the string has no
@@ -158,15 +160,17 @@ def assign_protein_groups(df, fdr_threshold, mode="parsimony", maps=None):
     return df
 
 
-def experiment_protein_fdr(ids, fdr_threshold, mode="parsimony", maps=None, method="separate"):
+def experiment_protein_fdr(ids, fdr_threshold, mode="restricted", maps=None, method="separate",
+                           target_decoy_ratio=1.0):
     """Every run's IDs (*ids*, with run_idx; their library decoys and decoy
     channel rows too) on one set of protein groups, the experiment's: (ids,
     the groups' maps).
 
     The groups are protein_group_maps over every run's precursors at Qvalue <
     *fdr_threshold* together, or *maps* when given (an earlier pass's).  On
-    them: Protein_Global_Qvalue, each group scored by its best PredVal over
-    every run (protein_run_qvalues on all of them); each run's Protein_Qvalue
+    them: Protein_Global_Qvalue, each group scored by its peptides over every
+    run (protein_run_qvalues on all of them; each precursor's PEP fitted on its
+    own run: precursor_peps with *target_decoy_ratio*); each run's Protein_Qvalue
     (protein_run_qvalues on the run); and with a channel FDR (ChannelScore)
     each run's Protein_Channel_Qvalue (protein_channel_qvalues on the run).
     *method* is --protein_fdr (protein_run_qvalues), for the global and the
@@ -183,12 +187,13 @@ def experiment_protein_fdr(ids, fdr_threshold, mode="parsimony", maps=None, meth
         if len(ungrouped):
             raise JModError(f"{len(ungrouped)} protein strings are in none of the given protein groups, "
                             f"e.g. {ungrouped[0]}")
-    global_q = protein_run_qvalues(ids, fdr_threshold, method)
+    pep = precursor_peps(ids, target_decoy_ratio)
+    global_q = protein_run_qvalues(ids, fdr_threshold, method, pep)
     run_q = pd.Series(np.nan, index=ids.index)
     channel_q = pd.Series(np.nan, index=ids.index) if "ChannelScore" in ids.columns else None
     for _, rows in ids.groupby("run_idx").groups.items():
         run = ids.loc[rows]
-        run_q[rows] = protein_run_qvalues(run, fdr_threshold, method)
+        run_q[rows] = protein_run_qvalues(run, fdr_threshold, method, pep[rows])
         if channel_q is not None:
             channel_q[rows] = protein_channel_qvalues(run)
     new = {"Protein_Qvalue": run_q, "Protein_Global_Qvalue": global_q}
@@ -200,39 +205,77 @@ def experiment_protein_fdr(ids, fdr_threshold, mode="parsimony", maps=None, meth
     return ids, maps
 
 
-def protein_run_qvalues(df, fdr_threshold, method="separate"):
-    """Protein_Qvalue for every row of *df* (the run's IDs, with protein_group:
-    assign_protein_groups): each group scored by the best PredVal of its
-    precursors at Qvalue < *fdr_threshold*, the target groups ranked against
-    the decoy groups.  The q-value of the row's group on the target rows; null
-    on the decoy rows and rows with no group.  By *method* (--protein_fdr):
-    separate ranks every group; picked first drops the groups that lose to the
-    other side (picked_groups), and a target group that lost has no q-value.
+def precursor_peps(df, target_decoy_ratio=1.0):
+    """Each row's PEP (model.estimate_pep on PredVal, targets against
+    decoys), fitted over the plex sets of its run (run_idx, when *df* has
+    more than one run) that have a PredVal, the decoy channel's rows left out,
+    and scaled by *target_decoy_ratio*, as the q-values are, so that a run's
+    noise is PEP 1; at most 1.  NaN for the rows not fitted.
 
-    No target/decoy ratio: a protein almost never loses every decoy, so target
-    and decoy proteins are as many (whole library, rev_tag: 4 of 26,446 target
-    accessions without a decoy on the predicted 9plex library, 16 of 10,143 on
-    a DIA-NN empirical one -- ratios 1.0002 and 1.0016)."""
+    One point per plex set (untag_prec, is_decoy, time_channel), as Qvalue counts them: a
+    set has a row per channel it was quantified in, and targets have more of
+    them than decoys (MBR, 5plex: 4.8 against 2.8), so fitted on the rows the
+    decoy share, and every PEP, would be too low."""
+    pep = pd.Series(np.nan, index=df.index)
+    fitted = df["PredVal"].notna().to_numpy().copy()
+    if "is_decoy_channel" in df.columns:
+        fitted &= ~df["is_decoy_channel"].fillna(False).to_numpy(dtype=bool)
+    runs = df["run_idx"].to_numpy() if "run_idx" in df.columns else np.zeros(len(df))
+    # a run's plex sets (fdr_plexset.SET_KEYS, but the run's file_name)
+    keys = ["untag_prec", "is_decoy", *(["time_channel"] if "time_channel" in df.columns else [])]
+    for run in np.unique(runs[fitted]):
+        rows = np.flatnonzero(fitted & (runs == run))
+        sets = df.iloc[rows].groupby(keys, sort=False, dropna=False).ngroup().to_numpy()
+        first = np.unique(sets, return_index=True)[1]          # one row of each set, by set number
+        values = estimate_pep(df["PredVal"].to_numpy(dtype=np.float64)[rows][first],
+                              df["is_decoy"].to_numpy(dtype=bool)[rows][first])
+        pep.iloc[rows] = np.clip(values[sets] * target_decoy_ratio, 0, 1)
+    return pep
+
+
+def protein_run_qvalues(df, fdr_threshold, method="separate", pep=None):
+    """Protein_Qvalue for every row of *df* (the run's IDs, with protein_group:
+    assign_protein_groups), the target groups ranked against the decoy groups.
+    Each group is scored by how likely at least one of its peptides is right,
+    1 - prod(PEP), over its precursors at Qvalue < *fdr_threshold*: a peptide
+    (untag_seq) is its precursors' lowest PEP (*pep*, one per row of *df*;
+    by default precursor_peps of *df*), and the peptides are taken as
+    independent.  Ranked by -sum(log PEP), the same order; a peptide at PEP 0
+    makes it infinite, and groups that tie there are one step.  The
+    q-value of the row's group on the target rows; null on the decoy rows and
+    rows with no group.  By *method* (--protein_fdr): separate ranks every
+    group; picked first drops the groups that lose to the other side
+    (picked_groups), and a target group that lost has no q-value.
+
+    No target/decoy ratio in the q-value: a protein almost never loses every
+    decoy, so target and decoy proteins are as many (whole library, rev_tag: 4
+    of 26,446 target accessions without a decoy on the predicted 9plex
+    library, 16 of 10,143 on a DIA-NN empirical one -- ratios 1.0002 and
+    1.0016)."""
     is_decoy = df["is_decoy"].to_numpy(dtype=bool)
-    passing = df[(df["Qvalue"] < fdr_threshold).to_numpy() & df["protein_group"].notna().to_numpy()]
-    scores = (passing.assign(is_decoy=passing["is_decoy"].astype(bool))
-              .groupby(["is_decoy", "protein_group"])["PredVal"].max().reset_index())
+    pep = precursor_peps(df) if pep is None else pep
+    passing = ((df["Qvalue"] < fdr_threshold).to_numpy() & df["protein_group"].notna().to_numpy())
+    peptides = (df.loc[passing, ["is_decoy", "protein_group", "untag_seq"]]
+                .assign(is_decoy=is_decoy[passing], pep=np.asarray(pep)[passing])
+                .groupby(["is_decoy", "protein_group", "untag_seq"])["pep"].min())
+    with np.errstate(divide="ignore"):
+        scores = (-np.log(peptides)).groupby(["is_decoy", "protein_group"]).sum().rename("score").reset_index()
     if method == "picked":
         scores = scores[picked_groups(scores)]
-    scores["q"] = target_decoy_qvalues(scores["PredVal"].to_numpy(), scores["is_decoy"].to_numpy())
+    scores["q"] = target_decoy_qvalues(scores["score"].to_numpy(), scores["is_decoy"].to_numpy())
     target_q = scores[~scores["is_decoy"]].set_index("protein_group")["q"]
     return df["protein_group"].map(target_q).where(~is_decoy)
 
 
 def picked_groups(scores):
-    """Which of the groups in *scores* (is_decoy, protein_group, PredVal: one
+    """Which of the groups in *scores* (is_decoy, protein_group, score: one
     row per group) picked protein group FDR keeps (The et al. 2022, pgT):
-    going down the groups by PredVal, targets and decoys together, a group is
+    going down the groups by score, targets and decoys together, a group is
     dropped when a better kept group of the other side has one of its
     proteins -- a decoy group's proteins are named as its targets'.  Without
     grouping this is picked protein FDR (Savitski et al. 2015): each protein
     against its own decoy, the better kept.  On a tie the decoy goes first."""
-    order = scores.sort_values(["PredVal", "is_decoy"], ascending=False, kind="stable")
+    order = scores.sort_values(["score", "is_decoy"], ascending=False, kind="stable")
     seen = {False: set(), True: set()}
     keep = pd.Series(False, index=scores.index)
     for i, decoy, group in zip(order.index, order["is_decoy"], order["protein_group"]):

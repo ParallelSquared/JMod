@@ -1461,7 +1461,8 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
     del channel_ids
-    ids = protein_fdr(ids, config.fdr_threshold, mode=config.args.protein_groups, method=config.args.protein_fdr)
+    ids = protein_fdr(ids, config.fdr_threshold, mode=config.args.protein_groups, method=config.args.protein_fdr,
+                      target_decoy_ratio=ratio)
     ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
     write_results(ids, list_cols, results_folder)

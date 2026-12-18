@@ -108,7 +108,7 @@ _PRECURSOR_STACK_COLORS = [_BLUE_RAMP[1], _BLUE_RAMP[2], _BLUE_RAMP[4], _BLUE_RA
 
 
 def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_threshold,
-                 protein_mode="parsimony", protein_method="separate", protein_groups_from=None):
+                 protein_mode="restricted", protein_method="separate", protein_groups_from=None):
     """Combine the completed runs into one table, and plot it.
 
     *completed_run_folders* maps each completed run's index to its results
@@ -187,7 +187,7 @@ def write_run_index(df, completed_run_folders, results_dir):
             f.write(f"{run_idx}\t{data_files.get(run_idx, '')}\t{completed_run_folders[run_idx]}\n")
 
 
-def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein_mode="parsimony",
+def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein_mode="restricted",
                     protein_maps=None, protein_method="separate"):
     """Every run's IDs, with a global q-value for each untagged precursor
     (global_qvalues), and on the experiment's protein groups
@@ -209,13 +209,13 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein
 
     # The protein groups and q-values, before the library decoys and the decoy
     # channel are dropped: they are the nulls
-    protein_inputs = ["run_idx", "protein", "untag_prec", "Qvalue", "PredVal", "is_decoy", "channel",
-                      *(c for c in ("is_decoy_channel", "ChannelScore") if c in available)]
+    protein_inputs = ["run_idx", "protein", "untag_prec", "untag_seq", "Qvalue", "PredVal", "is_decoy", "channel",
+                      *(c for c in ("is_decoy_channel", "ChannelScore", "time_channel") if c in available)]
     df = df.drop([c for c in ("protein_group", "Protein_Qvalue", "Protein_Channel_Qvalue") if c in available]
                  ).with_row_index("_row")
     proteins, protein_maps = experiment_protein_fdr(df.select("_row", *protein_inputs).collect().to_pandas(),
                                                     fdr_threshold, protein_mode, protein_maps,
-                                                    protein_method)
+                                                    protein_method, target_decoy_ratio)
     protein_columns = [c for c in ("protein_group", "Protein_Qvalue", "Protein_Channel_Qvalue",
                                    "Protein_Global_Qvalue") if c in proteins.columns]
     df = df.join(pl.from_pandas(proteins[["_row", *protein_columns]]).lazy(), on="_row", how="left")

@@ -81,6 +81,7 @@ def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
         "Qvalue": [0.001, 0.002, 0.001, 0.002], "PredVal": [0.9, 0.8, 0.9, 0.8],
         "is_decoy": [False] * 4, "is_decoy_channel": [False, False, True, True],
         "protein": ["P1", "P2", "P1", "P2"], "untag_prec": ["p1", "p2", "p1", "p2"],
+        "untag_seq": ["P1SEQ", "P2SEQ", "P1SEQ", "P2SEQ"],
     })
     report_id_counts(protein_fdr(df, fdr_threshold=0.01), str(tmp_path))
     # the precursors at Qvalue; too few proteins for a protein FDR

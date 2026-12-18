@@ -443,7 +443,7 @@ class TestExperimentProteinGroups:
                               proteins=["P1", "P1;P2"]),
                 2: _write_run(tmp_path, "b", [("BBB", False, 0.9, 0.005), ("SSS", False, 0.8, 0.002)],
                               proteins=["P2", "P1;P2"])}
-        ids, _, maps = collect_results(runs, target_decoy_ratio=1.0, fdr_threshold=0.01)
+        ids, _, maps = collect_results(runs, target_decoy_ratio=1.0, fdr_threshold=0.01, protein_mode="parsimony")
         shared = ids.filter(pl.col("untag_prec") == "SSS_2")
         assert shared["protein_group"].to_list() == ["P1", "P1"]
         assert maps[False]["P1;P2"] == "P1"

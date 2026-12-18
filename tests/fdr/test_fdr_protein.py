@@ -31,6 +31,7 @@ def test_protein_fdr_minimal(monkeypatch, tmp_path):
         "is_decoy": [False, True],
         "protein": ["P1", "DECOY_P1"],
         "untag_prec": ["p1", "p2"],
+        "untag_seq": ["P1SEQ", "P2SEQ"],
     })
 
     out = protein_fdr(df, fdr_threshold=0.01)
@@ -45,7 +46,7 @@ def test_protein_fdr_ranks_by_the_plex_set_when_there_is_one():
     df = pd.DataFrame({"file_name": "A", "channel": [0, 4, 0], "silac_channel": np.nan,
                        "Qvalue": [0.001, 0.001, 0.5], "PredVal": [0.9, 0.9, 0.2],
                        "is_decoy": [False, False, True], "protein": ["P1", "P1", "P1"],
-                       "untag_prec": ["p1", "p1", "d1"]})
+                       "untag_prec": ["p1", "p1", "d1"], "untag_seq": ["P1SEQ", "P1SEQ", "D1SEQ"]})
     out = protein_fdr(df, fdr_threshold=0.01)
     # the decoy set fails its Qvalue, so only the target group is ranked: 1 / 1;
     # the q-value is on the target rows only
@@ -90,6 +91,7 @@ def test_protein_fdr_adds_the_channel_qvalues_only_after_a_channel_fdr(monkeypat
     # the run level is not what this tests
     monkeypatch.setattr(fdr_protein, "assign_protein_groups", lambda df, *args: df)
     monkeypatch.setattr(fdr_protein, "protein_run_qvalues", lambda df, *args: pd.Series(0.001, index=df.index))
+    monkeypatch.setattr(fdr_protein, "precursor_peps", lambda df, *args: pd.Series(np.nan, index=df.index))
     ids = TestProteinChannelQvalues._ids().assign(file_name="f", silac_channel=np.nan)
     out = protein_fdr(ids, 0.01)
     assert (out["Protein_Qvalue"] == 0.001).all()
@@ -162,7 +164,7 @@ class TestProteinFdrOnGroups:
         # string.  The decoy row with A's string fails.
         return pd.DataFrame({
             "file_name": "f", "channel": 0, "silac_channel": np.nan,
-            "untag_prec": ["a1", "s", "c1", "d1", "x1"],
+            "untag_prec": ["a1", "s", "c1", "d1", "x1"], "untag_seq": ["A1", "S", "C1", "D1", "X1"],
             "protein": ["A", "A;B", "C", "D", "A"],
             "is_decoy": [False, False, False, True, True],
             "Qvalue": [0.001, 0.002, 0.5, 0.003, 0.5],
@@ -212,7 +214,7 @@ class TestRestrictedProteinGroups:
         protein, precursor, qvalue = zip(*rows)
         n = len(rows)
         return pd.DataFrame({"file_name": "f", "channel": 0, "silac_channel": np.nan,
-                             "protein": protein, "untag_prec": precursor, "Qvalue": qvalue,
+                             "protein": protein, "untag_prec": precursor, "untag_seq": precursor, "Qvalue": qvalue,
                              "is_decoy": False, "PredVal": 0.9})
 
     def test_a_precursor_shared_by_two_proteins_there_is_its_own_group(self):
@@ -241,7 +243,7 @@ class TestPickedGroups:
 
     @staticmethod
     def _scores(*rows):
-        return pd.DataFrame(rows, columns=["is_decoy", "protein_group", "PredVal"])
+        return pd.DataFrame(rows, columns=["is_decoy", "protein_group", "score"])
 
     def test_each_protein_keeps_the_better_of_target_and_decoy(self):
         scores = self._scores((False, "KRAS", 0.9), (True, "KRAS", 0.5), (True, "NRAS", 0.8), (False, "NRAS", 0.4))
@@ -263,9 +265,60 @@ class TestPickedGroups:
 
     def test_a_target_group_that_lost_has_no_qvalue(self):
         df = pd.DataFrame({"is_decoy": [False, True, False], "protein_group": ["KRAS", "KRAS", "NRAS"],
-                           "PredVal": [0.4, 0.5, 0.9], "Qvalue": [0.001] * 3})
+                           "PredVal": [0.4, 0.5, 0.9], "Qvalue": [0.001] * 3,
+                           "untag_seq": ["K1", "K1", "N1"], "untag_prec": ["K1_2", "K1_2", "N1_2"]})
         q = fdr_protein.protein_run_qvalues(df, 0.01, method="picked")
         assert np.isnan(q[0]) and np.isnan(q[1])
         assert q[2] == pytest.approx(1.0)     # (1 + 0) / 1: the losing KRAS target is not counted
         separate = fdr_protein.protein_run_qvalues(df, 0.01)
         assert separate[0] == pytest.approx(1.0)   # (1 + 1) / 2
+
+
+class TestPeptideProductScore:
+    """Each group scored by 1 - prod(PEP) over its passing peptides
+    (protein_run_qvalues), on PEPs fitted per run (precursor_peps)."""
+
+    @staticmethod
+    def _ids(rows):
+        group, seq, decoy, pep = zip(*rows)
+        return pd.DataFrame({"protein_group": group, "untag_seq": seq, "is_decoy": decoy,
+                             "Qvalue": 0.001, "PredVal": 0.5}), pd.Series(pep, dtype=float)
+
+    def test_more_peptides_rank_a_group_higher(self):
+        # KRAS has two peptides at PEP 0.1 (0.99), NRAS one (0.9), the decoy
+        # HRAS one at 0.05 (0.95) and BRAF one at 0.001: BRAF, KRAS, HRAS, NRAS.
+        # By the best precursor alone KRAS and NRAS would both be below the decoy
+        df, pep = self._ids([("KRAS", "K1", False, 0.1), ("KRAS", "K2", False, 0.1),
+                             ("NRAS", "N1", False, 0.1), ("HRAS", "H1", True, 0.05),
+                             ("BRAF", "B1", False, 0.001)])
+        q = fdr_protein.protein_run_qvalues(df, 0.01, pep=pep)
+        assert q[[0, 1, 4]].tolist() == pytest.approx([0.5, 0.5, 0.5])   # (1 + 0) / 2
+        assert q[2] == pytest.approx(2 / 3)                               # (1 + 1) / 3
+        assert np.isnan(q[3])
+
+    def test_a_peptide_counts_once_whatever_its_charges(self):
+        # K1 at two charges is one peptide, its lower PEP: KRAS ties NRAS
+        df, pep = self._ids([("KRAS", "K1", False, 0.1), ("KRAS", "K1", False, 0.3),
+                             ("NRAS", "N1", False, 0.1), ("HRAS", "H1", True, 0.2)])
+        q = fdr_protein.protein_run_qvalues(df, 0.01, pep=pep)
+        assert q[0] == pytest.approx(q[2])
+
+    def test_peps_are_fitted_per_run_without_the_decoy_channel_and_scaled(self):
+        df = pd.DataFrame({"run_idx": [1, 1, 1, 1, 2, 2], "untag_prec": ["A", "D", "B", "A", "A", "D"],
+                           "PredVal": [0.9, 0.8, 0.7, 0.9, 0.9, 0.8],
+                           "is_decoy": [False, True, False, False, False, True],
+                           "is_decoy_channel": [False, False, False, True, False, False]})
+        pep = fdr_protein.precursor_peps(df, target_decoy_ratio=1.5)
+        # run 1: 0.9 T, 0.8 D, 0.7 T -> decoy share 0, 1/2, 1/2 -> 0, 1, 1 (x 1.5, at most 1)
+        assert pep[[0, 1, 2]].tolist() == pytest.approx([0.0, 1.0, 1.0])
+        assert np.isnan(pep[3])                                     # the decoy channel's row
+        # run 2 on its own: 0.9 T, 0.8 D -> 0, then share 1 -> 1
+        assert pep[[4, 5]].tolist() == pytest.approx([0.0, 1.0])
+
+    def test_peps_count_each_plex_set_once_whatever_its_channel_rows(self):
+        # D above T1 (quantified in 5 channels) above T2: the decoy shares 1,
+        # 0, 0 pool to one value.  One point per set, 1/3: PEP (1/3) / (2/3);
+        # by rows T1 would weigh 5 and it would be 1/7: PEP 1/6
+        rows = [("D", True, 0.9)] + [("T1", False, 0.8)] * 5 + [("T2", False, 0.7)]
+        df = pd.DataFrame(rows, columns=["untag_prec", "is_decoy", "PredVal"])
+        assert fdr_protein.precursor_peps(df).tolist() == pytest.approx([0.5] * 7)
