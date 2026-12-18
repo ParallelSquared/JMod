@@ -39,7 +39,7 @@ from PIL import Image
 from src.utils.figures import DEBUG_FOLDER, FIGURE_DPI, MUTED_COLOR, PANEL_SIZE, TEXT_COLOR
 from src.utils.logger import logger
 
-RUN_REPORT = "report.pdf"
+RUN_REPORT = "search_qc_report.pdf"
 
 # (row, its four slots: a figure's path in the run folder, or None for an empty
 # slot; what the row's note says when the run made none of them).  The

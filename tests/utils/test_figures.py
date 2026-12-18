@@ -48,6 +48,21 @@ class TestPanel:
         assert plt.gcf() is fig
         plt.close(fig)
 
+    def test_saved_whole_at_the_panel_size(self, tmp_path):
+        """A panel is not cropped, so every panel of the report is the same size;
+        any other figure is."""
+        fig, ax = panel()
+        ax.plot([0, 1], [0, 1])
+        ax.set_title("A long title, kept inside the panel by its layout")
+        save_figure(tmp_path / "panel.png", fig)
+        with Image.open(tmp_path / "panel.png") as png:
+            assert png.size == (round(PANEL_SIZE[0] * FIGURE_DPI), round(PANEL_SIZE[1] * FIGURE_DPI))
+        other = plt.figure(figsize=PANEL_SIZE)
+        other.add_subplot().plot([0, 1])
+        save_figure(tmp_path / "other.png", other)
+        with Image.open(tmp_path / "other.png") as png:
+            assert png.size != (round(PANEL_SIZE[0] * FIGURE_DPI), round(PANEL_SIZE[1] * FIGURE_DPI))
+
     def test_gridlines_along_x_or_none(self):
         fig, ax = panel(grid="x")
         assert ax.xaxis.get_gridlines()[0].get_visible() and not ax.yaxis.get_gridlines()[0].get_visible()

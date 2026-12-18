@@ -48,7 +48,7 @@ from src.utils.misc_functions import within_tol,moving_average, \
 
 from src.rt_predictor import JmodRTPredictor
 from src.utils.io.read_output import names, dtypes
-from src.utils.figures import debug_folder, panel, save_figure
+from src.utils.figures import BLUE, ORANGE, debug_folder, panel, save_figure
 
 from src.utils.logger import logger
 
@@ -1246,7 +1246,6 @@ def plot_im_prediction(obs_im, pred_im, results_folder=None, label="JRIF"):
     ax.set_ylabel("observed 1/K0 (held out)")
     ax.set_title("IM prediction")
     ax.legend()
-    fig.tight_layout()
     save_figure(results_folder + "/first_search/IMfit.png", fig)
 
 
@@ -1297,7 +1296,6 @@ def plot_im_error_mixture(im_error, results_folder=None, grid_delta=0.00127,
     plt.xlabel(xlabel)
     plt.ylabel("density")
     plt.title(title)
-    plt.tight_layout()
     save_figure(results_folder + "/first_search/" + filename)
 
 
@@ -1424,7 +1422,6 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     ax.set_ylabel("observed 1/K0")
     ax.set_title(f"IM alignment (n={lib.size})")
     ax.legend()
-    fig.tight_layout()
     save_figure(results_folder + "/first_search/IMfit.png", fig)
 
     # Panel 2 (--debug): residuals vs library IM, with the tolerance band -- the analogue of
@@ -1506,7 +1503,6 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     ax.set_ylabel("density")
     ax.set_title("IM alignment residuals")
     ax.legend()
-    fig.tight_layout()
     save_figure(results_folder + "/first_search/IMdiff.png", fig)
 
 
@@ -1621,6 +1617,22 @@ def cdf_data(rt_diffs,limit=3):
     return data, p, cdf_auc
         
 
+def _data_points(x, y):
+    """The data of a fit plot: small blue points, fainter the more there are,
+    so dense regions show their density and the fit drawn over them stays clear."""
+    x = np.asarray(x, dtype=float)
+    alpha = min(0.8, max(0.1, 5 / ((x.size // 1000) + 1)))
+    plt.scatter(x, np.asarray(y, dtype=float), s=3, alpha=alpha, color=BLUE, edgecolors="none", zorder=2)
+
+
+def _fit_line(x, fit):
+    """A fitted curve over its data: a thin orange line through its values at
+    the data's x, in x order."""
+    x = np.asarray(x, dtype=float)
+    order = np.argsort(x)
+    plt.plot(x[order], np.asarray(fit, dtype=float)[order], color=ORANGE, linewidth=1.2, zorder=3)
+
+
 def alignment_plots(filtered_output, 
                     orig_spl, 
                     rt_spl,
@@ -1638,8 +1650,8 @@ def alignment_plots(filtered_output,
         # across vendors (minutes on .raw/.mzML, seconds on .d), put the unit here.
         ##plot RT alignment
         panel()
-        plt.scatter(filtered_output.lib_rt,np.array(filtered_output.rt),label="Original_RT",s=.1)
-        plt.scatter(filtered_output.lib_rt,orig_spl(filtered_output.lib_rt),label="Predicted_RT",s=1)
+        _data_points(filtered_output.lib_rt, filtered_output.rt)
+        _fit_line(filtered_output.lib_rt, orig_spl(filtered_output.lib_rt))
         # plt.legend()
         plt.title("Observed vs Library RT")
         plt.xlabel("Library RT")
@@ -1651,8 +1663,8 @@ def alignment_plots(filtered_output,
         
         ##plot RT alignment
         panel()
-        plt.scatter(filtered_output.updated_lib_rt,np.array(filtered_output.rt),label="Original_RT",s=.1)
-        plt.scatter(filtered_output.updated_lib_rt,rt_spl(filtered_output.updated_lib_rt),label="Predicted_RT",s=1)
+        _data_points(filtered_output.updated_lib_rt, filtered_output.rt)
+        _fit_line(filtered_output.updated_lib_rt, rt_spl(filtered_output.updated_lib_rt))
         # plt.legend()
         plt.title("Observed vs Updated RT" + (f": {rt_choice} chosen" if rt_choice else ""))
         plt.xlabel("Updated Library RT")
@@ -1701,10 +1713,10 @@ def alignment_plots(filtered_output,
 
         ##plot mz rt alignment
         panel()
-        plt.scatter(filtered_output.updated_lib_rt,np.array(filtered_output.mz_diffs),label="Original_MZ",s=1,alpha=min(1,5/((len(np.array(filtered_output.rt))//1000)+1)))
-        plt.scatter(filtered_output.updated_lib_rt,f_rt_mz(filtered_output.updated_lib_rt),label="Predicted_MZ",s=1)
+        _data_points(filtered_output.updated_lib_rt, filtered_output.mz_diffs)
+        _fit_line(filtered_output.updated_lib_rt, f_rt_mz(filtered_output.updated_lib_rt))
         # plt.legend()
-        plt.title(f"Precursor m/z error over RT (n = {len(np.asarray(filtered_output.rt)):,})", pad=14)   # above the 1e-5
+        plt.title("Precursor m/z error over RT", pad=14)   # above the 1e-5
         plt.xlabel("Updated RT")
         plt.ylabel("m/z difference (relative)")
         # plt.show()
@@ -1714,8 +1726,8 @@ def alignment_plots(filtered_output,
 
         ##plot mz alignment
         panel()
-        plt.scatter(np.array(filtered_output.mz),(filtered_output.mz_diffs-f_rt_mz(filtered_output.updated_lib_rt)),label="Original_MZ",s=1,alpha=min(1,5/((len(np.array(filtered_output.updated_lib_rt))//1000)+1)))
-        plt.scatter(filtered_output.mz,mz_spl(filtered_output.mz),label="Predicted_MZ",s=1)
+        _data_points(filtered_output.mz, filtered_output.mz_diffs - f_rt_mz(filtered_output.updated_lib_rt))
+        _fit_line(filtered_output.mz, mz_spl(filtered_output.mz))
         # plt.legend()
         plt.title("Precursor m/z error over m/z, after RT correction", pad=14)
         plt.xlabel("m/z")
@@ -3503,19 +3515,19 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         
         ##plot mz alignment
         panel()
-        plt.scatter(rts,diffs,label="Original_MZ",s=1,alpha=min(1,5/((len(output_df.rt)//1000)+1)))
-        plt.scatter(rts,f_rt_mz(rts),label="Predicted_MZ",s=1)
+        _data_points(rts, diffs)
+        _fit_line(rts, f_rt_mz(rts))
         # plt.legend()
         plt.xlabel("Updated RT")
         plt.ylabel("m/z difference (relative)")
         # plt.show()
-        plt.title(f"Precursor m/z error over RT (n = {len(rts):,})", pad=14)   # above the 1e-5
+        plt.title("Precursor m/z error over RT", pad=14)   # above the 1e-5
         save_figure(results_folder+"/first_search/MZrtfit.png")
         
         ##plot mz alignment
         panel()
-        plt.scatter(output_df.mz,diffs-f_rt_mz(rts),label="Original_MZ",s=1,alpha=min(1,5/((len(output_df.rt)//1000)+1)))
-        plt.scatter(output_df.mz,mz_spl(output_df.mz),label="Predicted_MZ",s=1)
+        _data_points(output_df.mz, np.asarray(diffs) - f_rt_mz(rts))
+        _fit_line(output_df.mz, mz_spl(output_df.mz))
         # plt.legend()
         plt.xlabel("m/z")
         plt.ylabel("m/z difference (relative)")

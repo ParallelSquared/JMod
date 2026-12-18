@@ -392,6 +392,48 @@ class TestPlotFeatureDistributions:
         assert not os.listdir(tmp_path)
 
 
+class TestFeatureImportancePlot:
+    """The same bar area whatever the feature names, so the plex-set and
+    channel importance plots line up on the run's report."""
+
+    def _axes_box(self, names, tmp_path, monkeypatch):
+        from src.fdr import report
+        boxes = []
+        monkeypatch.setattr(report, "save_figure", lambda path, fig: boxes.append(
+            (tuple(fig.axes[0].get_position().bounds), [t.get_text() for t in fig.axes[0].get_yticklabels()])))
+        importance = pd.DataFrame({"share_of_gain": np.linspace(1, 0.1, len(names)), "share_of_gain_sd": 0.0},
+                                  index=pd.Index(names, name="feature"))
+        report.plot_feature_importance(importance, str(tmp_path))
+        return boxes[0]
+
+    def test_bars_line_up_and_long_names_are_shortened(self, tmp_path, monkeypatch):
+        from src.fdr.report import IMPORTANCE_NAME_CHARS
+        short, _ = self._axes_box(["a", "b"], tmp_path, monkeypatch)
+        long_name = "resp_ent_norm_angle_nearby_min_median_and_more"
+        long, labels = self._axes_box([long_name, "b"], tmp_path, monkeypatch)
+        assert short == pytest.approx(long)
+        assert max(len(label) for label in labels) == IMPORTANCE_NAME_CHARS and labels[-1].endswith("…")
+
+
+class TestScorePlot:
+    """Target and decoy violins of logit(PredVal), the targets passing at the
+    FDR threshold above theirs, as the channel score plot is drawn."""
+
+    def test_targets_and_decoys_with_the_passing_count(self, tmp_path, monkeypatch):
+        from src.fdr import report
+        figures = []
+        monkeypatch.setattr(report, "save_figure", lambda path, fig: figures.append(fig))
+        rng = np.random.default_rng(0)
+        table = pl.DataFrame({"is_decoy": [False] * 60 + [True] * 40,
+                              "PredVal": np.r_[rng.uniform(0.6, 1, 60), rng.uniform(0, 0.5, 40)],
+                              "Qvalue": [0.001] * 45 + [0.2] * 15 + [None] * 40})
+        report.plot_score(table, str(tmp_path), fdr_threshold=0.01, unit="precursor")
+        ax = figures[0].axes[0]
+        assert [t.get_text() for t in ax.get_xticklabels()] == ["Targets", "Decoys"]
+        assert [t.get_text() for t in ax.texts] == ["45/60\n(75%)", "n=40"]
+        assert figures[0]._suptitle.get_text() == "Precursor score distribution"
+
+
 class TestScoringReportFigures:
     """The feature importance and the score always, in scoring/; IDs vs Qvalue
     and the top features' distributions only with --debug, in debug/plots/."""

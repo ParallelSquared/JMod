@@ -66,12 +66,14 @@ def channel_linestyles(n):
 
 
 def save_figure(path, fig=None):
-    """*fig* (the current figure if None) into *path* at FIGURE_DPI, cropped to
-    what is drawn, and closed.  A file that cannot be written (open in a viewer
-    on Windows, say) is a warning, not an error: no figure is worth a run."""
+    """*fig* (the current figure if None) into *path* at FIGURE_DPI, and
+    closed: a report panel (panel) whole, exactly PANEL_SIZE, so the panels of
+    the run's report line up; any other figure cropped to what is drawn.  A
+    file that cannot be written (open in a viewer on Windows, say) is a
+    warning, not an error: no figure is worth a run."""
     fig = plt.gcf() if fig is None else fig
     try:
-        fig.savefig(path, dpi=FIGURE_DPI, bbox_inches="tight")
+        fig.savefig(path, dpi=FIGURE_DPI, bbox_inches=None if getattr(fig, REPORT_PANEL, False) else "tight")
     except OSError as error:
         logger.warning(f"Could not write the figure {path} ({error})")
     finally:
@@ -86,13 +88,22 @@ def debug_folder(run_folder):
     return folder
 
 
-def panel(grid="y"):
+# Set on a figure panel made: save_figure saves it whole, not cropped
+REPORT_PANEL = "_jmod_report_panel"
+
+
+def panel(grid="y", layout="constrained"):
     """(fig, ax): a new figure for the run's report, PANEL_SIZE, with the look
     every one shares: no top or right border, light gridlines along *grid*
     ("y", "x", "both", or None for none) behind the data, and the channel
     colours as its colour cycle, so a series drawn without a colour takes BLUE,
-    then ORANGE, and so on.  The current figure, for pyplot calls after it."""
-    fig, ax = plt.subplots(figsize=PANEL_SIZE)
+    then ORANGE, and so on.  The current figure, for pyplot calls after it.
+
+    It is saved whole (save_figure), so what it draws must fit in it: its
+    *layout* is constrained (labels and titles kept inside), or None for a plot
+    that sets fixed margins itself (plot_feature_importance)."""
+    fig, ax = plt.subplots(figsize=PANEL_SIZE, layout=layout)
+    setattr(fig, REPORT_PANEL, True)
     ax.spines[["top", "right"]].set_visible(False)
     if grid is not None:
         ax.grid(axis=grid, color=GRID_COLOR, linewidth=0.8)

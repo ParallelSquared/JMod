@@ -29,7 +29,7 @@ import numpy as np
 import polars as pl
 
 from src import config
-from src.utils.figures import debug_folder, panel, save_figure
+from src.utils.figures import BLUE, debug_folder, panel, save_figure
 from src.utils.logger import logger
 
 FOLDER = "scoring"
@@ -66,7 +66,7 @@ def write_scoring_report(table, importance, folder, fdr_threshold, unit):
             plot_feature_distributions(table, importance, debug, fdr_threshold, unit=unit)
     if debug:
         plot_ids_vs_qvalue(table, debug, fdr_threshold, unit=unit)
-    plot_score(table, folder, unit=unit)
+    plot_score(table, folder, fdr_threshold, unit=unit)
     logger.info(f"Target {unit}s at {fdr_threshold:g} FDR: {target_count(table, fdr_threshold)}")
 
 
@@ -100,19 +100,61 @@ def plot_ids_vs_qvalue(table, folder, fdr_threshold=0.01, unit="plex set"):
     save_figure(os.path.join(folder, IDS_PLOT), fig)
 
 
-def plot_score(table, folder, bins=50, unit="plex set"):
-    """PredVal of the targets and the decoys.  Into *folder*/SCORE_PLOT."""
-    score = table["PredVal"].to_numpy()
+# A score is drawn as logit(score), clipped to [SCORE_CLIP, 1 - SCORE_CLIP]: it
+# saturates near 0 and 1, and the logit of those runs off
+SCORE_CLIP = 1e-4
+# A group with fewer scores than this gets its median but no violin
+MIN_VIOLIN = 20
+DECOY_COLOR = (0.5, 0.5, 0.5)
+
+
+def clipped_logit(p):
+    """logit(*p*), *p* clipped to [SCORE_CLIP, 1 - SCORE_CLIP]."""
+    p = np.clip(np.asarray(p, dtype=float), SCORE_CLIP, 1 - SCORE_CLIP)
+    return np.log(p / (1 - p))
+
+
+def score_violin(ax, values, x, colour):
+    """A violin of *values* at *x*, its median as a white line: the score plots'
+    (plot_score here, report_channel.plot_channel_scores)."""
+    if values.size >= MIN_VIOLIN:
+        body = ax.violinplot(values, positions=[x], widths=0.8, showextrema=False, bw_method=0.15)["bodies"][0]
+        body.set_facecolor(colour)
+        body.set_edgecolor("none")
+        body.set_alpha(0.9)
+    if values.size:
+        ax.plot([x - 0.18, x + 0.18], [np.median(values)] * 2, color="white", linewidth=1.6, solid_capstyle="butt")
+
+
+def plot_score(table, folder, fdr_threshold=0.01, unit="plex set"):
+    """A violin of logit(PredVal) for the targets (blue) and the decoys (grey),
+    each with its median (white), and the score the targets' Qvalue cuts at at
+    *fdr_threshold* (black, across both); above the targets, those passing out
+    of all of them, above the decoys their number.  Drawn as the channel score
+    is (report_channel.plot_channel_scores).  Into *folder*/SCORE_PLOT."""
+    score = table["PredVal"].cast(pl.Float64).to_numpy()
     is_decoy = table["is_decoy"].to_numpy().astype(bool)
+    q = (table["Qvalue"].cast(pl.Float64).fill_null(np.nan).to_numpy() if "Qvalue" in table.columns
+         else np.full(score.shape, np.nan))
+    scored = np.isfinite(score)
+    passing = ~is_decoy & scored & (q <= fdr_threshold)
     fig, ax = panel()
-    edges = np.histogram_bin_edges(score[np.isfinite(score)], bins)
-    ax.hist(score[~is_decoy], edges, alpha=0.5, label=f"Targets ({int((~is_decoy).sum()):,})")
-    ax.hist(score[is_decoy], edges, alpha=0.5, label=f"Decoys ({int(is_decoy.sum()):,})")
-    ax.set_title(f"{unit.capitalize()} score distribution")
-    ax.set_xlabel("PredVal")
-    ax.set_ylabel(f"{unit.capitalize()}s")
-    ax.legend()
-    fig.tight_layout()
+    for i, (rows, colour) in enumerate([(~is_decoy & scored, BLUE), (is_decoy & scored, DECOY_COLOR)]):
+        score_violin(ax, clipped_logit(score[rows]), i, colour)
+        n = int(rows.sum())
+        if i == 0:
+            note = f"{int(passing.sum()):,}/{n:,}\n({passing.sum() / n:.0%})" if n else "0"
+        else:
+            note = f"n={n:,}"
+        ax.annotate(note, (i, 1.0), xycoords=("data", "axes fraction"), ha="center", va="bottom", fontsize=8)
+    if passing.any():
+        ax.plot([-0.42, 1.42], [clipped_logit(score[passing].min())] * 2, color="black", linewidth=1.6)
+    ax.set_xticks([0, 1], ["Targets", "Decoys"])
+    ax.set_xlim(-0.6, 1.6)
+    ax.set_ylabel("logit(PredVal)")
+    handles = [plt.Line2D([0], [0], color="black", linewidth=1.6, label=f"Qvalue = {fdr_threshold:g}")]
+    fig.legend(handles=handles, loc="outside lower center", fontsize=8, frameon=False)
+    fig.suptitle(f"{unit.capitalize()} score distribution", fontsize=11)
     save_figure(os.path.join(folder, SCORE_PLOT), fig)
 
 
@@ -226,6 +268,15 @@ IMPORTANCE_PLOT = "feature_importance.png"
 # The importance plot shows this many features, the most important (as many as
 # a report panel holds legibly); the rest are in the CSV
 TOP_FEATURES = 15
+# Its feature names, in a fixed margin the same in every importance plot (so
+# the plex-set and channel ones line up on the report), shortened past this
+IMPORTANCE_NAME_CHARS = 32
+IMPORTANCE_LEFT = 0.42                # the margin, a share of the panel's width
+
+
+def _short(name):
+    """*name*, shortened to IMPORTANCE_NAME_CHARS with an ellipsis if longer."""
+    return name if len(name) <= IMPORTANCE_NAME_CHARS else name[:IMPORTANCE_NAME_CHARS - 1] + "…"
 
 
 def plot_feature_importance(importance, folder, top=TOP_FEATURES):
@@ -235,14 +286,19 @@ def plot_feature_importance(importance, folder, top=TOP_FEATURES):
     the style of the run's own scoring plots (score_model), which draw one of
     these per fold.  Into *folder*/IMPORTANCE_PLOT."""
     shown = importance.sort_values(IMPORTANCE_COLUMN, ascending=False).head(top).iloc[::-1]
-    fig, ax = panel(grid="x")
-    ax.barh(shown.index, shown[IMPORTANCE_COLUMN], xerr=shown[IMPORTANCE_SPREAD_COLUMN], capsize=2,
+    fig, ax = panel(grid="x", layout=None)
+    rows = np.arange(len(shown))
+    ax.barh(rows, shown[IMPORTANCE_COLUMN], xerr=shown[IMPORTANCE_SPREAD_COLUMN], capsize=2,
             error_kw=dict(elinewidth=0.8))
+    ax.set_yticks(rows, [_short(str(name)) for name in shown.index])
     ax.tick_params(axis="y", labelsize=7)
-    ax.set_title("Feature Importance" + (f" (top {len(shown)} of {len(importance)})"
+    # centred on the panel, not the bars (which start past the names), so it fits
+    fig.suptitle("Feature Importance" + (f" (top {len(shown)} of {len(importance)})"
                                          if len(shown) < len(importance) else ""))
-    ax.set_xlabel("Share of gain, mean +/- SD over the CV folds")
-    fig.tight_layout()
+    ax.set_xlabel("Share of gain (mean ± SD over CV folds)")
+    ax.set_xlim(left=0)                # a share is never below 0; the error bars may reach past it
+    # fixed margins, not fitted to the names, so every importance plot's bars line up
+    fig.subplots_adjust(left=IMPORTANCE_LEFT, right=0.96, top=0.9, bottom=0.14)
     path = os.path.join(folder, IMPORTANCE_PLOT)
     save_figure(path, fig)
     return path

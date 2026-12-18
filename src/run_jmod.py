@@ -608,7 +608,7 @@ def process_run(runState, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, res
     goes in *results_parent* (see _create_results_folder).  The run's temp
     files go in a folder of its own in *temp_folder*, deleted when the run
     ends, finished or failed.  Then too its figures are put on its report page,
-    <results folder>/report.pdf (run_report.write_run_report).
+    <results folder>/search_qc_report.pdf (run_report.write_run_report).
     """
     # Every run starts from the same seed, so its results do not depend on its
     # position in the list

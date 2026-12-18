@@ -281,7 +281,7 @@ class TestAlignmentPlots:
         assert titles == {"OriginalRTfit.png": "Observed vs Library RT",
                           "RTfit.png": "Observed vs Updated RT: fine-tuned chosen",
                           "RtResidual.png": "RT Residuals", "RTdiff.png": "RT Calibration",
-                          "MZrtfit.png": "Precursor m/z error over RT (n = 10)",
+                          "MZrtfit.png": "Precursor m/z error over RT",
                           "MZfit.png": "Precursor m/z error over m/z, after RT correction", "MZdiff.png": "m/z Calibration"}
 
 

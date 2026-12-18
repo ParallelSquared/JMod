@@ -274,7 +274,6 @@ def _id_axes(title, xlabel, ylabel="Precursors"):
 def _id_histogram(values, title, xlabel, folder, name):
     fig, ax = _id_axes(f"{title} (n = {len(values):,})", xlabel)
     ax.hist(values, bins=ID_PLOT_BINS, color=BLUE, edgecolor="white", linewidth=0.5)
-    fig.tight_layout()
     save_figure(os.path.join(folder, name), fig)
 
 
@@ -316,7 +315,6 @@ def plot_ids_by_last_aa_over_rt(precursors, folder):
             counts, _ = np.histogram(rt[mask], bins=edges)
             ax.stairs(counts, edges, color=colour, linewidth=2, label=f"{label} (n = {mask.sum():,})")
     ax.legend(frameon=False)
-    fig.tight_layout()
     save_figure(os.path.join(folder, IDS_BY_LAST_AA_PLOT), fig)
 
 
@@ -329,5 +327,4 @@ def plot_ids_by_charge(precursors, folder):
     ax.bar_label(bars, labels=[f"{n:,}" for n in counts.to_numpy()], padding=2, fontsize=8)
     ax.set_xticks(counts.index)
     ax.margins(y=0.1)
-    fig.tight_layout()
     save_figure(os.path.join(folder, IDS_BY_CHARGE_PLOT), fig)

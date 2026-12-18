@@ -527,7 +527,7 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
     ├── filtered_IDs.parquet
     ├── filtered_precursors.parquet
     ├── Summary.txt
-    ├── report.pdf            (the run's figures, one page)
+    ├── search_qc_report.pdf  (the run's figures, one page)
     ├── first_search/
     │   └── firstSearch.tsv
     ├── channel_fdr/          (with a decoy channel)

@@ -12,7 +12,7 @@ from matplotlib.colors import to_rgb
 import numpy as np
 import polars as pl
 
-from src.fdr.report import plot_feature_importance
+from src.fdr.report import DECOY_COLOR, clipped_logit, plot_feature_importance, score_violin
 from src.utils.figures import channel_colors, channel_linestyles, panel, save_figure
 from src.utils.logger import logger
 
@@ -77,7 +77,6 @@ def plot_ids_vs_channel_qvalue(features, folder, fdr_threshold=0.01):
     ax.set_ylabel("Precursors at or below it")
     ax.legend(fontsize=8, loc="lower right")       # the curves start high: that corner is empty
     fig.suptitle("IDs vs Channel_Qvalue")
-    fig.tight_layout()
     save_figure(os.path.join(folder, IDS_PLOT), fig)
 
 
@@ -126,16 +125,10 @@ def plot_ids_retained(features, folder, fdr_threshold=0.01):
     ax.set_ylim(0, ax.get_ylim()[1] * 1.12)       # room for the legend above the bars
     ax.legend(fontsize=8, loc="upper right", ncol=2)
     fig.suptitle(f"IDs retained at Channel_Qvalue <= {fdr_threshold:g}")
-    fig.tight_layout()
     save_figure(os.path.join(folder, RETAINED_PLOT), fig)
 
 
 SCORE_PLOT = "channel_score_by_channel.png"
-# logit(ChannelScore) is drawn with the score clipped to [SCORE_CLIP,
-# 1 - SCORE_CLIP]: it saturates near 0 and 1, and the logit of those runs off
-SCORE_CLIP = 1e-4
-# A channel with fewer scores than this gets its median but no violin
-MIN_VIOLIN = 20
 # Up to this many violins (channels and the decoy channel) each is labelled with
 # its rows passing out of those scored; past it, with the share alone
 MAX_COUNTED_VIOLINS = 7
@@ -150,22 +143,6 @@ def score_cutoffs(features, fdr_threshold):
               .group_by("channel").agg(pl.col("ChannelScore").min()))
     lowest = dict(passed.iter_rows())
     return {channel: lowest.get(channel) for channel in sorted(rows["channel"].unique().to_list())}
-
-
-def _logit(p):
-    p = np.clip(np.asarray(p, dtype=float), SCORE_CLIP, 1 - SCORE_CLIP)
-    return np.log(p / (1 - p))
-
-
-def _violin(ax, values, x, colour):
-    """A violin of *values* at *x*, its median as a white line."""
-    if values.size >= MIN_VIOLIN:
-        body = ax.violinplot(values, positions=[x], widths=0.8, showextrema=False, bw_method=0.15)["bodies"][0]
-        body.set_facecolor(colour)
-        body.set_edgecolor("none")
-        body.set_alpha(0.9)
-    if values.size:
-        ax.plot([x - 0.18, x + 0.18], [np.median(values)] * 2, color="white", linewidth=1.6, solid_capstyle="butt")
 
 
 def _passing(rows, channel, fdr_threshold):
@@ -192,16 +169,16 @@ def plot_channel_scores(features, folder, fdr_threshold=0.01):
     # Past this many violins the counts above them would overlap: the share alone
     few = len(groups) <= MAX_COUNTED_VIOLINS
     for i, ((channel, decoy, _, _), style) in enumerate(zip(groups, _styles(groups))):
-        colour = (0.5, 0.5, 0.5) if decoy else style["color"]
+        colour = DECOY_COLOR if decoy else style["color"]
         scores = features.filter(pl.col("channel") == channel)["ChannelScore"].drop_nulls().to_numpy()
-        _violin(ax, _logit(scores), i, colour)
+        score_violin(ax, clipped_logit(scores), i, colour)
         if decoy or not has_q:
             note = f"n={scores.size:,}" if few else f"{scores.size:,}"
         else:
             kept, n = _passing(features, channel, fdr_threshold)
             note = (f"{kept:,}/{n:,}\n({kept / n:.0%})" if few else f"{kept / n:.0%}") if n else "0"
         if cutoffs.get(channel) is not None and not decoy:
-            ax.plot([i - 0.42, i + 0.42], [_logit(cutoffs[channel])] * 2, color="black", linewidth=1.6)
+            ax.plot([i - 0.42, i + 0.42], [clipped_logit(cutoffs[channel])] * 2, color="black", linewidth=1.6)
         ax.annotate(note, (i, 1.0), xycoords=("data", "axes fraction"), ha="center", va="bottom", fontsize=6.5)
     ax.set_xticks(range(len(groups)), [f"{channel:g}{chr(10) + '(decoy)' if decoy else ''}"
                                        for channel, decoy, _, _ in groups])
@@ -209,9 +186,8 @@ def plot_channel_scores(features, folder, fdr_threshold=0.01):
     ax.set_xlabel("Channel")
     ax.set_ylabel("logit(ChannelScore)")
     handles = [plt.Line2D([0], [0], color="black", linewidth=1.6, label=f"Channel_Qvalue = {fdr_threshold:g}")]
-    fig.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=8, frameon=False)
+    fig.legend(handles=handles, loc="outside lower center", ncol=len(handles), fontsize=8, frameon=False)
     fig.suptitle("ChannelScore distribution", fontsize=11)
-    fig.tight_layout(rect=(0, 0.06, 1, 1))
     save_figure(os.path.join(folder, SCORE_PLOT), fig)
 
 
