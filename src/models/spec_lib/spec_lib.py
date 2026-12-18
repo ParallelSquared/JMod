@@ -1122,16 +1122,18 @@ def loadSpecLib(lib_file, mod_edits=None):
     return spec_lib, library_tag_bool, source_channel_mass, library_tag_name
 
 
-def create_decoy_lib(library, rules, tag=None, n_iso=0):
+def create_decoy_lib(library, rules, tag=None, n_iso=0, tag_sites=""):
     """Generate decoys and return a combined target+decoy SpectrumLibraryStore.
 
     Decoys are generated without tagging or isotope expansion — those
-    operations should be applied to the combined store afterward.
+    operations should be applied to the combined store afterward.  For an
+    untagged library a mass tag will label, *tag_sites* names the residues it
+    labels (parse_peptides.tag_site_residues), which rev_tag keeps in place.
 
     Returns a combined store with targets at [0, N) and decoys at [N, N+M).
     """
     from src.models.spec_lib.library_store import SpectrumLibraryStore
-    return SpectrumLibraryStore.from_target_with_decoys(library, rules, tag=tag)
+    return SpectrumLibraryStore.from_target_with_decoys(library, rules, tag=tag, tag_sites=tag_sites)
             
             
 # spec_lib = loadSpecLib("/Volumes/Lab/KMD/SpectralLibraries/8ng_LF_24nce.tsv")

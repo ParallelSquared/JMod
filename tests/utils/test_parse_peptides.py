@@ -13,7 +13,7 @@ import src.config as config
 # Import the functions we want to test
 from src.utils.parse_peptides import (
     change_seq, convert_prec_mz, convert_frags, parse_peptide, extract_mod, split_frag_name,
-    untag_sequences, split_nterm, decoy_permutation
+    untag_sequences, split_nterm, decoy_permutation, tag_site_residues
 )
 from src.mass_tags import available_tags
 import random
@@ -592,3 +592,53 @@ def test_columnar_decoys_match_change_seq_and_keep_tag_masses():
                 residue_shift = (mass.fast_mass(sequence=dplain[-k:], ion_type='y', charge=1)
                                  - mass.fast_mass(sequence=plain[-k:], ion_type='y', charge=1))
             assert dfrags[code][0] == pytest.approx(mz + residue_shift, abs=1e-4), (s, code)
+
+
+# ---- an untagged library tagged after its decoys are made ----
+
+
+def _random_tagged(rng, tag_name="mTRAQ"):
+    """A random tagged peptide, (tagged, untagged): N-terminus and every K
+    tagged, ending in K or R."""
+    body = [rng.choice("ACDEFGHILMNPQRSTVWYKK") for _ in range(rng.randint(3, 19))] + [rng.choice("KR")]
+    t = f"({tag_name})"
+    return t + "".join(a + (t if a == "K" else "") for a in body), "".join(body)
+
+
+def test_tag_sites_give_an_untagged_sequence_the_tagged_decoy(tag):
+    """prepare_library makes decoys before tagging an untagged library: with
+    the tag's sites, rev_tag gives the decoy it gives the tagged sequence."""
+    tag.rules = "nK"
+    rng = random.Random(1)
+    for _ in range(500):
+        tagged, untagged = _random_tagged(rng)
+        expected = re.sub(r"\(mTRAQ\)", "", change_seq(tagged, "rev_tag", tag=tag))
+        assert change_seq(untagged, "rev_tag", tag_sites=tag_site_residues(tag)) == expected, untagged
+
+
+def test_tag_site_residues():
+    tag = Mock(rules="nK")
+    assert tag_site_residues(tag) == "K"
+    assert tag_site_residues(None) == ""
+
+
+def test_columnar_decoys_of_an_untagged_library_keep_the_tag_sites():
+    """The columnar builder, given an untagged library and the tag's sites,
+    makes the same decoys as change_seq does with them, and these are the
+    tagged library's decoys with the tag removed."""
+    from src.mass_tags import read_json_to_massTag
+    from src.models.spec_lib.library_store import SpectrumLibraryStore
+    from src.models.spec_lib.spec_lib import create_decoy_lib
+    from tests.models.spec_lib.test_spec_lib import _entry
+
+    one = read_json_to_massTag("tests/MassTags", "test_one_channel.json")
+    frags = {'y2_1': [300.0, 1.0], 'b2_1': [250.0, 0.5]}
+    plain = ["PEPTIDEKK", "PEKPTIDER", "SKENAFK", "KLIQNELR", "AAKLGFK"]
+    d = {(s, 2.0): _entry(s, s, 500.0, 2.0, frags) for s in plain}
+    combined = create_decoy_lib(SpectrumLibraryStore.from_dict(d), rules="rev_tag",
+                                tag_sites=tag_site_residues(one))
+    decoys = {k[0] for k in combined.keys()} - set(plain)
+    assert decoys == {change_seq(s, "rev_tag", tag_sites="K") for s in plain}
+    # SKENAFK keeps its internal K at index 1 (rev would give FANEKSK)
+    assert "FKANESK" in decoys and "FANEKSK" not in decoys
+

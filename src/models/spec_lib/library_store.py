@@ -1932,9 +1932,13 @@ class SpectrumLibraryStore:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _decoy_sequences_and_token_masses(target_store, rules, tag):
+    def _decoy_sequences_and_token_masses(target_store, rules, tag, tag_sites=""):
         """Per-precursor Python pass: decoy sequence strings, collision
         removal, and flat per-token prefix/suffix mass sums.
+
+        *tag_sites* (parse_peptides.tag_site_residues): for an untagged
+        library that a mass tag will label after the decoys are made, the
+        residues it labels, which rev_tag keeps in place.
 
         prefix[k] = masses of first k+1 tokens summed left-to-right (the
         exact fast_mass accumulation order, so b ions are bit-identical);
@@ -1943,6 +1947,7 @@ class SpectrumLibraryStore:
         """
         from src.utils.parse_peptides import (
             parse_peptide, decoy_permutation, change_seq, extract_mod, split_nterm,
+            tag_anchors,
         )
         from src.utils.chem.mass import std_aa_mass
         from src import config
@@ -1984,7 +1989,7 @@ class SpectrumLibraryStore:
 
         for i in tqdm.tqdm(range(N), desc="Generating decoys", miniters=10000):
             mod_seq_i = target_store.mod_seq[i]
-            new_seq = change_seq(mod_seq_i, rules, tag=tag)
+            new_seq = change_seq(mod_seq_i, rules, tag=tag, tag_sites=tag_sites)
             decoy_key = (new_seq, *all_keys[i][1:])
             if decoy_key in existing_keys:
                 n_target_collisions += 1
@@ -2005,7 +2010,7 @@ class SpectrumLibraryStore:
                 stripped = tokens
             perm = decoy_permutation(
                 stripped, rules,
-                anchored=[j for j, t in enumerate(tag_lists) if t] if tag else ())
+                anchored=tag_anchors(stripped, tag_lists if tag else None, tag_sites))
             new_tokens = [stripped[j] for j in perm]
             L = len(new_tokens)
 
@@ -2140,7 +2145,7 @@ class SpectrumLibraryStore:
         return d_frag_counts, codes, intensities, m, frag_prec
 
     @classmethod
-    def from_target_with_decoys(cls, target_store, rules, tag=None):
+    def from_target_with_decoys(cls, target_store, rules, tag=None, tag_sites=""):
         """Build a combined target+decoy store columnar-style.
 
         Decoy sequences come from the same decoy_permutation / change_seq
@@ -2159,7 +2164,7 @@ class SpectrumLibraryStore:
         import tqdm
         import time
 
-        decoys = cls._decoy_sequences_and_token_masses(target_store, rules, tag)
+        decoys = cls._decoy_sequences_and_token_masses(target_store, rules, tag, tag_sites)
         all_keys = decoys.all_keys
         valid_indices = decoys.valid_indices
         N = len(all_keys)

@@ -45,6 +45,7 @@ from src.utils.io.read_output import apex_prior_scales, get_large_prec, get_parq
 from src.utils.io.write_results import report_id_counts, write_results
 from src import iso_functions as iso_f
 from src.mass_tags import tag_library, available_tags, set_config_tag, resolve_decoy_channel
+from src.utils.parse_peptides import tag_site_residues
 from src.row_features import add_row_features
 from src.fdr.fdr_protein import protein_fdr
 from src.fdr.score_run import channel_fdr, score_ids
@@ -934,6 +935,15 @@ def check_library_proteins(spectrumLibrary):
         logger.warning("No Protein.Ids in the library: using its protein groups, which look already inferred")
 
 
+def _decoy_tag_args(mass_tag, library_tag_bool):
+    """create_decoy_lib's tag and tag_sites: a tagged library's tag, or for an
+    untagged one, tagged after its decoys, the residues the tag will label,
+    which rev_tag keeps in place as it keeps a tagged library's tags."""
+    if library_tag_bool:
+        return mass_tag, ""
+    return None, tag_site_residues(mass_tag)
+
+
 def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel):
     """Build the frozen target + decoy search library from load_library's targets.
 
@@ -949,12 +959,9 @@ def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bo
     ######################################################
     #### Generate decoys (before tagging/isotopes so they apply to both)
     logger.info("Creating Decoy Library")
-    # if "diann_tagged" in lib_file_name:
-    if library_tag_bool:
-        lib_gen_tag = mass_tag
-    else:
-        lib_gen_tag = None
-    spectrumLibrary = spec_lib.create_decoy_lib(spectrumLibrary, rules=config.args.decoy, tag=lib_gen_tag)
+    lib_gen_tag, tag_sites = _decoy_tag_args(mass_tag, library_tag_bool)
+    spectrumLibrary = spec_lib.create_decoy_lib(spectrumLibrary, rules=config.args.decoy, tag=lib_gen_tag,
+                                                tag_sites=tag_sites)
     logger.info(f"Combined library: {spectrumLibrary.n_targets} targets, "
                 f"{spectrumLibrary.n_decoys} decoys")
 

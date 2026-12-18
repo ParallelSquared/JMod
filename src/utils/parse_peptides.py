@@ -325,6 +325,22 @@ def untag_sequences(seqs, mass_tag, SILAC) -> list[str]:
             untagged = [re.sub(f"(\\({label.name}-\\d+\\))?", "", peptide) for peptide in untagged]
     return untagged
 
+def tag_site_residues(mass_tag) -> str:
+    """The residues *mass_tag* labels (its rules without the N-terminus, 'n'),
+    e.g. 'K' for PSMtag; '' without a tag."""
+    return mass_tag.rules.replace("n", "") if mass_tag is not None else ""
+
+
+def tag_anchors(tokens, tags=None, tag_sites="") -> list:
+    """The positions of *tokens* that rev_tag keeps in place: those carrying a
+    tag (*tags*, one list per token, from a tagged sequence), or, in an
+    untagged sequence, those whose residue is in *tag_sites*
+    (tag_site_residues), where the tag will go."""
+    if tags is not None and any(tags):
+        return [i for i, t in enumerate(tags) if t]
+    return [i for i, t in enumerate(tokens) if t[0] in tag_sites] if tag_sites else []
+
+
 def decoy_permutation(tokens, rules: str, anchored=()) -> list:
     """Index permutation that change_seq applies for 'rev', 'rev_nc', 'rev_tag'
     or 'shuffle'. Single source of truth for which decoy a peptide becomes:
@@ -373,7 +389,7 @@ def decoy_permutation(tokens, rules: str, anchored=()) -> list:
     raise ValueError("Unavailable rules selected")
 
 
-def change_seq(seq: str, rules: str, tag=None) -> str:
+def change_seq(seq: str, rules: str, tag=None, tag_sites="") -> str:
     """Modifies a peptide sequence to create a complementary decoy sequence.
     Uses either the sequence reversal method, the DIA-NN rules for sequence
     'mutation', or random shuffling.
@@ -388,6 +404,11 @@ def change_seq(seq: str, rules: str, tag=None) -> str:
         Channel label tag. When provided, tags are stripped before
         transformation and re-applied afterward so all channels get
         the same underlying decoy sequence.
+    tag_sites : str, optional
+        For an untagged *seq* that a mass tag will label later: the residues
+        it labels (tag_site_residues).  'rev_tag' keeps them in place, as it
+        keeps the tagged positions of a tagged *seq*, so both give the same
+        decoy.
 
     N-terminal modifications (in front of the first residue, see split_nterm)
     stay at the N-terminus; all other modifications and tags follow their
@@ -432,8 +453,7 @@ def change_seq(seq: str, rules: str, tag=None) -> str:
         new_split_seq = [diann_rules[aa] for aa in seq]
         perm = list(range(len(seq)))
     elif rules in ("rev", "rev_nc", "rev_tag", "shuffle"):
-        perm = decoy_permutation(seq, rules,
-                                 anchored=[i for i, t in enumerate(tags) if t])
+        perm = decoy_permutation(seq, rules, anchored=tag_anchors(seq, tags, tag_sites))
         new_split_seq = [seq[i] for i in perm]
     else:
         raise JModError("Unavailable rules selected")
