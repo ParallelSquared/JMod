@@ -13,7 +13,7 @@ import src.config as config
 # Import the functions we want to test
 from src.utils.parse_peptides import (
     change_seq, convert_prec_mz, convert_frags, parse_peptide, extract_mod, split_frag_name,
-    untag_sequences, split_nterm, decoy_permutation, tag_site_residues
+    untag_sequences, split_nterm, decoy_permutation, tag_site_residues, il_form
 )
 from src.mass_tags import available_tags
 import random
@@ -622,6 +622,13 @@ def test_tag_site_residues():
     assert tag_site_residues(None) == ""
 
 
+def test_il_form_reads_isoleucine_residues_as_leucine():
+    assert il_form("PEPTIDEK") == "PEPTLDEK"
+    assert il_form("PEPTLDEK") == "PEPTLDEK"
+    # not inside a modification
+    assert il_form("(SILAC-I)PEPTIDEK(SILAC-K8)") == "(SILAC-I)PEPTLDEK(SILAC-K8)"
+
+
 def test_columnar_decoys_of_an_untagged_library_keep_the_tag_sites():
     """The columnar builder, given an untagged library and the tag's sites,
     makes the same decoys as change_seq does with them, and these are the
@@ -642,3 +649,17 @@ def test_columnar_decoys_of_an_untagged_library_keep_the_tag_sites():
     # SKENAFK keeps its internal K at index 1 (rev would give FANEKSK)
     assert "FKANESK" in decoys and "FANEKSK" not in decoys
 
+
+def test_a_decoy_that_is_an_IL_twin_of_a_target_is_dropped():
+    """The same mass and fragments as a target: not a decoy."""
+    from src.models.spec_lib.library_store import SpectrumLibraryStore
+    from src.models.spec_lib.spec_lib import create_decoy_lib
+    from tests.models.spec_lib.test_spec_lib import _entry
+
+    frags = {'y2_1': [300.0, 1.0], 'b2_1': [250.0, 0.5]}
+    # LEDITPEPK reverses to PEPTIDELK, PEPTLDELK with I read as L, and the
+    # other way round; SAMPLER's decoy, ELPMASR, collides with nothing
+    plain = ["LEDITPEPK", "PEPTLDELK", "SAMPLER"]
+    d = {(s, 2.0): _entry(s, s, 500.0, 2.0, frags) for s in plain}
+    combined = create_decoy_lib(SpectrumLibraryStore.from_dict(d), rules="rev")
+    assert {k[0] for k in combined.keys()} - set(plain) == {"ELPMASR"}

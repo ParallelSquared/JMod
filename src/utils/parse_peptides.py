@@ -26,6 +26,21 @@ from src.utils.logger import logger
 # writes them, e.g. "(UniMod:1)" in "(UniMod:1)PEPTIDEK"
 _NTERM_MODS = re.compile(r"(?:\([^()]*\)|\[[^\[\]]*\])*")
 
+# An I outside any modification's brackets: a residue
+_RESIDUE_I = re.compile(r"I(?![^()\[\]]*[)\]])")
+
+
+def il_form(seq: str) -> str:
+    """*seq* with every isoleucine residue written as leucine, so sequences
+    that differ only in I and L, which have the same mass and fragments,
+    compare equal.  Modification names are left as they are.
+
+    >>> il_form("PEPTIDEK(SILAC-K8)")
+    'PEPTLDEK(SILAC-K8)'
+    """
+    return _RESIDUE_I.sub("L", seq) if "I" in seq else seq
+
+
 def split_nterm(seq: str) -> tuple[str, str]:
     """Split *seq* into its N-terminal modifications and the rest.
 

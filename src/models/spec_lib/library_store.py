@@ -958,6 +958,32 @@ class SpectrumLibraryStore:
             return self
         return self.take_entries(np.flatnonzero(mask))
 
+    def merge_il_twins(self):
+        """Merge the entries that differ only in I and L, at the same charge:
+        the same mass and fragments, so the search cannot tell them apart.
+        Each set keeps its first entry, with the proteins of all of them
+        (protein groups, names, genes and Protein.Ids each the union of the
+        entries' ;-separated items, in order), so protein inference sees one
+        peptide shared by those proteins rather than a unique peptide of
+        each.  Pre-decoy use only (take_entries).  Returns (store, number of
+        entries merged, number of entries they became)."""
+        import polars as pl
+        from src.utils.parse_peptides import il_form
+        sets = (pl.DataFrame({"il": [il_form(s) for s in self.mod_seq], "z": np.asarray(self.prec_z)})
+                .with_row_index("i").group_by("il", "z", maintain_order=True).agg(pl.col("i"))
+                .filter(pl.col("i").list.len() > 1)["i"].to_list())
+        if not sets:
+            return self, 0, 0
+        keep = np.ones(len(self.mod_seq), dtype=bool)
+        for entries in sets:
+            keep[entries[1:]] = False
+            for column in (self.protein_group, self.protein_name, self.genes, self.uniprot_id):
+                if column is None:
+                    continue
+                items = dict.fromkeys(item for j in entries for item in (column[j] or "").split(";") if item)
+                column[entries[0]] = ";".join(items)
+        return self.take_entries(np.flatnonzero(keep)), sum(len(e) for e in sets), len(sets)
+
     def take_entries(self, kept):
         """Return a new store of the entries at the indices *kept*, in that
         order; an index may repeat (each repeat is a separate entry).
@@ -1938,7 +1964,9 @@ class SpectrumLibraryStore:
 
         *tag_sites* (parse_peptides.tag_site_residues): for an untagged
         library that a mass tag will label after the decoys are made, the
-        residues it labels, which rev_tag keeps in place.
+        residues it labels, which rev_tag keeps in place.  A decoy is dropped
+        when it equals a target, or an earlier decoy, with I and L taken as
+        equal (il_form): the same mass and fragments.
 
         prefix[k] = masses of first k+1 tokens summed left-to-right (the
         exact fast_mass accumulation order, so b ions are bit-identical);
@@ -1947,7 +1975,7 @@ class SpectrumLibraryStore:
         """
         from src.utils.parse_peptides import (
             parse_peptide, decoy_permutation, change_seq, extract_mod, split_nterm,
-            tag_anchors,
+            tag_anchors, il_form,
         )
         from src.utils.chem.mass import std_aa_mass
         from src import config
@@ -1958,7 +1986,10 @@ class SpectrumLibraryStore:
 
         all_keys = list(target_store.keys())
         N = len(all_keys)
-        existing_keys = target_store.key_to_idx  # containment probe (dict or KeyIndex)
+        # Every target's key with I read as L, hashed: a sorted array is a
+        # fraction of the memory of a set of the keys themselves
+        target_il_hashes = np.sort(np.fromiter(
+            (hash((il_form(k[0]), *k[1:])) for k in all_keys), dtype=np.int64, count=N))
         seen_decoy_keys = set()
         tag_re = re.compile(f"(\\({tag.name}.*?\\))") if tag else None
         close_d = {"[": "]", "(": ")"}
@@ -1990,8 +2021,10 @@ class SpectrumLibraryStore:
         for i in tqdm.tqdm(range(N), desc="Generating decoys", miniters=10000):
             mod_seq_i = target_store.mod_seq[i]
             new_seq = change_seq(mod_seq_i, rules, tag=tag, tag_sites=tag_sites)
-            decoy_key = (new_seq, *all_keys[i][1:])
-            if decoy_key in existing_keys:
+            decoy_key = (il_form(new_seq), *all_keys[i][1:])
+            h = hash(decoy_key)
+            j = np.searchsorted(target_il_hashes, h)
+            if j < N and target_il_hashes[j] == h:
                 n_target_collisions += 1
                 continue
             if decoy_key in seen_decoy_keys:

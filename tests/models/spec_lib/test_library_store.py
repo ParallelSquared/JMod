@@ -1081,6 +1081,34 @@ class TestTargetViewProxy:
         assert clone.iRT[0] != combined.iRT[0]
 
 
+def test_il_twins_are_merged_with_their_proteins():
+    """Entries that differ only in I and L, at one charge, become the first of
+    them, carrying every one's proteins; other charges and peptides stay."""
+    from tests.models.spec_lib.test_spec_lib import _entry
+    frags = {'y2_1': [300.0, 1.0], 'b2_1': [250.0, 0.5]}
+    entries = [("PEPTIDEK", 2.0, "KRAS"), ("SAMPLER", 2.0, "NRAS"), ("PEPTLDEK", 2.0, "HRAS;KRAS"),
+               ("PEPTLDEK", 3.0, "HRAS")]
+    d = {}
+    for seq, z, prot in entries:
+        e = _entry(seq, seq, 500.0, z, frags)
+        e["protein_group"] = e["genes"] = prot
+        d[(seq, z)] = e
+    store, n_merged, n_sets = SpectrumLibraryStore.from_dict(d).merge_il_twins()
+    assert (n_merged, n_sets) == (2, 1)
+    assert set(store.keys()) == {("PEPTIDEK", 2.0), ("SAMPLER", 2.0), ("PEPTLDEK", 3.0)}
+    first = store.key_to_idx[("PEPTIDEK", 2.0)]
+    assert store.protein_group[first] == "KRAS;HRAS"
+    assert store.genes[first] == "KRAS;HRAS"
+    assert store.protein_group[store.key_to_idx[("PEPTLDEK", 3.0)]] == "HRAS"
+
+
+def test_without_il_twins_the_store_is_unchanged():
+    from tests.models.spec_lib.test_spec_lib import _entry
+    frags = {'y2_1': [300.0, 1.0]}
+    store = SpectrumLibraryStore.from_dict({(s, 2.0): _entry(s, s, 500.0, 2.0, frags) for s in ("PEPTIDEK", "SAMPLER")})
+    assert store.merge_il_twins() == (store, 0, 0)
+
+
 # ---- Library order: library RT at load, each run's RT for the spectrum data ----
 
 

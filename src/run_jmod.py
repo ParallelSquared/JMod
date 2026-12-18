@@ -855,7 +855,9 @@ def write_mbr_library(combined_ids, mbr_dir, mass_tag, SILAC, mod_edits):
 
 
 def load_library(lib_file, mass_tag, mod_edits):
-    """Load the spectral library's targets as the file has them: no decoys, no tagging.
+    """Load the spectral library's targets as the file has them: no decoys, no
+    tagging.  Entries that differ only in I and L are merged into one, with the
+    proteins of all of them (SpectrumLibraryStore.merge_il_twins).
 
     A pre-tagged library's tag is relabelled to the closest channel of
     *mass_tag*.  Returns (targets, library_tag_bool, source_channel): whether
@@ -873,6 +875,10 @@ def load_library(lib_file, mass_tag, mod_edits):
                         f"({library_tag_name}). If it is the library's mass tag, choose that tag (--tag). "
                         f"Otherwise give its mass with --define_mod {library_tag_name},MASS, "
                         f"or remove it with --strip_mod {library_tag_name},MASS")
+
+    spectrumLibrary, n_merged, n_sets = spectrumLibrary.merge_il_twins()
+    if n_merged:
+        logger.info(f"Merged {n_merged:,} library precursors that differ only in I/L into {n_sets:,}")
 
     if config.args.test_mode:
         # Pre-filter the library to speed up processing
