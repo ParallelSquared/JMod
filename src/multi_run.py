@@ -140,6 +140,9 @@ def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_
     df.write_parquet(combined_path)
     logger.info(f"Combined IDs written to {os.path.abspath(combined_path)}")
     write_protein_groups(protein_maps, datestamped(os.path.join(experiment_dir, "protein_groups.parquet")))
+    proteins_path = datestamped(os.path.join(experiment_dir, "combined_proteins.parquet"))
+    combined_proteins(df, fdr_threshold).write_parquet(proteins_path)
+    logger.info(f"Combined proteins written to {os.path.abspath(proteins_path)}")
     results_dir = datestamped(os.path.join(experiment_dir, "experiment_results"))
     os.makedirs(results_dir)
     write_run_index(df, completed_run_folders, results_dir)
@@ -260,6 +263,35 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein
     )
 
     return df, untag_prec_global_qs, protein_maps
+
+
+def combined_proteins(df, fdr_threshold):
+    """The experiment's protein groups, long: one row per target group, run
+    and channel with a run-level ID (Qvalue) of the group's, from
+    collect_results' table *df*.
+
+    Protein_Intensity is NaN until protein quant.  N_Precursors_Global is the
+    group's untagged precursors (untag_prec) at Global_Qvalue <
+    *fdr_threshold*, the same on every row of the group.  The protein q-values
+    are *df*'s; Protein_Channel_Qvalue only with a decoy channel."""
+    available = df.columns
+    keys = ["protein_group", "run_idx", "file_name",
+            *(c for c in ("channel", "silac_channel", "time_channel") if c in available)]
+    qvalues = [c for c in ("Protein_Qvalue", "Protein_Channel_Qvalue", "Protein_Global_Qvalue")
+               if c in available]
+    n_global = (df.filter(pl.col("Global_Qvalue") < fdr_threshold)
+                .group_by("protein_group")
+                .agg(pl.col("untag_prec").n_unique().cast(pl.UInt32).alias("N_Precursors_Global")))
+    return (
+        df.filter(pl.col("protein_group").is_not_null())
+        .group_by(keys)
+        .agg(pl.col(qvalues).first())
+        .join(n_global, on="protein_group", how="left")
+        .with_columns(pl.col("N_Precursors_Global").fill_null(0),
+                      pl.lit(float("nan"), dtype=pl.Float64).alias("Protein_Intensity"))
+        .select(*keys, "Protein_Intensity", "N_Precursors_Global", *qvalues)
+        .sort(keys)
+    )
 
 
 def write_protein_groups(maps, path):

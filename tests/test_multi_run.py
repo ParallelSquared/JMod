@@ -486,6 +486,59 @@ class TestExperimentProteinGroups:
         assert (tmp_path / "protein_groups.parquet").exists()
 
 
+class TestCombinedProteins:
+    """combined_proteins.parquet: one row per target group, run and channel."""
+
+    def _proteins(self, runs, fdr_threshold=0.01):
+        from src.multi_run import combined_proteins
+        ids, _, _ = collect_results(runs, target_decoy_ratio=1.0, fdr_threshold=0.01)
+        return combined_proteins(ids, fdr_threshold)
+
+    def test_one_row_per_group_run_and_channel(self, tmp_path):
+        runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001), ("AAA", False, 0.9, 0.001),
+                                              ("BBB", False, 0.8, 0.001)],
+                              proteins=["KRAS", "KRAS", "NRAS"], channels=[0, 4, 0]),
+                2: _write_run(tmp_path, "b", [("AAA", False, 0.9, 0.001)], proteins=["KRAS"])}
+        proteins = self._proteins(runs)
+        assert proteins.select("protein_group", "run_idx", "channel").rows() == [
+            ("KRAS", 1, 0), ("KRAS", 1, 4), ("KRAS", 2, 0), ("NRAS", 1, 0)]
+        assert proteins.columns == ["protein_group", "run_idx", "file_name", "channel", "silac_channel",
+                                    "Protein_Intensity", "N_Precursors_Global", "Protein_Qvalue",
+                                    "Protein_Global_Qvalue"]
+        assert proteins["Protein_Intensity"].is_nan().all()
+
+    def test_global_precursors_count_untagged_precursors_at_global_q(self, tmp_path):
+        # Global q ((1 + decoys) / targets, monotonized): AAA, BBB and CCC
+        # 1/3, the decoy DDD then EEE 1/2.  At 0.4, KRAS counts AAA (two
+        # channels, two runs: one precursor) and BBB, not CCC, which fails the
+        # run level; NRAS's EEE fails global q, so it counts none
+        rows = [("AAA", False, 0.9, 0.001), ("AAA", False, 0.9, 0.001), ("BBB", False, 0.8, 0.001),
+                ("CCC", False, 0.7, 0.5), ("DDD", True, 0.6, 0.001), ("EEE", False, 0.5, 0.001)]
+        runs = {1: _write_run(tmp_path, "a", rows, proteins=["KRAS", "KRAS", "KRAS", "KRAS", "HRAS", "NRAS"],
+                              channels=[0, 4, 0, 0, 0, 0]),
+                2: _write_run(tmp_path, "b", [("AAA", False, 0.9, 0.001)], proteins=["KRAS"])}
+        counts = dict(self._proteins(runs, fdr_threshold=0.4).select("protein_group", "N_Precursors_Global").unique().iter_rows())
+        assert counts == {"KRAS": 2, "NRAS": 0}
+
+    def test_qvalues_match_the_combined_ids(self, tmp_path):
+        rows = [("AAA", False, 0.9, 0.001), ("BBB", False, 0.9, 0.001), ("AAA", False, 0.9, 0.001)]
+        runs = {1: _write_run(tmp_path, "a", rows, proteins=["KRAS", "NRAS", "KRAS"], channels=[0, 0, 8],
+                              decoy_channels=[False, False, True],
+                              extra={"ChannelScore": [0.9, 0.3, 0.5], "Channel_Qvalue": [0.001, 0.001, None]})}
+        ids, _, _ = collect_results(runs, target_decoy_ratio=1.0, fdr_threshold=0.01)
+        from src.multi_run import combined_proteins
+        proteins = combined_proteins(ids, 0.01)
+        q = ["Protein_Qvalue", "Protein_Channel_Qvalue", "Protein_Global_Qvalue"]
+        expected = ids.select("protein_group", "run_idx", "channel", *q).unique().sort("protein_group")
+        assert proteins.select("protein_group", "run_idx", "channel", *q).rows() == expected.rows()
+
+    def test_combine_runs_writes_it(self, tmp_path):
+        runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001)])}
+        with patch("src.multi_run._save"):
+            combine_runs(runs, str(tmp_path), target_decoy_ratio=1.0, fdr_threshold=0.01)
+        assert pl.read_parquet(tmp_path / "combined_proteins.parquet")["protein_group"].to_list() == ["P1"]
+
+
 class TestReusedProteinGroups:
     """combine_runs with an earlier pass's groups (protein_groups_from): its
     target groups, for targets and decoys both."""
