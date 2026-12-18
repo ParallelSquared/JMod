@@ -380,10 +380,10 @@ class TestMatchBetweenRuns:
 
         seen = []
         monkeypatch.setattr(experiment, "write_mbr_library",
-                            lambda combined_ids, mbr_dir, mass_tag, *rest: (seen.append(mass_tag)
-                                                                            or (None, False, None)))
+                            lambda combined_ids, runs, mbr_dir, mass_tag, *rest: seen.append(mass_tag) or "path")
+        monkeypatch.setattr(experiment, "load_library", lambda path, *rest, **kw: (None, False, None))
         monkeypatch.setattr(experiment, "prepare_library", lambda *args: SimpleNamespace())
-        _, mbr_tag = experiment.build_mbr_library("ids", "dir", None, None, "memmap_dir")
+        _, mbr_tag = experiment.build_mbr_library("ids", {}, "dir", None, None, "memmap_dir")
 
         assert seen[0].decoy_channel is None                    # fresh for the library read
         assert seen[0].channel_names == ["0", "4", "8", "12"]
@@ -411,7 +411,7 @@ def finished(monkeypatch, tmp_path, combined):
     monkeypatch.setattr(run_jmod, "resolve_tags", lambda: (None, None))
     library_inputs = []
     monkeypatch.setattr(run_jmod, "write_mbr_library",
-                        lambda ids, mbr_dir, *tags: library_inputs.append((ids, config.args.speclib)))
+                        lambda ids, runs, mbr_dir, *tags: library_inputs.append((ids, config.args.speclib)))
     experiment_dir = tmp_path / "experiment"
     library = tmp_path / "lib.tsv"
     library.write_text("")  # only its existence is checked; loading it is stubbed
@@ -504,7 +504,7 @@ class TestCombineResults:
 class TestLoadLibrary:
     def test_an_unknown_modification_without_a_tag_raises(self, monkeypatch):
         monkeypatch.setattr(run_jmod.spec_lib, "loadSpecLib",
-                            lambda lib_file, mod_edits: (None, True, 150.0, "Foo"))
+                            lambda lib_file, mod_edits, keep_decoys: (None, True, 150.0, "Foo"))
         with pytest.raises(JModError, match=r"no mass for \(Foo\).*--define_mod Foo,MASS"):
             run_jmod.load_library("lib.tsv", None, None)
 
@@ -980,3 +980,20 @@ class TestCheckLibraryProteins:
         monkeypatch.setattr(config.args, option, "classic")
         with pytest.raises(JModError):
             run_jmod.check_library_proteins(self._store(UniprotID="P1"))
+
+
+class TestDecoyIrt:
+    """Each run's iRT for the library's decoys: a decoy moves with its target."""
+
+    def test_a_decoy_made_from_its_target_takes_its_targets_aligned_rt_exactly(self):
+        library_iRT = np.array([0.1, 7.3, 0.1, 7.3])
+        iRT = run_jmod.decoy_iRT(library_iRT, np.array([0.2999, 8.123]), np.array([-1, -1, 0, 1]), 2)
+        assert iRT.tolist() == [0.2999, 8.123, 0.2999, 8.123]
+
+    def test_a_first_pass_decoy_keeps_its_own_rt_moved_as_its_target_is(self):
+        iRT = run_jmod.decoy_iRT(np.array([10.0, 12.5]), np.array([11.0]), np.array([-1, 0]), 1)
+        assert iRT.tolist() == pytest.approx([11.0, 13.5])
+
+    def test_a_decoy_with_no_target_keeps_its_library_rt(self):
+        iRT = run_jmod.decoy_iRT(np.array([10.0, 33.0]), np.array([11.0]), np.array([-1, -1]), 1)
+        assert iRT.tolist() == [11.0, 33.0]

@@ -9,7 +9,8 @@ from src.mass_tags import available_tags
 from src.models.spec_lib.library_store import SpectrumLibraryStore
 from src.utils.errors import JModError
 from src.multi_run import (_PRECURSOR_LEVEL, _PROTEIN_LEVEL, _Units, _id_panels, collect_results, combine_runs,
-                           mbr_library_rts, mbr_targets, plot_intensity_per_run, plot_lost_to_global_q,
+                           first_pass_decoy_ids, mbr_decoys, mbr_library_rts, mbr_targets,
+                           plot_intensity_per_run, plot_lost_to_global_q,
                            plot_run_correlation, precursors_per_protein, precursors_per_run, proteins_per_run)
 from tests.models.spec_lib.test_spec_lib import _entry
 
@@ -205,14 +206,14 @@ class TestIntensityPlotsSayWhichIds:
         assert len(_panel_titles_of(plot_run_correlation, df)) == 2
 
 
-def _first_pass_ids(rows):
+def _first_pass_ids(rows, is_decoy=False, qvalue=0.001):
     """A combined first-pass table of (run_idx, untag_prec, rt, PredVal) rows, all
-    target IDs passing the run-level FDR."""
+    target IDs passing the run-level FDR (or decoys, with *is_decoy*)."""
     run_idx, untag_prec, rt, pred_val = zip(*rows)
     n = len(rows)
     return pl.DataFrame({"run_idx": run_idx, "untag_prec": untag_prec, "rt": rt, "PredVal": pred_val,
-                         "Qvalue": [0.001] * n, "Global_Qvalue": [0.001] * n,
-                         "is_decoy": [False] * n})
+                         "Qvalue": [qvalue] * n, "Global_Qvalue": [qvalue] * n,
+                         "is_decoy": [is_decoy] * n})
 
 
 class TestMbrLibraryRts:
@@ -222,7 +223,7 @@ class TestMbrLibraryRts:
         shared = [(f"P{i}_2", 10.0 + i) for i in range(40)]
         rows = ([(2, prec, rt, 0.9) for prec, rt in shared + [("REF_2", 60.0), ("REF2_2", 61.0)]]
                 + [(1, prec, rt + 2.0, 0.9) for prec, rt in shared] + [(1, "ONLY_2", 72.0, 0.9)])
-        rts = dict(mbr_library_rts(_first_pass_ids(rows), 0.01, str(tmp_path)).iter_rows())
+        rts = dict(mbr_library_rts(_first_pass_ids(rows), 0.01, str(tmp_path)).select("untag_prec", "rt").iter_rows())
         assert rts["P5_2"] == pytest.approx(15.0)      # the reference run's own RT
         assert rts["ONLY_2"] == pytest.approx(70.0)    # aligned onto the reference's time scale
         assert (tmp_path / "library_size_by_run.png").is_file()
@@ -230,7 +231,70 @@ class TestMbrLibraryRts:
 
     def test_best_scoring_channel_gives_the_rt(self, tmp_path):
         rows = [(1, "AAA_2", 10.0, 0.9), (1, "AAA_2", 12.0, 0.5)]  # e.g. two channels of one run
-        assert mbr_library_rts(_first_pass_ids(rows), 0.01, str(tmp_path)).rows() == [("AAA_2", 10.0)]
+        assert mbr_library_rts(_first_pass_ids(rows), 0.01, str(tmp_path)).rows() == [("AAA_2", False, 10.0)]
+
+    def test_decoys_go_through_the_targets_selection_and_alignment(self, tmp_path):
+        # Run 1 elutes 2 minutes later than run 2, the reference; the alignment
+        # is the targets' and moves the decoys with them
+        shared = [(f"P{i}_2", 10.0 + i) for i in range(40)]
+        targets = _first_pass_ids([(2, prec, rt, 0.9) for prec, rt in shared + [("REF_2", 60.0)]]
+                                  + [(1, prec, rt + 2.0, 0.9) for prec, rt in shared])
+        decoys = pl.concat([_first_pass_ids([(1, "DECOY_2", 32.0, 0.5), (2, "REFDECOY_2", 40.0, 0.5)],
+                                            is_decoy=True),
+                            _first_pass_ids([(1, "FAILS_2", 30.0, 0.1)], is_decoy=True, qvalue=0.5)])
+        rts = mbr_library_rts(targets, 0.01, str(tmp_path), decoy_ids=decoys)
+        decoy_rts = dict(rts.filter(pl.col("is_decoy")).select("untag_prec", "rt").iter_rows())
+        assert decoy_rts == pytest.approx({"DECOY_2": 30.0, "REFDECOY_2": 40.0})
+        assert rts.filter(~pl.col("is_decoy")).height == 41
+
+    def test_the_reference_is_the_run_with_most_target_ids(self, tmp_path):
+        shared = [(f"P{i}_2", 10.0 + i) for i in range(40)]
+        targets = _first_pass_ids([(1, prec, rt, 0.9) for prec, rt in shared + [("ONE_2", 70.0)]]
+                                  + [(2, prec, rt + 2.0, 0.9) for prec, rt in shared])
+        decoys = _first_pass_ids([(2, f"D{i}_2", 20.0, 0.5) for i in range(10)], is_decoy=True)
+        rts = mbr_library_rts(targets, 0.01, str(tmp_path), decoy_ids=decoys)
+        assert dict(rts.select("untag_prec", "rt").iter_rows())["P5_2"] == pytest.approx(15.0)  # run 1's
+
+
+class TestFirstPassDecoyIds:
+    def test_the_decoys_passing_the_run_level_fdr_outside_the_decoy_channel(self, tmp_path):
+        rows = [("AAA", False, 0.9, 0.001), ("DDD", True, 0.8, 0.001), ("EEE", True, 0.7, 0.5),
+                ("FFF", True, 0.6, 0.001)]
+        runs = {1: _write_run(tmp_path, "a", rows, decoy_channels=[False, False, False, True]),
+                2: _write_run(tmp_path, "b", [("GGG", True, 0.9, 0.001)])}
+        ids = first_pass_decoy_ids(runs, 0.01)
+        assert ids.select("run_idx", "untag_prec").rows() == [(1, "DDD_2"), (2, "GGG_2")]
+        assert ids["is_decoy"].all()
+
+
+def _edgecase_targets():
+    from tests.models.spec_lib.test_library_store import _edgecases_store
+    return _edgecases_store()
+
+
+class TestMbrDecoys:
+    """The first pass's decoys made again from the input library."""
+
+    def test_each_decoy_is_its_first_pass_decoy_with_its_own_rt(self):
+        from src.models.spec_lib import spec_lib
+        from tests.models.spec_lib.test_library_store import _entry_data
+        first_pass = spec_lib.create_decoy_lib(_edgecase_targets(), rules="rev")
+        nt = first_pass.n_targets
+        picked = [nt + 1, nt]
+        decoy_rts = pl.DataFrame({"untag_prec": [f"{first_pass.mod_seq[i]}_{int(first_pass.prec_z[i])}"
+                                                 for i in picked],
+                                  "rt": [55.0, 44.0]})
+        decoys = mbr_decoys(_edgecase_targets(), decoy_rts, None, None, "rev")
+        assert [_entry_data(decoys, k) for k in range(2)] == [_entry_data(first_pass, i) for i in picked]
+        assert list(decoys.iRT) == [55.0, 44.0]
+
+    def test_a_decoy_no_target_makes_is_left_out(self, app_log):
+        decoy_rts = pl.DataFrame({"untag_prec": ["KEDITPEP_2"], "rt": [10.0]})
+        assert mbr_decoys(_edgecase_targets(), decoy_rts, None, None, "rev") is None
+        assert any("could not be made again" in r.getMessage() for r in app_log)
+
+    def test_none_when_the_first_pass_has_no_decoys(self):
+        assert mbr_decoys(_edgecase_targets(), None, None, None, "rev") is None
 
 
 class TestMbrTargets:

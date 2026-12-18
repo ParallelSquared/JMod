@@ -463,8 +463,33 @@ class _Units:
         return f"{v:g}" if isinstance(v, float) else str(v)
 
 
-def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
-    """One aligned RT for every untagged precursor the first pass identified.
+def first_pass_decoy_ids(completed_run_folders, fdr_threshold, qvalue_column=None):
+    """The first pass's decoy IDs below *fdr_threshold* on *qvalue_column*
+    (Qvalue), from each run's all_IDs_filtered.parquet, the file its target
+    IDs come from (the combined IDs keep no decoys).  The decoy channel is
+    left out, as it is of the targets.  Rows as the combined IDs'
+    (run_idx, untag_prec, rt, PredVal, the q-value, is_decoy, and
+    time_channel on timeplex), for mbr_library_rts."""
+    qvalue_column = qvalue_column or "Qvalue"
+    frames = []
+    for run_idx, folder in sorted(completed_run_folders.items()):
+        lf = pl.scan_parquet(os.path.join(folder, "outputs", "all_IDs_filtered.parquet"))
+        available = lf.collect_schema().names()
+        keep = pl.col("is_decoy") & (pl.col(qvalue_column) < fdr_threshold)
+        if "is_decoy_channel" in available:
+            keep = keep & ~pl.col("is_decoy_channel").fill_null(False)
+        frames.append(lf.filter(keep).select(
+            pl.lit(run_idx).alias("run_idx"), "untag_prec", "rt", "PredVal", qvalue_column, "is_decoy",
+            *(["time_channel"] if "time_channel" in available else [])).collect())
+    return pl.concat(frames, how="vertical_relaxed") if frames else None
+
+
+def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None, decoy_ids=None):
+    """One aligned RT for every untagged precursor the first pass identified,
+    target or decoy (*decoy_ids*, first_pass_decoy_ids): decoys go through
+    the same selection and alignment as the targets, so that in the
+    match-between-runs search they are as close to the false targets the
+    library carries as the first pass's decoys were to its own.
 
     The IDs are those with *qvalue_column* below *fdr_threshold*: by default
     their run-level q-value, Qvalue.  Each run's
@@ -480,7 +505,10 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
     so the channels' offsets are removed along with the drift between runs.
     ##TODO test on timeplex data once the timeplex changes are merged
 
-    Writes the plots to *mbr_dir*.  Returns one row per untag_prec with its rt.
+    The alignment is fitted on the targets alone, and applied to both.
+
+    Writes the plots to *mbr_dir*.  Returns one row per untag_prec and
+    is_decoy, with its rt.
     """
     qvalue_column = qvalue_column or "Qvalue"
     ids = combined_ids.filter(pl.col(qvalue_column) < fdr_threshold, ~pl.col("is_decoy"))
@@ -488,16 +516,22 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
         raise JModError("The first pass identified no precursors, so there is no "
                         "match-between-runs library to build")
     unit_columns = ["run_idx"] + (["time_channel"] if "time_channel" in ids.columns else [])
+    columns = [*unit_columns, "untag_prec", "rt", "PredVal", "is_decoy"]
+    if decoy_ids is not None:
+        ids = pl.concat([ids.select(columns),
+                         decoy_ids.filter(pl.col(qvalue_column) < fdr_threshold, pl.col("is_decoy"))
+                         .select(columns)], how="vertical_relaxed")
     unit_rts = (
-        ids.group_by(*unit_columns, "untag_prec")
+        ids.group_by(*unit_columns, "untag_prec", "is_decoy")
         .agg(pl.col("rt").sort_by(["PredVal", "rt"], descending=[True, False]).first().cast(pl.Float64))
     )
     units = {unit: frame.drop(unit_columns)
              for unit, frame in unit_rts.partition_by(unit_columns, as_dict=True).items()}
-    reference = max(sorted(units), key=lambda unit: units[unit].height)
+    n_targets = {unit: int((~frame["is_decoy"]).sum()) for unit, frame in units.items()}
+    reference = max(sorted(units), key=lambda unit: n_targets[unit])
     logger.info(f"MBR library: aligning RTs to {_unit_name(reference, unit_columns)}, "
-                f"which has the most IDs ({units[reference].height:,})")
-    reference_rts = units[reference].rename({"rt": "reference_rt"})
+                f"which has the most IDs ({n_targets[reference]:,})")
+    reference_rts = units[reference].filter(~pl.col("is_decoy")).drop("is_decoy").rename({"rt": "reference_rt"})
 
     lowess_dir = os.path.join(mbr_dir, "lowess")
     os.makedirs(lowess_dir, exist_ok=True)
@@ -506,7 +540,7 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
         if unit == reference:
             continue
         name = _unit_name(unit, unit_columns)
-        shared = units[unit].join(reference_rts, on="untag_prec")
+        shared = units[unit].filter(~pl.col("is_decoy")).join(reference_rts, on="untag_prec")
         if shared.height < _MIN_SHARED_FOR_ALIGNMENT:
             logger.warning(f"MBR library: {name} shares only {shared.height} precursors with the "
                            f"reference, too few to align; its RTs are left out")
@@ -523,27 +557,35 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
     plot_library_size_by_run(combined_ids.filter(~pl.col("is_decoy")), fdr_threshold, qvalue_column, mbr_dir)
     return (
         pl.concat(aligned)
-        .group_by("untag_prec")
+        .group_by("untag_prec", "is_decoy")
         .agg(
             pl.when(pl.col("is_reference").any())
             .then(pl.col("rt").filter(pl.col("is_reference")).first())
             .otherwise(pl.col("rt").median())
             .alias("rt")
         )
-        .sort("untag_prec")
+        .sort("is_decoy", "untag_prec")
     )
 
 
-def mbr_targets(targets, library_rts, mass_tag, SILAC):
+def library_untag_prec(store, mass_tag, SILAC):
+    """Each entry's untag_prec, as the results name it: the sequence without
+    its mass tag or SILAC label, and the charge."""
+    return (pl.Series(untag_sequences(store.mod_seq, mass_tag, SILAC), dtype=pl.String)
+            + "_" + pl.Series(store.prec_z).cast(pl.Int64).cast(pl.String))
+
+
+def mbr_targets(targets, library_rts, mass_tag, SILAC, untag_prec=None):
     """The library targets the first pass identified, with their aligned RTs.
 
     *targets* is the input library as loaded, before decoys and tagging.
-    Tagged or detagged, it is matched on untag_prec.  Returns a new target
-    store of the matched entries, with their iRT replaced by the aligned RT
-    (on the reference run's time scale).
+    Tagged or detagged, it is matched on untag_prec (*untag_prec*, its
+    library_untag_prec, when already made).  Returns a new target store of
+    the matched entries, with their iRT replaced by the aligned RT (on the
+    reference run's time scale).
     """
-    untag_prec = (pl.Series(untag_sequences(targets.mod_seq, mass_tag, SILAC), dtype=pl.String)
-                  + "_" + pl.Series(targets.prec_z).cast(pl.Int64).cast(pl.String))
+    if untag_prec is None:
+        untag_prec = library_untag_prec(targets, mass_tag, SILAC)
     rt = untag_prec.replace_strict(library_rts["untag_prec"], library_rts["rt"],
                                    default=None, return_dtype=pl.Float64)
     matched = rt.is_not_null()
@@ -555,6 +597,53 @@ def mbr_targets(targets, library_rts, mass_tag, SILAC):
     mbr = targets.subset_entries(matched.to_numpy())
     mbr.iRT = rt.filter(matched).to_numpy().astype(targets.iRT.dtype)
     return mbr
+
+
+def _composition(stripped, z):
+    """Residue composition and charge, e.g. "EIKLV_2": what a decoy shares
+    with the target it was made from."""
+    return pl.Series(stripped, dtype=pl.String).str.split("").list.sort().list.join("") + "_" + z
+
+
+def mbr_decoys(targets, decoy_rts, mass_tag, SILAC, rules, tag=None, tag_sites="", untag_prec=None):
+    """The first pass's decoys in *decoy_rts* (untag_prec, rt), made again
+    from their targets in *targets*, the input library as loaded.
+
+    A decoy is a function of its target's sequence alone (decoy_permutation),
+    so it is the decoy create_decoy_lib makes from that target with the
+    first pass's *rules*, *tag* and *tag_sites*.  The targets with each
+    decoy's residues and charge are the candidates; their decoys are made,
+    and matched on untag_prec.
+
+    Returns a store of the decoys found, in *decoy_rts*' order, each with its
+    aligned RT as its iRT, or None when there are none.
+    """
+    from src.models.spec_lib.library_store import SpectrumLibraryStore
+    if decoy_rts is None or decoy_rts.is_empty():
+        return None
+    if untag_prec is None:
+        untag_prec = library_untag_prec(targets, mass_tag, SILAC)
+    decoy_prec = decoy_rts["untag_prec"]
+    parts = decoy_prec.str.extract_groups(r"^(.*)_(\d+)$")
+    wanted = _composition(parts.struct.field("1").str.replace_all(r"\([^)]*\)", ""), parts.struct.field("2"))
+    composition = _composition(pl.Series(targets.seq, dtype=pl.String),
+                               pl.Series(targets.prec_z).cast(pl.Int64).cast(pl.String))
+    candidates = np.flatnonzero(composition.is_in(wanted.unique()).to_numpy())
+    made = SpectrumLibraryStore.from_target_with_decoys(targets.take_entries(candidates), rules,
+                                                        tag=tag, tag_sites=tag_sites)
+    n = made.n_targets
+    made_prec = library_untag_prec(made, mass_tag, SILAC)
+    position = dict(zip(made_prec[n:].to_list(), range(n, len(made))))
+    found = [position.get(prec) for prec in decoy_prec.to_list()]
+    if None in found:
+        logger.warning(f"MBR library: {found.count(None)} of {len(found)} first-pass decoys could not be "
+                       f"made again from the library, and are left out")
+    keep = np.array([i for i, f in enumerate(found) if f is not None], dtype=np.intp)
+    if keep.size == 0:
+        return None
+    decoys = made.take_entries([found[i] for i in keep])
+    decoys.iRT = decoy_rts["rt"].to_numpy()[keep].astype(targets.iRT.dtype)
+    return decoys
 
 
 def _fit_rt_alignment(rt, reference_rt):

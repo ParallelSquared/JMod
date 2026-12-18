@@ -54,7 +54,8 @@ from src.utils.gui_utils import load_settings, save_settings
 from src.models.run_state import RunState
 from src.default_dict import default_dict
 from src.utils.errors import JModError, report_error, mark_run_failed
-from src.multi_run import combine_runs, latest_protein_groups, mbr_library_rts, mbr_targets
+from src.multi_run import (combine_runs, first_pass_decoy_ids, latest_protein_groups, library_untag_prec,
+                           mbr_decoys, mbr_library_rts, mbr_targets)
 
 from src.utils.logger import logger, set_log_filepath
 
@@ -131,7 +132,8 @@ def _run_experiment_files(experiment_dir, temp_folder):
         if combined_ids is None:
             logger.warning("No run completed the first pass; skipping match between runs")
         else:
-            _match_between_runs(combined_ids, run_files, experiment_dir, mass_tag, SILAC, mod_edits,
+            _match_between_runs(combined_ids, completed_run_folders, run_files, experiment_dir, mass_tag,
+                                SILAC, mod_edits,
                                 bruker_sdk_path, temp_folder)
 
     logger.info("")
@@ -210,7 +212,7 @@ def _use_mbr(run_files):
     return True
 
 
-def _match_between_runs(combined_ids, run_files, experiment_dir, mass_tag, SILAC, mod_edits,
+def _match_between_runs(combined_ids, first_pass_runs, run_files, experiment_dir, mass_tag, SILAC, mod_edits,
                         bruker_sdk_path, temp_folder):
     """The final pass: search every file again, against a library of the first
     pass's IDs (*combined_ids*) with their RTs aligned across runs.
@@ -223,7 +225,7 @@ def _match_between_runs(combined_ids, run_files, experiment_dir, mass_tag, SILAC
                 extra={"highlight": True})
     mbr_dir = datestamped(os.path.join(experiment_dir, "mbr_library"))
     os.makedirs(mbr_dir)
-    spectrumLibrary, mass_tag = build_mbr_library(combined_ids, mbr_dir, SILAC, mod_edits,
+    spectrumLibrary, mass_tag = build_mbr_library(combined_ids, first_pass_runs, mbr_dir, SILAC, mod_edits,
                                                   os.path.join(temp_folder, "mbr_library_mmap"))
     target_decoy_ratio = spectrumLibrary.target_decoy_ratio
 
@@ -278,7 +280,7 @@ def run_make_library(experiment_dir):
                                            config.args.add_variable_mod, config.args.max_variable_mods,
                                            config.args.define_mod)
     combined_ids = _experiment_ids(experiment_dir, run_folders)
-    write_mbr_library(combined_ids, mbr_dir, mass_tag, SILAC, mod_edits)
+    write_mbr_library(combined_ids, run_folders, mbr_dir, mass_tag, SILAC, mod_edits)
     logger.info("")
     logger.info(f"Search with it: -l {os.path.abspath(os.path.join(mbr_dir, 'mbrlib.parquet'))} --use_emp_rt")
 
@@ -815,7 +817,7 @@ def build_library(lib_file, memmap_dir, mass_tag, SILAC, mod_edits):
     return prepare_library(targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel), mass_tag
 
 
-def build_mbr_library(combined_ids, mbr_dir, SILAC, mod_edits, memmap_dir):
+def build_mbr_library(combined_ids, first_pass_runs, mbr_dir, SILAC, mod_edits, memmap_dir):
     """The match-between-runs search library, from the first pass's IDs.
 
     The input library's entries for the precursors the first pass identified,
@@ -832,30 +834,43 @@ def build_mbr_library(combined_ids, mbr_dir, SILAC, mod_edits, memmap_dir):
     tagged.
     """
     mass_tag = set_config_tag(available_tags, config.args.tag, config.args.channels)
-    targets, library_tag_bool, source_channel = write_mbr_library(combined_ids, mbr_dir, mass_tag, SILAC,
-                                                                  mod_edits)
+    mbr_lib_path = write_mbr_library(combined_ids, first_pass_runs, mbr_dir, mass_tag, SILAC, mod_edits)
+    # The second pass searches the library as written, its first-pass decoys
+    # kept; its modifications are already the edited ones
+    targets, library_tag_bool, source_channel = load_library(mbr_lib_path, mass_tag, None, keep_decoys=True)
     mass_tag = config.tag = resolve_decoy_channel(mass_tag, config.args.decoy_channel)
     return prepare_library(targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel), mass_tag
 
 
-def write_mbr_library(combined_ids, mbr_dir, mass_tag, SILAC, mod_edits):
-    """The match-between-runs library's targets, before decoys and tagging:
-    the input library's entries for the precursors in *combined_ids*, with
-    their RTs aligned across runs.  Written to <mbr_dir>/mbrlib.parquet, next
-    to the alignment plots.  Returns load_library's (targets,
-    library_tag_bool, source_channel) for these entries.
+def write_mbr_library(combined_ids, first_pass_runs, mbr_dir, mass_tag, SILAC, mod_edits):
+    """Write the match-between-runs library to <mbr_dir>/mbrlib.parquet,
+    next to the alignment plots, and return its path: the input library's
+    entries for the precursors in *combined_ids*, and the decoys the first
+    pass's runs (*first_pass_runs*, {run index: results folder}) identified
+    as well (marked in its Decoy column), each with its RT aligned across
+    runs (mbr_library_rts).  Searched, it gets decoys only for the targets
+    whose decoy is not among them (prepare_library).
     """
-    library_rts = mbr_library_rts(combined_ids, config.fdr_threshold, mbr_dir)
+    library_rts = mbr_library_rts(combined_ids, config.fdr_threshold, mbr_dir,
+                                  decoy_ids=first_pass_decoy_ids(first_pass_runs, config.fdr_threshold))
     targets, library_tag_bool, source_channel = load_library(config.args.speclib, mass_tag, mod_edits)
-    targets = mbr_targets(targets, library_rts, mass_tag, SILAC)
+    untag_prec = library_untag_prec(targets, mass_tag, SILAC)
+    library = mbr_targets(targets, library_rts.filter(~pl.col("is_decoy")), mass_tag, SILAC, untag_prec)
+    made = mbr_decoys(targets, library_rts.filter(pl.col("is_decoy")), mass_tag, SILAC, config.args.decoy,
+                      *_decoy_tag_args(mass_tag, library_tag_bool), untag_prec=untag_prec)
+    del targets
+    if made is not None:
+        library = library.with_decoys(made, np.full(len(made), -1, dtype=np.int64))
+        logger.info(f"MBR library: {len(made):,} first-pass decoys")
     mbr_lib_path = os.path.join(mbr_dir, "mbrlib.parquet")
-    targets.to_diann_df().write_parquet(mbr_lib_path)
+    library.to_diann_df().write_parquet(mbr_lib_path)
     logger.info(f"MBR library written to {os.path.abspath(mbr_lib_path)}")
-    return targets, library_tag_bool, source_channel
+    return mbr_lib_path
 
 
-def load_library(lib_file, mass_tag, mod_edits):
-    """Load the spectral library's targets as the file has them: no decoys, no
+def load_library(lib_file, mass_tag, mod_edits, keep_decoys=False):
+    """Load the spectral library's targets as the file has them: no decoys
+    (unless *keep_decoys*: the match-between-runs library's), no
     tagging.  Entries that differ only in I and L are merged into one, with the
     proteins of all of them (SpectrumLibraryStore.merge_il_twins).
 
@@ -867,7 +882,7 @@ def load_library(lib_file, mass_tag, mod_edits):
     mass tag in use, raises.
     """
     spectrumLibrary, library_tag_bool, source_channel_mass, library_tag_name = \
-        spec_lib.loadSpecLib(lib_file, mod_edits)
+        spec_lib.loadSpecLib(lib_file, mod_edits, keep_decoys)
     # Only a mass tag explains a modification JMod has no mass for.  Without
     # one, decoys would give it no mass and the first search fails on it
     if library_tag_bool and not mass_tag:
@@ -1078,6 +1093,23 @@ def first_search(DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder_pa
     return funcs, target_iRT, rt_models_data, im_cal, elution_fwhm, vote_sigma
 
 
+def decoy_iRT(library_iRT, target_iRT, parent_idx, n_targets):
+    """Per-run iRT of every entry: the targets' aligned *target_iRT*, and each
+    decoy with a target its target's, moved by the decoy's own library RT
+    less its target's.  A decoy made here has its target's library RT, so it
+    takes its target's aligned RT exactly; a match-between-runs library's
+    first-pass decoy keeps the RT it was identified at, moved as its target
+    is.  Decoys with no target keep their library RT."""
+    iRT = np.array(library_iRT, dtype=np.float64, copy=True)
+    iRT[:n_targets] = target_iRT
+    decoys = np.arange(n_targets, len(iRT))
+    parents = np.asarray(parent_idx)[n_targets:]
+    linked = parents >= 0
+    d, p = decoys[linked], parents[linked]
+    iRT[d] = iRT[p] + (np.asarray(library_iRT, dtype=np.float64)[d] - np.asarray(library_iRT, dtype=np.float64)[p])
+    return iRT
+
+
 def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal, ms2scans, runState):
     """Map the frozen library into this run's coordinates.
 
@@ -1100,12 +1132,7 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal
     n_entries = len(spectrumLibrary)
     n_targets = spectrumLibrary.n_targets
 
-    # Per-run iRT: the aligned targets, and each decoy its parent's value
-    iRT = spectrumLibrary.iRT.copy()
-    iRT[:n_targets] = target_iRT
-    parents = spectrumLibrary.parent_idx[n_targets:]
-    has_parent = parents >= 0
-    iRT[n_targets:][has_parent] = iRT[parents[has_parent]]
+    iRT = decoy_iRT(spectrumLibrary.iRT, target_iRT, spectrumLibrary.parent_idx, n_targets)
 
     if config.args.timeplex:
         rt_spls,mz_func = funcs[:2]

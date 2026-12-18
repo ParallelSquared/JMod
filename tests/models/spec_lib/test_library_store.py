@@ -1227,3 +1227,127 @@ def test_reorder_kernel_matches_a_gather_for_any_order(seed, ring_limit):
     _reorder_segments_jit(arr, offsets, lengths, order, src_order, base, np.empty(cap, arr.dtype),
                           stash_starts, stash_at, np.empty(stash_len, arr.dtype))
     assert arr.tobytes() == expected.tobytes()
+
+
+# ---- A library that already holds decoys: the match-between-runs library ----
+
+
+def _entry_data(store, i):
+    """Entry *i*'s sequence, charge and fragments (codes, m/z, intensities)."""
+    o, n = int(store.frag_offsets[i]), int(store.frag_lengths[i])
+    return (store.mod_seq[i], float(store.prec_z[i]), store.frag_keys_data[o:o + n].tobytes(),
+            store.frag_mz[o:o + n].tobytes(), store.frag_int[o:o + n].tobytes())
+
+
+def _decoys_by_key(store):
+    """{(decoy sequence, charge): (its data, its target's sequence or None)}."""
+    parents = np.asarray(store.parent_idx)
+    return {(store.mod_seq[i], float(store.prec_z[i])):
+            (_entry_data(store, i), store.mod_seq[parents[i]] if parents[i] >= 0 else None)
+            for i in range(store.n_targets, len(store.mod_seq))}
+
+
+class TestLibraryWithDecoys:
+    """take_entries, with_decoys, decoy generation and the library file on a
+    store that holds decoys: the match-between-runs library, of the first
+    pass's targets and of the decoys it identified."""
+
+    @staticmethod
+    def _first_pass():
+        return spec_lib.create_decoy_lib(_edgecases_store(), rules="rev")
+
+    def test_take_entries_keeps_a_decoy_linked_to_its_target_when_both_are_kept(self):
+        full = self._first_pass()
+        nt, parents = full.n_targets, np.asarray(full.parent_idx)
+        linked, orphan = nt, next(d for d in range(nt + 1, len(full.mod_seq)) if parents[d] != parents[nt])
+        sub = full.take_entries([parents[linked], linked, orphan])
+        assert (sub.n_targets, sub.n_decoys) == (1, 2)
+        assert list(sub.is_decoy) == [False, True, True]
+        assert list(sub.parent_idx) == [-1, 0, -1]
+        for new, old in enumerate([parents[linked], linked, orphan]):
+            assert _entry_data(sub, new) == _entry_data(full, old)
+
+    def test_take_entries_wants_the_targets_first(self):
+        full = self._first_pass()
+        with pytest.raises(ValueError, match="targets must come before"):
+            full.take_entries([full.n_targets, 0])
+
+    @pytest.mark.parametrize("finalized", [False, True])
+    def test_with_decoys_appends_entries_as_decoys(self, finalized):
+        full = self._first_pass()
+        nt = full.n_targets
+        targets = full.take_entries(np.arange(nt))
+        decoys = full.take_entries([nt, nt + 1])
+        if finalized:
+            targets.finalize_spectra()
+            decoys.finalize_spectra()
+        parent = int(full.parent_idx[nt])
+        both = targets.with_decoys(decoys, [parent, -1])
+        assert (both.n_targets, both.n_decoys) == (nt, 2)
+        assert list(both.parent_idx[nt:]) == [parent, -1]
+        for new, old in [(0, 0), (nt - 1, nt - 1), (nt, nt), (nt + 1, nt + 1)]:
+            assert _entry_data(both, new) == _entry_data(full, old)
+            if finalized:
+                assert np.array_equal(both.get_spectrum(new), _finalized_spectrum(full, old))
+
+    def test_a_target_whose_decoy_is_there_gets_no_new_one_and_is_linked_to_it(self):
+        # Two first-pass decoys, read from the library file with no target each
+        full = self._first_pass()
+        nt = full.n_targets
+        library = full.take_entries(np.r_[np.arange(nt), nt, nt + 1])
+        library.parent_idx[nt:] = -1
+        library.iRT[nt:] = [97.0, 98.0]          # the RTs they were identified at
+        made = spec_lib.create_decoy_lib(library, rules="rev")
+        # One decoy per target, the first pass's, each linked to its target
+        assert (made.n_targets, made.n_decoys) == (nt, full.n_decoys)
+        assert _decoys_by_key(made) == _decoys_by_key(full)
+        kept = {made.mod_seq[i]: made.iRT[i] for i in range(nt, len(made.mod_seq))}
+        assert (kept[full.mod_seq[nt]], kept[full.mod_seq[nt + 1]]) == (97.0, 98.0)
+
+    def test_a_decoy_whose_target_is_not_there_stays_without_one(self):
+        full = self._first_pass()
+        nt, parents = full.n_targets, np.asarray(full.parent_idx)
+        others = [t for t in range(nt) if t != parents[nt]]
+        library = full.take_entries(np.r_[others, nt])
+        made = spec_lib.create_decoy_lib(library, rules="rev")
+        assert (made.n_targets, made.n_decoys) == (nt - 1, nt)
+        assert _decoys_by_key(made)[(full.mod_seq[nt], float(full.prec_z[nt]))] == (_entry_data(full, nt), None)
+
+    @staticmethod
+    def _written(store, tmp_path, fmt):
+        path = str(tmp_path / f"mbrlib.{fmt}")
+        df = store.to_diann_df()
+        df.write_parquet(path) if fmt == "parquet" else df.write_csv(path, separator="\t")
+        return path
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    def test_the_library_file_reads_back_with_its_decoys_when_they_are_kept(self, tmp_path, fmt):
+        full = self._first_pass()
+        nt = full.n_targets
+        library = full.take_entries(np.r_[np.arange(nt), nt, nt + 1])
+        path = self._written(library, tmp_path, fmt)
+        read = SpectrumLibraryStore.from_parquet if fmt == "parquet" else SpectrumLibraryStore.from_tsv
+        back = read(path, keep_decoys=True)
+        assert (back.n_targets, back.n_decoys) == (nt, 2)
+        assert list(back.is_decoy) == [False] * nt + [True, True]
+        assert {k: data for k, (data, _) in _decoys_by_key(back).items()} == \
+            {k: data for k, (data, _) in _decoys_by_key(library).items()}
+        # decoy generation links them to their targets again
+        assert _decoys_by_key(spec_lib.create_decoy_lib(back, rules="rev")) == _decoys_by_key(full)
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    def test_otherwise_the_files_decoys_are_dropped(self, tmp_path, fmt):
+        full = self._first_pass()
+        path = self._written(full, tmp_path, fmt)
+        back = SpectrumLibraryStore.from_parquet(path) if fmt == "parquet" else SpectrumLibraryStore.from_tsv(path)
+        assert (back.n_targets, back.n_decoys) == (full.n_targets, 0)
+
+    def test_modification_edits_refuse_a_library_with_decoys(self):
+        with pytest.raises(JModError, match="holds decoys"):
+            self._first_pass().edit_mods(None)
+
+
+def _finalized_spectrum(store, i):
+    one = store.take_entries([i])
+    one.finalize_spectra()
+    return one.get_spectrum(0)
