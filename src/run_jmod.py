@@ -1065,9 +1065,6 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_spl
                            f"and spread = mean of the real channels" if _mean else
                            f"the local ch0->ch1 gap (median {np.nanmedian(_gap):.2f} min)"))
 
-        # Time channels in the search library (tP_decoy included), for the
-        # per-channel --max_candidates cap (spectral_fitting.plex_size)
-        config.n_time_channels = K
         plex_lib = {}
         rt_mz = []
         _lib_mz = mz_func(spectrumLibrary.prec_mz, iRT)
@@ -1133,7 +1130,6 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_spl
         # Apply decoy m/z offset to decoy entries
         rt_mz[n_targets:, 1] -= config.decoy_mz_offset
         search_library = spectrumLibrary
-        config.n_time_channels = 1
         _curves = runState.rt_tol_curves
         if _curves is not None and len(_curves) == 1:
             rt_tol_row = np.interp(rt_mz[:, 0], _curves[0][0], _curves[0][1])

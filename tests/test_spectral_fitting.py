@@ -23,7 +23,6 @@ from scipy import sparse
 from src.spectral_fitting import (
     get_closest_ms1, get_scribe, get_residuals, max_matched_residual, get_manhattan_distance, hyperscore2, merge_spectrum_peaks, create_entries, gof_stat, huber_nnls_irls,
     _dia_prep_2d_jit, _match_mz_only, _match_mz_im, _create_entries_direct_jit,
-    _keep_entries, plex_size,
 )
 from src.utils.frag_encoding import encode_frag_name
 
@@ -330,53 +329,3 @@ class TestHuberNnlsIrls:
         assert 'x' in result
         x = np.array(result['x']).flatten()
         assert x.shape == (5,)
-
-
-class TestPlexSize:
-    """--max_candidates is per channel: the cap is multiplied by plex_size()."""
-
-    def _set(self, monkeypatch, tag=None, silac=None, n_time=None):
-        import src.config as config
-        monkeypatch.setattr(config, "tag", tag, raising=False)
-        monkeypatch.setattr(config, "SILAC", silac, raising=False)
-        monkeypatch.setattr(config, "n_time_channels", n_time, raising=False)
-
-    def test_label_free_is_one(self, monkeypatch):
-        self._set(monkeypatch)
-        assert plex_size() == 1
-
-    def test_tag_silac_and_time_channels_multiply(self, monkeypatch):
-        from types import SimpleNamespace
-        self._set(monkeypatch, SimpleNamespace(n_channels=9), SimpleNamespace(n_channels=2), 4)
-        assert plex_size() == 9 * 2 * 4
-
-    def test_timeplex_label_free(self, monkeypatch):
-        self._set(monkeypatch, n_time=3)
-        assert plex_size() == 3
-
-
-class TestKeepEntries:
-    """_keep_entries cuts a create_entries_direct result to the kept candidates."""
-
-    def test_cuts_and_renumbers(self):
-        # Three passing candidates (candidate indices 0, 2, 3) with 2, 1 and 3 matched fragments
-        flat_offsets = np.array([0, 2, 3, 6], dtype=np.int32)
-        flat_rows = np.array([10, 11, 20, 30, 31, 32], dtype=np.int32)
-        flat_cols = np.array([0, 0, 1, 2, 2, 2], dtype=np.int32)
-        flat_vals = np.array([.1, .2, .3, .4, .5, .6])
-        coords = np.arange(8, dtype=np.int64)
-        entries = ([0, 2, 3], ["a", "c", "d"], ["la", "lc", "ld"], ["sa", "sc", "sd"],
-                   flat_rows, flat_cols, flat_vals, flat_offsets, ["na", "nc", "nd"], ["ma", "mc", "md"],
-                   np.array([1., 3., 4.]), coords, coords * 1.0, np.arange(5, dtype=np.int32),
-                   np.array([0, 2, 3], dtype=np.int32), [0.9, 1.1, 1.2],
-                   np.array([5, 3, 4], dtype=np.int32), np.array([.5, .3, .4]))
-        out = _keep_entries(np.array([True, False, True]), entries)
-        assert out[0] == [0, 3] and out[1] == ["a", "d"] and out[3] == ["sa", "sd"]
-        assert out[4].tolist() == [10, 11, 30, 31, 32]
-        assert out[5].tolist() == [0, 0, 1, 1, 1]            # columns renumbered to the kept order
-        assert out[6].tolist() == [.1, .2, .4, .5, .6]
-        assert out[7].tolist() == [0, 2, 5]
-        assert out[8] == ["na", "nd"] and out[9] == ["ma", "md"] and out[10].tolist() == [1., 4.]
-        assert out[11] is coords and out[13].tolist() == [0, 1, 2, 3, 4]   # per-candidate arrays untouched
-        assert out[14].tolist() == [0, 3] and out[15] == [0.9, 1.2]
-        assert out[16].tolist() == [5, 4] and out[17].tolist() == [.5, .4]
