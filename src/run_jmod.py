@@ -1289,9 +1289,6 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     # write_to_csv(ms2scans_info,ms2_info_path)
     
     ## process in batches
-    # TODO: when the batch count becomes variable, return the batch paths below in
-    # batch-index order instead of sorted(glob): the text sort puts batch10 before
-    # batch2, and downstream row order (__parquet_row) must follow spectrum/RT order.
     num_batches = 10
     num_per_batch = int(np.ceil(len(spectra_to_fit)/num_batches))
 
@@ -1366,6 +1363,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
                        im_bin_ms1=_im_bin_ms1,
                        proteins=protein_column(spectrumLibrary))
 
+    batch_paths = []
     for batch_idx in range(num_batches):
         start_time = time.time()
         batch_spectra = spectra_to_fit[batch_idx*num_per_batch:(batch_idx+1)*num_per_batch]
@@ -1373,6 +1371,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
         logger.info(f"Fitting batch {batch_idx+1} of {num_batches}")
 
         batch_parquet_path = os.path.join(batch_folder, f"decoylibsearch_coeffs_batch{batch_idx}.parquet")
+        batch_paths.append(batch_parquet_path)
         n_results = 0
 
         # TODO: test snappy (pyarrow's default, used here) against zstd for these
@@ -1415,11 +1414,9 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     del _fit_kwargs, frag_index, _ms1_rt, _im_bin_ms1, spectra_to_fit, all_keys
     gc.collect()
 
-    # The batches in sorted path order, the order the former merge concatenated
-    # them, so row numbers are unchanged; read as one table, by RT chunk
-    # (read_output.get_large_prec), never all at once.
-    import glob as _glob
-    return sorted(_glob.glob(os.path.join(batch_folder, "decoylibsearch_coeffs_batch*.parquet")))
+    # In batch order, so row numbers follow spectrum order; read as one table, by
+    # RT chunk (read_output.get_large_prec), never all at once.
+    return batch_paths
 
 
 def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
