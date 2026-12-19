@@ -821,7 +821,8 @@ class TestFinalizeBitIdentity:
 
 class TestMemmapFinalize:
     """finalize_spectra(memmap_dir=...) must produce byte-identical arrays,
-    backed by read-only .npy maps."""
+    backed by .npy maps: the spectrum side writable until freeze(), for each
+    run's sort_spectra_by_rt, the fragment side read-only."""
 
     def test_memmap_matches_ram(self, tmp_path):
         ram = parse_fixture("library_edgecases", "tsv").finalize_spectra()
@@ -832,7 +833,9 @@ class TestMemmapFinalize:
             a, e = np.asarray(getattr(mm, field)), np.asarray(getattr(ram, field))
             assert a.dtype == e.dtype and a.tobytes() == e.tobytes(), field
             assert isinstance(getattr(mm, field), np.memmap), field
-            assert not getattr(mm, field).flags.writeable, field
+            assert getattr(mm, field).flags.writeable == field.startswith(("spectrum", "frag_names")), field
+        mm.freeze()
+        assert not mm.spectrum_mz.flags.writeable
         assert os.path.exists(os.path.join(str(tmp_path), "spectrum_mz.npy"))
 
     def test_threshold_keeps_small_stores_in_ram(self, tmp_path):
@@ -980,12 +983,23 @@ class TestKeyIndex:
         assert [i for _, i in store.key_to_idx.items()] == list(range(len(keys)))
 
     def test_iteration_order_is_row_order_with_decoys(self):
-        # fit_to_lib2 takes all_keys = list(library) and uses all_keys' positions
-        # as library indices directly, on the combined target + decoy store
+        # Timeplex's fit_to_lib2 takes all_keys = list(library) and uses its
+        # positions as library indices, on the combined target + decoy store
         from src.models.spec_lib.spec_lib import create_decoy_lib
         store = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
         keys = list(store)
         assert store.resolve_indices(keys) == list(range(len(keys)))
+
+    def test_mod_seq_and_prec_z_rows_are_the_keys(self):
+        # Otherwise fit_to_lib2 names its rows from mod_seq and prec_z at the
+        # library indices, which must give each row's key
+        from src.models.spec_lib.spec_lib import create_decoy_lib
+        store = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
+        idx = np.array([len(store) - 1, 0, 3, 3], dtype=np.uint32)
+        keys = list(store)
+        assert store.mod_seq[idx].tolist() == [keys[i][0] for i in idx]
+        z = store.prec_z[idx].astype(np.float64)
+        assert z.dtype == np.float64 and z.tolist() == [keys[i][1] for i in idx]
 
     def test_collision_verify_scan(self, monkeypatch):
         # Force every hash equal: lookups must still resolve via the verify scan
@@ -1065,3 +1079,275 @@ class TestTargetViewProxy:
         # independent arrays
         clone.iRT[0] += 1.0
         assert clone.iRT[0] != combined.iRT[0]
+
+
+def test_il_twins_are_merged_with_their_proteins():
+    """Entries that differ only in I and L, at one charge, become the first of
+    them, carrying every one's proteins; other charges and peptides stay."""
+    from tests.models.spec_lib.test_spec_lib import _entry
+    frags = {'y2_1': [300.0, 1.0], 'b2_1': [250.0, 0.5]}
+    entries = [("PEPTIDEK", 2.0, "KRAS"), ("SAMPLER", 2.0, "NRAS"), ("PEPTLDEK", 2.0, "HRAS;KRAS"),
+               ("PEPTLDEK", 3.0, "HRAS")]
+    d = {}
+    for seq, z, prot in entries:
+        e = _entry(seq, seq, 500.0, z, frags)
+        e["protein_group"] = e["genes"] = prot
+        d[(seq, z)] = e
+    store, n_merged, n_sets = SpectrumLibraryStore.from_dict(d).merge_il_twins()
+    assert (n_merged, n_sets) == (2, 1)
+    assert set(store.keys()) == {("PEPTIDEK", 2.0), ("SAMPLER", 2.0), ("PEPTLDEK", 3.0)}
+    first = store.key_to_idx[("PEPTIDEK", 2.0)]
+    assert store.protein_group[first] == "KRAS;HRAS"
+    assert store.genes[first] == "KRAS;HRAS"
+    assert store.protein_group[store.key_to_idx[("PEPTLDEK", 3.0)]] == "HRAS"
+
+
+def test_without_il_twins_the_store_is_unchanged():
+    from tests.models.spec_lib.test_spec_lib import _entry
+    frags = {'y2_1': [300.0, 1.0]}
+    store = SpectrumLibraryStore.from_dict({(s, 2.0): _entry(s, s, 500.0, 2.0, frags) for s in ("PEPTIDEK", "SAMPLER")})
+    assert store.merge_il_twins() == (store, 0, 0)
+
+
+# ---- Library order: library RT at load, each run's RT for the spectrum data ----
+
+
+def test_parsed_precursors_are_in_library_rt_order():
+    for fmt in FORMATS:
+        store = parse_fixture("library_edgecases", fmt)
+        assert np.all(np.diff(np.asarray(store.iRT)) >= 0), fmt
+
+
+class TestReorderSpectra:
+    """sort_spectra_by_rt moves each entry's spectrum and top_n data to its
+    place in the given RT order, targets and decoys apart, and changes
+    nothing an entry index reads."""
+
+    @staticmethod
+    def _store(memmap_dir=None):
+        store = spec_lib.create_decoy_lib(_edgecases_store(), rules="rev")
+        if memmap_dir is None:
+            store.finalize_spectra()
+        else:
+            store.finalize_spectra(memmap_dir=memmap_dir, memmap_threshold=0)
+        store.bulk_set_top_n(3)
+        return store.freeze()
+
+    @staticmethod
+    def _entries(store):
+        def seg(data, offsets, lengths, i):
+            return np.asarray(data)[offsets[i]:offsets[i] + lengths[i]].tobytes()
+        return [(store.get_spectrum(i).tobytes(),
+                 seg(store.frag_names_data, store.spectrum_offsets, store.spectrum_lengths, i),
+                 seg(store.top_n_data, store.top_n_offsets, store.top_n_lengths, i))
+                for i in range(len(store.spectrum_offsets))]
+
+    @staticmethod
+    def _assert_laid_out_in(store, rt):
+        nt, n = store.n_targets, len(store.spectrum_offsets)
+        for a, b in ((0, nt), (nt, n)):
+            order = a + np.argsort(rt[a:b], kind="stable")
+            for offsets in (store.spectrum_offsets, store.top_n_offsets):
+                assert np.all(np.diff(offsets[order]) >= 0)
+        # targets' data first, as _copy_targets reads it
+        target_total = int(store.spectrum_lengths[:nt].sum())
+        assert int((store.spectrum_offsets[:nt] + store.spectrum_lengths[:nt]).max()) == target_total
+
+    def test_entries_keep_their_data_in_the_new_layout(self):
+        store = self._store()
+        before = self._entries(store)
+        rt = np.random.default_rng(0).uniform(0, 30, len(before))
+        assert store.sort_spectra_by_rt(rt)
+        assert self._entries(store) == before
+        self._assert_laid_out_in(store, rt)
+        assert not store.spectrum_mz.flags.writeable and not store.spectrum_offsets.flags.writeable
+
+    def test_a_second_run_reorders_from_the_first_runs_layout(self):
+        store = self._store()
+        before = self._entries(store)
+        rng = np.random.default_rng(1)
+        store.sort_spectra_by_rt(rng.uniform(0, 30, len(before)))
+        rt = rng.uniform(0, 30, len(before))
+        store.sort_spectra_by_rt(rt)
+        assert self._entries(store) == before
+        self._assert_laid_out_in(store, rt)
+
+    def test_a_layout_already_in_order_is_left_alone(self):
+        store = self._store()
+        rt = np.random.default_rng(2).uniform(0, 30, len(store.spectrum_offsets))
+        store.sort_spectra_by_rt(rt)
+        assert not store.sort_spectra_by_rt(rt)
+        identity = np.arange(len(store.spectrum_offsets), dtype=float)
+        assert not self._store().sort_spectra_by_rt(identity)
+
+    def test_memory_maps_are_rewritten_in_place(self, tmp_path):
+        store = self._store(str(tmp_path))
+        before = self._entries(store)
+        rt = np.random.default_rng(3).uniform(0, 30, len(before))
+        assert store.sort_spectra_by_rt(rt)
+        assert self._entries(store) == before
+        on_disk = np.load(os.path.join(str(tmp_path), "spectrum_mz.npy"))
+        assert on_disk.tobytes() == np.asarray(store.spectrum_mz).tobytes()
+
+    def test_take_entries_after_a_reorder(self):
+        store = _edgecases_store().finalize_spectra()
+        before = [store.get_spectrum(i).tobytes() for i in range(len(store.mod_seq))]
+        store.sort_spectra_by_rt(np.arange(len(before), dtype=float)[::-1])
+        kept = np.array([2, 0, 3])
+        taken = store.take_entries(kept)
+        assert [taken.get_spectrum(i).tobytes() for i in range(len(kept))] == [before[k] for k in kept]
+
+    def test_monoisotopic_targets_after_a_reorder(self):
+        store = iso_library(_with_decoys(), tag=None, n_iso=3)
+        store.bulk_set_top_n(3)
+        before = store.monoisotopic_targets()
+        store.sort_spectra_by_rt(np.random.default_rng(4).uniform(0, 30, len(store.spectrum_offsets)))
+        after = store.monoisotopic_targets()
+        for i in range(store.n_targets):
+            np.testing.assert_array_equal(after.get_spectrum(i), before.get_spectrum(i))
+
+
+@pytest.mark.parametrize("ring_limit", [1 << 20, 4, 1])
+@pytest.mark.parametrize("seed", range(5))
+def test_reorder_kernel_matches_a_gather_for_any_order(seed, ring_limit):
+    """Any order, with a ring big enough for every entry or so small that
+    most of them go through the stash."""
+    from src.models.spec_lib.library_store import _reorder_plan, _reorder_segments_jit
+    rng = np.random.default_rng(seed)
+    lengths = rng.integers(0, 6, 40).astype(np.int32)
+    base = 7                                           # the part starts mid-array
+    offsets = base + np.concatenate(([0], np.cumsum(lengths[:-1]))).astype(np.int64)
+    arr = rng.normal(size=base + int(lengths.sum())).astype(np.float32)
+    order = rng.permutation(40).astype(np.int64) if seed else np.arange(40)[::-1].copy()
+    src_order = np.argsort(offsets, kind="stable").astype(np.int64)
+    expected = np.concatenate([arr[:base]] + [arr[offsets[e]:offsets[e] + lengths[e]] for e in order])
+    cap, stash_starts, stash_at, stash_len = _reorder_plan(offsets, lengths, order, src_order, base,
+                                                           ring_limit)
+    assert cap <= ring_limit
+    _reorder_segments_jit(arr, offsets, lengths, order, src_order, base, np.empty(cap, arr.dtype),
+                          stash_starts, stash_at, np.empty(stash_len, arr.dtype))
+    assert arr.tobytes() == expected.tobytes()
+
+
+# ---- A library that already holds decoys: the match-between-runs library ----
+
+
+def _entry_data(store, i):
+    """Entry *i*'s sequence, charge and fragments (codes, m/z, intensities)."""
+    o, n = int(store.frag_offsets[i]), int(store.frag_lengths[i])
+    return (store.mod_seq[i], float(store.prec_z[i]), store.frag_keys_data[o:o + n].tobytes(),
+            store.frag_mz[o:o + n].tobytes(), store.frag_int[o:o + n].tobytes())
+
+
+def _decoys_by_key(store):
+    """{(decoy sequence, charge): (its data, its target's sequence or None)}."""
+    parents = np.asarray(store.parent_idx)
+    return {(store.mod_seq[i], float(store.prec_z[i])):
+            (_entry_data(store, i), store.mod_seq[parents[i]] if parents[i] >= 0 else None)
+            for i in range(store.n_targets, len(store.mod_seq))}
+
+
+class TestLibraryWithDecoys:
+    """take_entries, with_decoys, decoy generation and the library file on a
+    store that holds decoys: the match-between-runs library, of the first
+    pass's targets and of the decoys it identified."""
+
+    @staticmethod
+    def _first_pass():
+        return spec_lib.create_decoy_lib(_edgecases_store(), rules="rev")
+
+    def test_take_entries_keeps_a_decoy_linked_to_its_target_when_both_are_kept(self):
+        full = self._first_pass()
+        nt, parents = full.n_targets, np.asarray(full.parent_idx)
+        linked, orphan = nt, next(d for d in range(nt + 1, len(full.mod_seq)) if parents[d] != parents[nt])
+        sub = full.take_entries([parents[linked], linked, orphan])
+        assert (sub.n_targets, sub.n_decoys) == (1, 2)
+        assert list(sub.is_decoy) == [False, True, True]
+        assert list(sub.parent_idx) == [-1, 0, -1]
+        for new, old in enumerate([parents[linked], linked, orphan]):
+            assert _entry_data(sub, new) == _entry_data(full, old)
+
+    def test_take_entries_wants_the_targets_first(self):
+        full = self._first_pass()
+        with pytest.raises(ValueError, match="targets must come before"):
+            full.take_entries([full.n_targets, 0])
+
+    @pytest.mark.parametrize("finalized", [False, True])
+    def test_with_decoys_appends_entries_as_decoys(self, finalized):
+        full = self._first_pass()
+        nt = full.n_targets
+        targets = full.take_entries(np.arange(nt))
+        decoys = full.take_entries([nt, nt + 1])
+        if finalized:
+            targets.finalize_spectra()
+            decoys.finalize_spectra()
+        parent = int(full.parent_idx[nt])
+        both = targets.with_decoys(decoys, [parent, -1])
+        assert (both.n_targets, both.n_decoys) == (nt, 2)
+        assert list(both.parent_idx[nt:]) == [parent, -1]
+        for new, old in [(0, 0), (nt - 1, nt - 1), (nt, nt), (nt + 1, nt + 1)]:
+            assert _entry_data(both, new) == _entry_data(full, old)
+            if finalized:
+                assert np.array_equal(both.get_spectrum(new), _finalized_spectrum(full, old))
+
+    def test_a_target_whose_decoy_is_there_gets_no_new_one_and_is_linked_to_it(self):
+        # Two first-pass decoys, read from the library file with no target each
+        full = self._first_pass()
+        nt = full.n_targets
+        library = full.take_entries(np.r_[np.arange(nt), nt, nt + 1])
+        library.parent_idx[nt:] = -1
+        library.iRT[nt:] = [97.0, 98.0]          # the RTs they were identified at
+        made = spec_lib.create_decoy_lib(library, rules="rev")
+        # One decoy per target, the first pass's, each linked to its target
+        assert (made.n_targets, made.n_decoys) == (nt, full.n_decoys)
+        assert _decoys_by_key(made) == _decoys_by_key(full)
+        kept = {made.mod_seq[i]: made.iRT[i] for i in range(nt, len(made.mod_seq))}
+        assert (kept[full.mod_seq[nt]], kept[full.mod_seq[nt + 1]]) == (97.0, 98.0)
+
+    def test_a_decoy_whose_target_is_not_there_stays_without_one(self):
+        full = self._first_pass()
+        nt, parents = full.n_targets, np.asarray(full.parent_idx)
+        others = [t for t in range(nt) if t != parents[nt]]
+        library = full.take_entries(np.r_[others, nt])
+        made = spec_lib.create_decoy_lib(library, rules="rev")
+        assert (made.n_targets, made.n_decoys) == (nt - 1, nt)
+        assert _decoys_by_key(made)[(full.mod_seq[nt], float(full.prec_z[nt]))] == (_entry_data(full, nt), None)
+
+    @staticmethod
+    def _written(store, tmp_path, fmt):
+        path = str(tmp_path / f"mbrlib.{fmt}")
+        df = store.to_diann_df()
+        df.write_parquet(path) if fmt == "parquet" else df.write_csv(path, separator="\t")
+        return path
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    def test_the_library_file_reads_back_with_its_decoys_when_they_are_kept(self, tmp_path, fmt):
+        full = self._first_pass()
+        nt = full.n_targets
+        library = full.take_entries(np.r_[np.arange(nt), nt, nt + 1])
+        path = self._written(library, tmp_path, fmt)
+        read = SpectrumLibraryStore.from_parquet if fmt == "parquet" else SpectrumLibraryStore.from_tsv
+        back = read(path, keep_decoys=True)
+        assert (back.n_targets, back.n_decoys) == (nt, 2)
+        assert list(back.is_decoy) == [False] * nt + [True, True]
+        assert {k: data for k, (data, _) in _decoys_by_key(back).items()} == \
+            {k: data for k, (data, _) in _decoys_by_key(library).items()}
+        # decoy generation links them to their targets again
+        assert _decoys_by_key(spec_lib.create_decoy_lib(back, rules="rev")) == _decoys_by_key(full)
+
+    @pytest.mark.parametrize("fmt", FORMATS)
+    def test_otherwise_the_files_decoys_are_dropped(self, tmp_path, fmt):
+        full = self._first_pass()
+        path = self._written(full, tmp_path, fmt)
+        back = SpectrumLibraryStore.from_parquet(path) if fmt == "parquet" else SpectrumLibraryStore.from_tsv(path)
+        assert (back.n_targets, back.n_decoys) == (full.n_targets, 0)
+
+    def test_modification_edits_refuse_a_library_with_decoys(self):
+        with pytest.raises(JModError, match="holds decoys"):
+            self._first_pass().edit_mods(None)
+
+
+def _finalized_spectrum(store, i):
+    one = store.take_entries([i])
+    one.finalize_spectra()
+    return one.get_spectrum(0)

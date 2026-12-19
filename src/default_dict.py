@@ -191,6 +191,20 @@ default_dict = {
         'special_upload': False,
         'values': '+'
     },
+    'protein_groups': {  ## how IDs are rolled up to protein groups (fdr.fdr_protein.assign_protein_groups):
+                         ## parsimony (inferred from Protein.Ids), restricted (each Protein.Ids string,
+                         ## less the proteins parsimony leaves out), or library (the library's
+                         ## protein groups as written, as DIA-NN's --no-prot-inf)
+        'flags': ('--protein_groups',),
+        'default': 'restricted',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['parsimony', 'restricted', 'library']
+    },
     'free_apex': {
         'flags': ('--free_apex',),
         'default': False,

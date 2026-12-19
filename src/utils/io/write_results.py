@@ -34,8 +34,9 @@ _ID_COUNT_KEYS = ["file_name", "channel", "silac_channel"]
 
 def id_counts(df):
     """The run's IDs at ID_COUNT_FDR, one row per (file, channel, SILAC
-    channel), columns (kind, level), kind "Precursors" or "Proteins".  The
-    real channels only: the decoy channel's IDs are none.
+    channel), columns (kind, level), kind "Precursors" (untag_prec) or
+    "Proteins" (protein groups, protein_group).  The real channels only: the
+    decoy channel's IDs are none.
 
     Each level is what a precursor or protein in that channel must pass:
       - "Q": the run-level q-value, Qvalue (a protein: Protein_Qvalue, and a
@@ -50,7 +51,7 @@ def id_counts(df):
     if {"Channel_Qvalue", "Protein_Channel_Qvalue"} <= set(df.columns) and df["Channel_Qvalue"].notna().any():
         levels.append(("chan Q", passes("Channel_Qvalue"), passes("Protein_Channel_Qvalue")))
     counts = {}
-    for kind, unit in (("Precursors", "untag_prec"), ("Proteins", "protein")):
+    for kind, unit in (("Precursors", "untag_prec"), ("Proteins", "protein_group")):
         for label, precursor, protein in levels:
             passing = targets & (precursor if kind == "Precursors" else protein & passes("Protein_Qvalue"))
             counts[(kind, label)] = (df[passing].drop_duplicates(subset=_ID_COUNT_KEYS + [unit])
@@ -210,7 +211,7 @@ def write_results(fdx_quant, fdc_list_cols, results_folder):
 
     ### select minimum columns for parquet
     parquet_columns = ["stripped_seq","z","untag_prec","file_name","channel","is_decoy","is_decoy_channel","Qvalue", "Protein_Qvalue","PredVal","ChannelScore",
-                       "protein", 'Channel_Qvalue', 'Protein_Channel_Qvalue', 'plex_Area', 'plex_bg', 'plex_snr', 'MS1_quality', 'MS1_quality_pass', 'seq', 'silac_channel', 'untag_seq',"rt","mz","prec_im","coeff",
+                       "protein", "protein_group", 'Channel_Qvalue', 'Protein_Channel_Qvalue', 'plex_Area', 'plex_bg', 'plex_snr', 'MS1_quality', 'MS1_quality_pass', 'seq', 'silac_channel', 'untag_seq',"rt","mz","prec_im","coeff",
                        "time_channel"]
     parquet_columns = [i for i in parquet_columns if i in fdx_quant.columns]
     fdx_quant[parquet_columns].to_parquet(results_folder+"/outputs/all_IDs_filtered.parquet")

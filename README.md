@@ -231,6 +231,11 @@ Some commonly used search parameters are listed below. A more extensive list of 
 --apex_jitter
   Allow center scan for MS1 quant to slide this many scans if intensity is monotonically increasing.
   default = 0
+--protein_groups
+  How IDs are rolled up to protein groups. Each group is scored by the probability that at least one of its peptides is right, 1 - the product of the peptides' PEPs.
+  default = restricted (each Protein.Ids string, less the proteins parsimony leaves out: precursors of A, B and A;B make 3 groups)
+  other options: parsimony (groups inferred by parsimony from the library's Protein.Ids), library (the library's protein groups as written, as DIA-NN's --no-prot-inf)
+
 --free_apex
   Allow channels to be quantified in different scans. For example, useful for non-coeluting channels caused by deuterium.
   default = False
@@ -376,6 +381,7 @@ uv run python path/to/run_jmod.py --inspect_library path/to/library.parquet --ta
 JMod produces multiple output files. Each search writes them to a folder determined by -o or 'Output Folder' in the GUI, with one results folder per searched file. Below is a brief description of the main outputs alongside an example directory structure. A more comprehensive description of each output file can be found [here.](/Help/outputs.pdf)
 
 - ```combined_filtered_IDs.parquet```: IDs from all searched files filtered at 1% FDR, with global q-values
+- ```combined_proteins.parquet```: Protein groups in every run and channel, with their MaxLFQ quantities and q-values
 - ```experiment_results/```: Plots comparing the searched files
 - ```JMod_config.json```: Configuration file for this current search
 - ```JMod_log.log```: Log of the search
@@ -478,6 +484,9 @@ A comprehensive list of all output columns and descriptions for each one can be 
 | `MS1_quality` | How far to trust the MS1 quant (plex_Area): percentile of ChannelScore (without a channel-level FDR, PredVal) and gauss_r2_joint; x 0.01 without an MS1 quant |
 | `Global_Qvalue` | (combined_filtered_IDs) Q-value of the precursor over every run |
 | `Protein_Global_Qvalue` | (combined_filtered_IDs) Q-value of the protein over every run |
+| `Protein_MaxLFQ` | (combined_proteins) MaxLFQ quantity of the protein group in this run and channel, from its precursors' plex_Area; NaN where MaxLFQ gives none (e.g. a group seen in one sample only) |
+| `Protein_Channel_MaxLFQ` | (combined_proteins) As Protein_MaxLFQ, from the precursors that also pass Channel_Qvalue (with a decoy channel only) |
+| `N_Precursors_Global` | (combined_proteins) The protein group's precursors at Global_Qvalue below the FDR threshold |
 | `plexfitMS1` | Fitted MS1 coefficient at max |
 | `plexfitMS1_p` | Correlation of theoretical MS1 isotope distribution with observed peaks |
 | `plexfittrace` | Fitted MS1 coefficients of elution trace (list, one per MS1 scan of the fit window) |
@@ -516,6 +525,7 @@ A comprehensive list of all output columns and descriptions for each one can be 
 experiment_folder (-o, or 'Output Folder' entry in GUI)
 
 ├── combined_filtered_IDs.parquet
+├── combined_proteins.parquet
 ├── JMod_config.json
 ├── JMod_log.log
 ├── experiment_results/

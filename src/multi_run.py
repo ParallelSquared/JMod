@@ -27,9 +27,11 @@ import polars as pl
 
 from statsmodels.nonparametric.smoothers_lowess import lowess
 
+from src.fdr.fdr_protein import experiment_protein_fdr
 from src.fdr.model import target_decoy_qvalues
+from src.protein_quant import protein_quantities
 from src.utils.logger import logger
-from src.utils.parse_peptides import untag_sequences
+from src.utils.parse_peptides import change_seq, tag_site_residues, untag_sequences
 from src.utils.errors import JModError
 from src.utils.misc_functions import datestamped
 
@@ -76,7 +78,7 @@ class _Level(NamedTuple):
 _PRECURSOR_LEVEL = _Level("untag_prec", "precursor", "Global_Qvalue", "Channel_Qvalue", "Qvalue",
                           "01_precursors_per_run.png", "07_precursors_lost_to_global_q.png",
                           "11_precursor_best_score_run.png", "03_precursor_data_completeness.png")
-_PROTEIN_LEVEL = _Level("protein", "protein", "Protein_Global_Qvalue", "Protein_Channel_Qvalue", "Protein_Qvalue",
+_PROTEIN_LEVEL = _Level("protein_group", "protein", "Protein_Global_Qvalue", "Protein_Channel_Qvalue", "Protein_Qvalue",
                         "02_proteins_per_run.png", "08_proteins_lost_to_global_q.png",
                         "12_protein_best_score_run.png", "04_protein_data_completeness.png")
 
@@ -106,26 +108,32 @@ _ID_LEVELS = [("qvalue_pass", "dark"), ("retained", "full"), (None, "light")]
 _PRECURSOR_STACK_COLORS = [_BLUE_RAMP[1], _BLUE_RAMP[2], _BLUE_RAMP[4], _BLUE_RAMP[6]]
 
 
-def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_threshold):
+def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_threshold,
+                 protein_mode="restricted"):
     """Combine the completed runs into one table, and plot it.
 
     *completed_run_folders* maps each completed run's index to its results
     folder.  Writes combined_filtered_IDs.parquet in *experiment_dir*: every
     run's IDs that pass the run-level FDR, with a global q-value per untagged
-    precursor and per protein.  Nothing is filtered on the global q-values;
-    that is left to the user.  The plots and run_index.txt go in an
+    precursor and, on the experiment's protein groups (collect_results), per
+    protein group, made with *protein_mode* (--protein_groups).  Nothing is
+    filtered on the global q-values; that is left to the user.
+    The plots and run_index.txt go in an
     experiment_results folder beside it; those that compare runs only when
     there are enough runs to compare.  Each is datestamped if its name is
     taken.  Returns the combined table.
     """
     logger.info("")
     logger.info(f"Combining the results of {len(completed_run_folders)} run(s)")
-    df, untag_prec_global_qs, protein_global_qs = collect_results(completed_run_folders, target_decoy_ratio,
-                                                                  fdr_threshold)
+    df, untag_prec_global_qs, _ = collect_results(completed_run_folders, target_decoy_ratio, fdr_threshold,
+                                                  protein_mode)
 
     combined_path = datestamped(os.path.join(experiment_dir, "combined_filtered_IDs.parquet"))
     df.write_parquet(combined_path)
     logger.info(f"Combined IDs written to {os.path.abspath(combined_path)}")
+    proteins_path = datestamped(os.path.join(experiment_dir, "combined_proteins.parquet"))
+    combined_proteins(df, fdr_threshold).write_parquet(proteins_path)
+    logger.info(f"Combined proteins written to {os.path.abspath(proteins_path)}")
     results_dir = datestamped(os.path.join(experiment_dir, "experiment_results"))
     os.makedirs(results_dir)
     write_run_index(df, completed_run_folders, results_dir)
@@ -157,7 +165,6 @@ def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_
     # plot_summed_intensity_per_run(precursors, units, results_dir)
     # if units.n_units >= 2:
     #     plot_best_score_run(untag_prec_global_qs, _PRECURSOR_LEVEL, units, results_dir)
-    #     plot_best_score_run(protein_global_qs, _PROTEIN_LEVEL, units, results_dir)
     return df
 
 
@@ -171,19 +178,35 @@ def write_run_index(df, completed_run_folders, results_dir):
             f.write(f"{run_idx}\t{data_files.get(run_idx, '')}\t{completed_run_folders[run_idx]}\n")
 
 
-def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
-    """Every run's IDs, with a global q-value for each untagged precursor and
-    for each protein (global_qvalues).
+def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein_mode="restricted"):
+    """Every run's IDs, with a global q-value for each untagged precursor
+    (global_qvalues), and on the experiment's protein groups
+    (fdr_protein.experiment_protein_fdr: made with *protein_mode*) each run's
+    protein q-values and the groups' global one.  Each run's own groups and protein q-values are
+    replaced.
 
     Returns (the run-level IDs that pass *fdr_threshold*, sorted by precursor,
     with both global q-values; global_qvalues' table for untagged precursors;
-    and for proteins).
+    the protein groups' maps).
     """
     df = pl.concat([
         pl.scan_parquet(os.path.join(folder_path, "outputs", "all_IDs_filtered.parquet"))
         .with_columns(pl.lit(run_idx).alias("run_idx"))
         for run_idx, folder_path in folder_path_dict.items()
     ], how="vertical_relaxed")  # a column's type can differ between runs (e.g. channel int vs float)
+    available = df.collect_schema().names()
+
+    # The protein groups and q-values, before the library decoys and the decoy
+    # channel are dropped: they are the nulls
+    protein_inputs = ["run_idx", "protein", "untag_prec", "untag_seq", "Qvalue", "PredVal", "is_decoy", "channel",
+                      *(c for c in ("is_decoy_channel", "ChannelScore", "time_channel") if c in available)]
+    df = df.drop([c for c in ("protein_group", "Protein_Qvalue", "Protein_Channel_Qvalue") if c in available]
+                 ).with_row_index("_row")
+    proteins, protein_maps = experiment_protein_fdr(df.select("_row", *protein_inputs).collect().to_pandas(),
+                                                    fdr_threshold, protein_mode, target_decoy_ratio)
+    protein_columns = [c for c in ("protein_group", "Protein_Qvalue", "Protein_Channel_Qvalue",
+                                   "Protein_Global_Qvalue") if c in proteins.columns]
+    df = df.join(pl.from_pandas(proteins[["_row", *protein_columns]]).lazy(), on="_row", how="left")
 
     # Kept when the runs' results carry them: timeplex runs have each ID's time
     # channel, the channel FDR's columns are there with a decoy channel, and
@@ -200,11 +223,11 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
                   "ChannelScore"))
     df = (
         df
-        .select(["run_idx", "file_name", "protein", "seq", "z", "channel", "silac_channel",
+        .select(["run_idx", "file_name", "protein", "protein_group", "seq", "z", "channel", "silac_channel",
                  *time_channel,
                  "PredVal", *channel_score, "Qvalue", *channel_q,
                  "Protein_Qvalue",
-                 *protein_channel_q,
+                 *protein_channel_q, "Protein_Global_Qvalue",
                  "plex_Area", *coeff, *ms1_quality, "stripped_seq", "untag_seq", "untag_prec",
                  "mz", "rt", *prec_im, "is_decoy"])
         .with_columns(
@@ -213,13 +236,7 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
     )
 
     untag_prec_global_qs = global_qvalues(df, "untag_prec", target_decoy_ratio, "Global_Qvalue")
-    # Each protein by its best precursor; rows without a protein are left out, as
-    # the run-level protein q-value leaves them out (fdr_protein.compute_protein_FDR)
-    protein_global_qs = global_qvalues(df.filter(pl.col("protein").is_not_null()), "protein",
-                                       target_decoy_ratio, "Protein_Global_Qvalue")
 
-    # Only targets are kept, so only the target proteins' q-values are joined
-    # (a decoy shares its target's protein name)
     df = (
         df
         .filter(pl.col("Qvalue") < fdr_threshold)
@@ -229,16 +246,46 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
             on="untag_prec",
             how="left",
         )
-        .join(
-            protein_global_qs.lazy().filter(~pl.col("is_decoy")).select(["protein", "Protein_Global_Qvalue"]),
-            on="protein",
-            how="left",
-        )
         .sort(["untag_prec", "Prec", "run_idx"])
         .collect()
     )
 
-    return df, untag_prec_global_qs, protein_global_qs
+    return df, untag_prec_global_qs, protein_maps
+
+
+def combined_proteins(df, fdr_threshold):
+    """The experiment's protein groups, long: one row per target group, run
+    and channel with a run-level ID (Qvalue) of the group's, from
+    collect_results' table *df*.
+
+    Protein_MaxLFQ and Protein_Channel_MaxLFQ are the group's quantity in the
+    run and channel (protein_quant.protein_quantities): from its precursors
+    there, or only those also passing Channel_Qvalue; NaN where MaxLFQ gives
+    none.  N_Precursors_Global is the group's untagged precursors (untag_prec)
+    at Global_Qvalue < *fdr_threshold*, the same on every row of the group.
+    The protein q-values are *df*'s; Protein_Channel_Qvalue and
+    Protein_Channel_MaxLFQ only with a decoy channel."""
+    available = df.columns
+    channels = [c for c in _CHANNEL_COLUMNS if c in available]
+    keys = ["protein_group", "run_idx", "file_name", *channels]
+    qvalues = [c for c in ("Protein_Qvalue", "Protein_Channel_Qvalue", "Protein_Global_Qvalue")
+               if c in available]
+    n_global = (df.filter(pl.col("Global_Qvalue") < fdr_threshold)
+                .group_by("protein_group")
+                .agg(pl.col("untag_prec").n_unique().cast(pl.UInt32).alias("N_Precursors_Global")))
+    quantities = protein_quantities(df, fdr_threshold, ["run_idx", *channels])
+    sample_keys = ["protein_group", "run_idx", *channels]
+    maxlfq = [c for c in quantities.columns if c not in sample_keys]
+    return (
+        df.filter(pl.col("protein_group").is_not_null())
+        .group_by(keys)
+        .agg(pl.col(qvalues).first())
+        .join(n_global, on="protein_group", how="left")
+        .join(quantities, on=sample_keys, how="left", nulls_equal=True)
+        .with_columns(pl.col("N_Precursors_Global").fill_null(0), pl.col(maxlfq).fill_null(float("nan")))
+        .select(*keys, *maxlfq, "N_Precursors_Global", *qvalues)
+        .sort(keys)
+    )
 
 
 def global_qvalues(df, key, target_decoy_ratio, qvalue_name):
@@ -272,7 +319,7 @@ def global_qvalues(df, key, target_decoy_ratio, qvalue_name):
         )
     )
 
-    # group_by's order is arbitrary: fixed first, as the estimator's ties keep the row order
+    # group_by's order is arbitrary: sorted, so the output's row order is fixed
     scores = scores.sort("is_decoy", key).collect()
     qvalues = target_decoy_qvalues(scores["MaxScore"].to_numpy(), scores["is_decoy"].to_numpy(),
                                    target_decoy_ratio)
@@ -316,7 +363,7 @@ def precursors_per_run(df, units, fdr_threshold):
 
 
 def proteins_per_run(df, units, fdr_threshold):
-    """One row per (run, channel) unit and protein it identifies at the
+    """One row per (run, channel) unit and protein group it identifies at the
     run-level protein q-value, among its run-level precursor IDs, for the
     plots, with the unit's index in *units* (``unit``).
 
@@ -327,19 +374,19 @@ def proteins_per_run(df, units, fdr_threshold):
     """
     return units.index(
         df.filter(pl.col("Protein_Qvalue") < fdr_threshold)
-        .group_by("run_idx", *units.columns, "protein")
+        .group_by("run_idx", *units.columns, "protein_group")
         .agg((pl.col("Protein_Global_Qvalue").first() < fdr_threshold).alias("retained"),
              _passes_channel_q(df, fdr_threshold, "Protein_Channel_Qvalue").any().alias("qvalue_pass"))
     )
 
 
 def precursors_per_protein(df, fdr_threshold):
-    """Each protein at the run-level protein q-value in some run, with how many
-    untagged precursors identify it (``n_precursors``): those that are run-level
-    IDs (Qvalue) in some run."""
+    """Each protein group at the run-level protein q-value in some run, with
+    how many untagged precursors identify it (``n_precursors``): those that are
+    run-level IDs (Qvalue) in some run."""
     return (
         df.filter(pl.col("Protein_Qvalue") < fdr_threshold)
-        .group_by("protein")
+        .group_by("protein_group")
         .agg(pl.col("untag_prec").filter(pl.col("Qvalue") < fdr_threshold)
              .n_unique().alias("n_precursors"))
     )
@@ -418,8 +465,33 @@ class _Units:
         return f"{v:g}" if isinstance(v, float) else str(v)
 
 
-def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
-    """One aligned RT for every untagged precursor the first pass identified.
+def first_pass_decoy_ids(completed_run_folders, fdr_threshold, qvalue_column=None):
+    """The first pass's decoy IDs below *fdr_threshold* on *qvalue_column*
+    (Qvalue), from each run's all_IDs_filtered.parquet, the file its target
+    IDs come from (the combined IDs keep no decoys).  The decoy channel is
+    left out, as it is of the targets.  Rows as the combined IDs'
+    (run_idx, untag_prec, rt, PredVal, the q-value, is_decoy, and
+    time_channel on timeplex), for mbr_library_rts."""
+    qvalue_column = qvalue_column or "Qvalue"
+    frames = []
+    for run_idx, folder in sorted(completed_run_folders.items()):
+        lf = pl.scan_parquet(os.path.join(folder, "outputs", "all_IDs_filtered.parquet"))
+        available = lf.collect_schema().names()
+        keep = pl.col("is_decoy") & (pl.col(qvalue_column) < fdr_threshold)
+        if "is_decoy_channel" in available:
+            keep = keep & ~pl.col("is_decoy_channel").fill_null(False)
+        frames.append(lf.filter(keep).select(
+            pl.lit(run_idx).alias("run_idx"), "untag_prec", "rt", "PredVal", qvalue_column, "is_decoy",
+            *(["time_channel"] if "time_channel" in available else [])).collect())
+    return pl.concat(frames, how="vertical_relaxed") if frames else None
+
+
+def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None, decoy_ids=None):
+    """One aligned RT for every untagged precursor the first pass identified,
+    target or decoy (*decoy_ids*, first_pass_decoy_ids): decoys go through
+    the same selection and alignment as the targets, so that in the
+    match-between-runs search they are as close to the false targets the
+    library carries as the first pass's decoys were to its own.
 
     The IDs are those with *qvalue_column* below *fdr_threshold*: by default
     their run-level q-value, Qvalue.  Each run's
@@ -435,7 +507,10 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
     so the channels' offsets are removed along with the drift between runs.
     ##TODO test on timeplex data once the timeplex changes are merged
 
-    Writes the plots to *mbr_dir*.  Returns one row per untag_prec with its rt.
+    The alignment is fitted on the targets alone, and applied to both.
+
+    Writes the plots to *mbr_dir*.  Returns one row per untag_prec and
+    is_decoy, with its rt.
     """
     qvalue_column = qvalue_column or "Qvalue"
     ids = combined_ids.filter(pl.col(qvalue_column) < fdr_threshold, ~pl.col("is_decoy"))
@@ -443,16 +518,22 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
         raise JModError("The first pass identified no precursors, so there is no "
                         "match-between-runs library to build")
     unit_columns = ["run_idx"] + (["time_channel"] if "time_channel" in ids.columns else [])
+    columns = [*unit_columns, "untag_prec", "rt", "PredVal", "is_decoy"]
+    if decoy_ids is not None:
+        ids = pl.concat([ids.select(columns),
+                         decoy_ids.filter(pl.col(qvalue_column) < fdr_threshold, pl.col("is_decoy"))
+                         .select(columns)], how="vertical_relaxed")
     unit_rts = (
-        ids.group_by(*unit_columns, "untag_prec")
+        ids.group_by(*unit_columns, "untag_prec", "is_decoy")
         .agg(pl.col("rt").sort_by(["PredVal", "rt"], descending=[True, False]).first().cast(pl.Float64))
     )
     units = {unit: frame.drop(unit_columns)
              for unit, frame in unit_rts.partition_by(unit_columns, as_dict=True).items()}
-    reference = max(sorted(units), key=lambda unit: units[unit].height)
+    n_targets = {unit: int((~frame["is_decoy"]).sum()) for unit, frame in units.items()}
+    reference = max(sorted(units), key=lambda unit: n_targets[unit])
     logger.info(f"MBR library: aligning RTs to {_unit_name(reference, unit_columns)}, "
-                f"which has the most IDs ({units[reference].height:,})")
-    reference_rts = units[reference].rename({"rt": "reference_rt"})
+                f"which has the most IDs ({n_targets[reference]:,})")
+    reference_rts = units[reference].filter(~pl.col("is_decoy")).drop("is_decoy").rename({"rt": "reference_rt"})
 
     lowess_dir = os.path.join(mbr_dir, "lowess")
     os.makedirs(lowess_dir, exist_ok=True)
@@ -461,7 +542,7 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
         if unit == reference:
             continue
         name = _unit_name(unit, unit_columns)
-        shared = units[unit].join(reference_rts, on="untag_prec")
+        shared = units[unit].filter(~pl.col("is_decoy")).join(reference_rts, on="untag_prec")
         if shared.height < _MIN_SHARED_FOR_ALIGNMENT:
             logger.warning(f"MBR library: {name} shares only {shared.height} precursors with the "
                            f"reference, too few to align; its RTs are left out")
@@ -478,27 +559,35 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
     plot_library_size_by_run(combined_ids.filter(~pl.col("is_decoy")), fdr_threshold, qvalue_column, mbr_dir)
     return (
         pl.concat(aligned)
-        .group_by("untag_prec")
+        .group_by("untag_prec", "is_decoy")
         .agg(
             pl.when(pl.col("is_reference").any())
             .then(pl.col("rt").filter(pl.col("is_reference")).first())
             .otherwise(pl.col("rt").median())
             .alias("rt")
         )
-        .sort("untag_prec")
+        .sort("is_decoy", "untag_prec")
     )
 
 
-def mbr_targets(targets, library_rts, mass_tag, SILAC):
+def library_untag_prec(store, mass_tag, SILAC):
+    """Each entry's untag_prec, as the results name it: the sequence without
+    its mass tag or SILAC label, and the charge."""
+    return (pl.Series(untag_sequences(store.mod_seq, mass_tag, SILAC), dtype=pl.String)
+            + "_" + pl.Series(store.prec_z).cast(pl.Int64).cast(pl.String))
+
+
+def mbr_targets(targets, library_rts, mass_tag, SILAC, untag_prec=None):
     """The library targets the first pass identified, with their aligned RTs.
 
     *targets* is the input library as loaded, before decoys and tagging.
-    Tagged or detagged, it is matched on untag_prec.  Returns a new target
-    store of the matched entries, with their iRT replaced by the aligned RT
-    (on the reference run's time scale).
+    Tagged or detagged, it is matched on untag_prec (*untag_prec*, its
+    library_untag_prec, when already made).  Returns a new target store of
+    the matched entries, with their iRT replaced by the aligned RT (on the
+    reference run's time scale).
     """
-    untag_prec = (pl.Series(untag_sequences(targets.mod_seq, mass_tag, SILAC), dtype=pl.String)
-                  + "_" + pl.Series(targets.prec_z).cast(pl.Int64).cast(pl.String))
+    if untag_prec is None:
+        untag_prec = library_untag_prec(targets, mass_tag, SILAC)
     rt = untag_prec.replace_strict(library_rts["untag_prec"], library_rts["rt"],
                                    default=None, return_dtype=pl.Float64)
     matched = rt.is_not_null()
@@ -510,6 +599,70 @@ def mbr_targets(targets, library_rts, mass_tag, SILAC):
     mbr = targets.subset_entries(matched.to_numpy())
     mbr.iRT = rt.filter(matched).to_numpy().astype(targets.iRT.dtype)
     return mbr
+
+
+# --decoy rules that are their own inverse: applied to a decoy, they give its target
+_SELF_INVERSE_RULES = ("rev", "rev_nc", "rev_tag")
+
+
+def _composition(stripped, z):
+    """Residue composition and charge, e.g. "EIKLV_2": what a decoy shares
+    with the target it was made from, under any --decoy rule that only
+    moves residues (mbr_decoys, for shuffle)."""
+    return pl.Series(stripped, dtype=pl.String).str.split("").list.sort().list.join("") + "_" + z
+
+
+def mbr_decoys(targets, decoy_rts, mass_tag, SILAC, rules, tag=None, tag_sites="", untag_prec=None):
+    """The first pass's decoys in *decoy_rts* (untag_prec, rt), made again
+    from their targets in *targets*, the input library as loaded.
+
+    A decoy is a function of its target's sequence alone (decoy_permutation),
+    so it is the decoy create_decoy_lib makes from that target with the
+    first pass's *rules* (--decoy), *tag* and *tag_sites*.  Each decoy's
+    target is found by applying *rules* to the decoy: rev, rev_nc and rev_tag
+    are their own inverses (rev_tag keeping the same tag sites).  shuffle,
+    seeded on the target's sequence, cannot be undone: its candidates are the
+    targets with the decoy's residues and charge (_composition).  The
+    candidates' decoys are made, and matched on untag_prec.
+
+    Returns a store of the decoys found, in *decoy_rts*' order, each with its
+    aligned RT as its iRT, or None when there are none.
+    """
+    from src.models.spec_lib.library_store import SpectrumLibraryStore
+    if decoy_rts is None or decoy_rts.is_empty():
+        return None
+    if untag_prec is None:
+        untag_prec = library_untag_prec(targets, mass_tag, SILAC)
+    decoy_prec = decoy_rts["untag_prec"]
+    parts = decoy_prec.str.extract_groups(r"^(.*)_(\d+)$")
+    decoy_seq, z = parts.struct.field("1"), parts.struct.field("2")
+    if rules in _SELF_INVERSE_RULES:
+        # untag_prec has no tag, so rev_tag is given the tag's residues: the
+        # positions a tagged library's tags anchor, and an untagged one's tag_sites
+        sites = tag_sites or tag_site_residues(tag)
+        target_prec = pl.Series([f"{change_seq(s, rules, tag_sites=sites)}_{c}"
+                                 for s, c in zip(decoy_seq.to_list(), z.to_list())], dtype=pl.String)
+        candidates = np.flatnonzero(untag_prec.is_in(target_prec.unique()).to_numpy())
+    else:
+        wanted = _composition(decoy_seq.str.replace_all(r"\([^)]*\)", ""), z)
+        composition = _composition(pl.Series(targets.seq, dtype=pl.String),
+                                   pl.Series(targets.prec_z).cast(pl.Int64).cast(pl.String))
+        candidates = np.flatnonzero(composition.is_in(wanted.unique()).to_numpy())
+    made = SpectrumLibraryStore.from_target_with_decoys(targets.take_entries(candidates), rules,
+                                                        tag=tag, tag_sites=tag_sites)
+    n = made.n_targets
+    made_prec = library_untag_prec(made, mass_tag, SILAC)
+    position = dict(zip(made_prec[n:].to_list(), range(n, len(made))))
+    found = [position.get(prec) for prec in decoy_prec.to_list()]
+    if None in found:
+        logger.warning(f"MBR library: {found.count(None)} of {len(found)} first-pass decoys could not be "
+                       f"made again from the library, and are left out")
+    keep = np.array([i for i, f in enumerate(found) if f is not None], dtype=np.intp)
+    if keep.size == 0:
+        return None
+    decoys = made.take_entries([found[i] for i in keep])
+    decoys.iRT = decoy_rts["rt"].to_numpy()[keep].astype(targets.iRT.dtype)
+    return decoys
 
 
 def _fit_rt_alignment(rt, reference_rt):
