@@ -944,7 +944,7 @@ def peptide_to_mod_array(peptide_str, mod_dict):
         else:
             i += 1
 
-    return mod_array.tolist() #TODO will a numpy array work for performance reasons?
+    return mod_array
 
 
 def extract_mod_names(mod_seq: str):
