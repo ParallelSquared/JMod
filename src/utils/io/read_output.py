@@ -12,7 +12,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
-import polars as pl # TODO Requires pyarrow
+import polars as pl
 import pandas as pd
 import numpy as np
 from typing import List, Tuple, Optional
