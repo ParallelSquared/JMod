@@ -22,7 +22,7 @@ from scipy import sparse
 
 # Import the functions we want to test
 from src.spectral_fitting import (
-    get_closest_ms1, get_scribe, get_residuals, max_matched_residual, get_manhattan_distance, hyperscore2, merge_spectrum_peaks, gof_stat, huber_nnls_irls,
+    get_closest_ms1, get_scribe, get_residuals, max_matched_residual, get_manhattan_distance, hyperscore2, gof_stat, huber_nnls_irls,
     _dia_prep_2d_jit, _match_mz_only, _match_mz_im, _create_entries_jit,
     _keep_passing, _resp_ent_angle_jit, plex_size,
 )
@@ -184,73 +184,6 @@ class TestHyperscore2:
         assert score >= 0
         assert num_b == 2
         assert num_y == 1
-
-class TestMergeSpectrumPeaks:
-    class DummySpec:
-        def __init__(self, mz, intens):
-            self.mz=mz
-            self.intens=intens
-    
-        def peak_list(self):
-            return(np.array([self.mz,self.intens]))
-    
-    def test_merge_spectrum_peaks(self):
-        dia_spec = self.DummySpec(
-            mz=np.array([100.0, 100.01]), 
-            intens=np.array([10.0, 20.0])
-            )
-            
-        mz_ppm = 1e-6
-        merge_spectrum_peaks(dia_spec, mz_ppm)
-        expected = np.array([
-            [100.0, 10.0],
-            [100.01, 20.0]
-            ])
-        output = np.array(dia_spec.peak_list(), dtype=np.float64).T
-        assert np.all(output == expected), f"Expected {expected}, got {output}"
-
-        dia_spec = self.DummySpec(
-            mz=np.array([100.000, 100.0001]),
-            intens=np.array([10.0, 20.0])
-            )
-        mz_ppm = 1e-6
-        merge_spectrum_peaks(dia_spec, mz_ppm)
-        expected = np.array([
-            [100.0, 30.0]
-            ])
-        output = np.array(dia_spec.peak_list(), dtype=np.float64).T
-        assert np.all(output == expected), f"Expected {expected}, got {output}"
-
-
-        dia_spec = self.DummySpec(
-            mz=np.array([100.000, 100.0001, 100.0002]),
-            intens=np.array([10.0, 20.0, 60.0])
-            )
-        mz_ppm = 1e-6
-        merge_spectrum_peaks(dia_spec, mz_ppm)
-        expected = np.array([[100.0, 30.0], [100.0001, 60.0]])
-        output = np.array(dia_spec.peak_list(), dtype=np.float64).T
-        assert np.all(output == expected), f"Expected {expected}, got {output}"
-
-        dia_spec = self.DummySpec(
-            mz=np.array([]),
-            intens=np.array([])
-            )
-        mz_ppm = 1e-6
-        merge_spectrum_peaks(dia_spec, mz_ppm)
-        expected = np.array([]).reshape(0, 2)
-        output = np.array(dia_spec.peak_list(), dtype=np.float64).T
-        assert np.all(output == expected), f"Expected {expected}, got {output}"
-
-        dia_spec = self.DummySpec(
-            mz=np.array([50.0, 60.0, 100.000, 100.0001, 200.0]),
-            intens=np.array([50, 60, 10.0, 20.0, 200])
-        )
-        mz_ppm = 1e-6
-        merge_spectrum_peaks(dia_spec, mz_ppm)
-        expected = np.array([[50.0, 50],[60.0, 60],[100.0, 30.0],[200.0, 200]])
-        output = np.array(dia_spec.peak_list(), dtype=np.float64).T
-        assert np.all(output == expected), f"Expected {expected}, got {output}"
 
 class TestGofStat:
     def test_gof_stat_basic(self):

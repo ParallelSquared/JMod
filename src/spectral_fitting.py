@@ -2994,7 +2994,6 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
     
     ###### Process dia spectrum
 
-    # TODO: merge_spectrum_peaks already pre-merges all spectra — this may be redundant
     # what are the first indices of peaks grouped by tolerance
     merged_coords_idxs = np.searchsorted(dia_spectrum[:,0]+mz_tol*dia_spectrum[:,0],dia_spectrum[:,0])
     
@@ -3725,14 +3724,3 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
 #         # output = [[non_zero_coeffs[i],spec_idx,lib_spec_ids[i][0],lib_spec_ids[i][1],prec_mz,prec_rt,*features[j]] for i,j in zip(range(len(non_zero_coeffs)),non_zero_coeffs_idxs)]
     
 #     return output
-
-
-def merge_spectrum_peaks(spec, mz_ppm):
-    # TODO: this duplicates the merge logic in fit_to_lib2 (line ~790) — consolidate?
-    dia_spectrum = np.array(spec.peak_list(), dtype=np.float64).T
-    merged_coords_idxs = np.searchsorted(dia_spectrum[:,0]+mz_ppm*dia_spectrum[:,0],dia_spectrum[:,0])
-    merged_coords = dia_spectrum[np.unique(merged_coords_idxs),0]
-    merged_intensities = np.bincount(merged_coords_idxs, weights=dia_spectrum[:, 1])
-    merged_intensities = merged_intensities[merged_intensities != 0]
-    spec.mz = merged_coords
-    spec.intens = merged_intensities
