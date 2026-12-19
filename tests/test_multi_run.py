@@ -487,10 +487,14 @@ class TestCombinedProteins:
         proteins = self._proteins(runs)
         assert proteins.select("protein_group", "run_idx", "channel").rows() == [
             ("KRAS", 1, 0), ("KRAS", 1, 4), ("KRAS", 2, 0), ("NRAS", 1, 0)]
-        assert proteins.columns == ["protein_group", "run_idx", "file_name", "channel", "silac_channel",
-                                    "Protein_Intensity", "N_Precursors_Global", "Protein_Qvalue",
+        assert proteins.columns == ["protein_group", "run_idx", "file_name", "silac_channel", "channel",
+                                    "Protein_MaxLFQ", "N_Precursors_Global", "Protein_Qvalue",
                                     "Protein_Global_Qvalue"]
-        assert proteins["Protein_Intensity"].is_nan().all()
+        # KRAS's AAA in three samples, area 1 each; NRAS in one sample only: no ratio, no value
+        maxlfq = dict(zip(proteins.select(pl.concat_str("protein_group", "run_idx", "channel",
+                                                        separator=" ")).to_series(), proteins["Protein_MaxLFQ"]))
+        assert maxlfq["KRAS 1 0"] == pytest.approx(1.0) and maxlfq["KRAS 2 0"] == pytest.approx(1.0)
+        assert np.isnan(maxlfq["NRAS 1 0"])
 
     def test_global_precursors_count_untagged_precursors_at_global_q(self, tmp_path):
         # Global q ((1 + decoys) / targets, monotonized): AAA, BBB and CCC

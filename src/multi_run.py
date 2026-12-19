@@ -29,6 +29,7 @@ from statsmodels.nonparametric.smoothers_lowess import lowess
 
 from src.fdr.fdr_protein import experiment_protein_fdr
 from src.fdr.model import target_decoy_qvalues
+from src.protein_quant import protein_quantities
 from src.utils.logger import logger
 from src.utils.parse_peptides import change_seq, tag_site_residues, untag_sequences
 from src.utils.errors import JModError
@@ -257,26 +258,32 @@ def combined_proteins(df, fdr_threshold):
     and channel with a run-level ID (Qvalue) of the group's, from
     collect_results' table *df*.
 
-    Protein_Intensity is NaN until protein quant.  N_Precursors_Global is the
-    group's untagged precursors (untag_prec) at Global_Qvalue <
-    *fdr_threshold*, the same on every row of the group.  The protein q-values
-    are *df*'s; Protein_Channel_Qvalue only with a decoy channel."""
+    Protein_MaxLFQ and Protein_Channel_MaxLFQ are the group's quantity in the
+    run and channel (protein_quant.protein_quantities): from its precursors
+    there, or only those also passing Channel_Qvalue; NaN where MaxLFQ gives
+    none.  N_Precursors_Global is the group's untagged precursors (untag_prec)
+    at Global_Qvalue < *fdr_threshold*, the same on every row of the group.
+    The protein q-values are *df*'s; Protein_Channel_Qvalue and
+    Protein_Channel_MaxLFQ only with a decoy channel."""
     available = df.columns
-    keys = ["protein_group", "run_idx", "file_name",
-            *(c for c in ("channel", "silac_channel", "time_channel") if c in available)]
+    channels = [c for c in _CHANNEL_COLUMNS if c in available]
+    keys = ["protein_group", "run_idx", "file_name", *channels]
     qvalues = [c for c in ("Protein_Qvalue", "Protein_Channel_Qvalue", "Protein_Global_Qvalue")
                if c in available]
     n_global = (df.filter(pl.col("Global_Qvalue") < fdr_threshold)
                 .group_by("protein_group")
                 .agg(pl.col("untag_prec").n_unique().cast(pl.UInt32).alias("N_Precursors_Global")))
+    quantities = protein_quantities(df, fdr_threshold, ["run_idx", *channels])
+    sample_keys = ["protein_group", "run_idx", *channels]
+    maxlfq = [c for c in quantities.columns if c not in sample_keys]
     return (
         df.filter(pl.col("protein_group").is_not_null())
         .group_by(keys)
         .agg(pl.col(qvalues).first())
         .join(n_global, on="protein_group", how="left")
-        .with_columns(pl.col("N_Precursors_Global").fill_null(0),
-                      pl.lit(float("nan"), dtype=pl.Float64).alias("Protein_Intensity"))
-        .select(*keys, "Protein_Intensity", "N_Precursors_Global", *qvalues)
+        .join(quantities, on=sample_keys, how="left", nulls_equal=True)
+        .with_columns(pl.col("N_Precursors_Global").fill_null(0), pl.col(maxlfq).fill_null(float("nan")))
+        .select(*keys, *maxlfq, "N_Precursors_Global", *qvalues)
         .sort(keys)
     )
 
