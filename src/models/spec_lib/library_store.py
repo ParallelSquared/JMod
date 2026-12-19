@@ -1119,6 +1119,17 @@ class SpectrumLibraryStore:
         cold pages are evicted for free and re-read from SSD, rather than
         cycling through the memory compressor. The store becomes read-only
         at the fragment level (set_spectrum etc. will fail on the maps)."""
+        # TODO: drop the second copy of the fragments.  Without --iso, after
+        # finalize frag_mz/frag_int/frag_keys_data (library-file order) and
+        # spectrum_mz/spectrum_int/frag_names_data (m/z order) hold the same
+        # values at the same offsets, so the library is held (or memory-mapped)
+        # twice.  Point the frag_* arrays at the spectrum_* ones instead.
+        # Blocker: hyperscore_b_y and longest_y (spectral_fitting.fit_to_lib,
+        # the first search) pair library[i]["frags"], in file order, with the
+        # matches, in m/z order, by position, so the change would alter
+        # hyperscore, b_counts, y_counts and longest_y_ions wherever a library
+        # entry's fragments are not m/z-sorted.  Check how many are, then fix
+        # those two functions first.
         if self.spectrum_perm is None:
             return self
         total = len(self.frag_mz)

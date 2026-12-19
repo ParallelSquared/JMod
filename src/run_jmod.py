@@ -995,7 +995,7 @@ def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bo
         spectrumLibrary = iso_f.iso_library_multi(spectrumLibrary,
                                                   tag=mass_tag,
                                                   n_iso=config.args.num_iso,
-                                                  n_workers=config.args.iso_workers)
+                                                  n_workers=config.args.threads)
     else:
         # Large libraries: back the six big fragment/spectrum arrays with
         # read-only memory maps so cold pages evict to SSD instead of
@@ -1299,8 +1299,8 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
 
     # Measured on the 9plex speed-test file: 4 threads is fastest (2.34x one
     # thread), 5 the same, more is slower -- the solver's own scaling, not
-    # Python, is the limit now.  With 3 it was 2.06x.  Capped at 10.
-    n_threads = min(10, os.cpu_count() or 1)
+    # Python, is the limit now.  With 3 it was 2.06x.
+    n_threads = max(1, int(config.args.threads))
     logger.info(f"Using {n_threads} threads for main search")
 
     # Precompute MS1 RT array once (shared across all threads, read-only)

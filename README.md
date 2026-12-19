@@ -207,7 +207,7 @@ Some commonly used search parameters are listed below. A more extensive list of 
   Spectrum library in DIANN output format (must be .tsv or .parquet)
 -t, --threads
   Number of threads to be used for the search
-  default = 10
+  default = the number of cores
 --ms1_ppm
   User provided MS1 ppm error tolerance.
 -p --ppm
@@ -219,9 +219,6 @@ Some commonly used search parameters are listed below. A more extensive list of 
 --num_iso
   Number of MS2 isotopes to consider if using them
   default = 2
---iso_workers
-  Number of threads used to generate isotopes.
-  default = 3
 -m --atleast_m
   Required number of fragments matched from top N fragments (N=10)
   default = 3
