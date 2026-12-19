@@ -21,9 +21,7 @@ import heapq
 
 import numpy as np
 import pandas as pd
-import polars as pl
 
-from src.fdr.fdr_channel import per_channel_qvalues
 from src.fdr.model import estimate_pep, target_decoy_qvalues
 from src.utils.errors import JModError
 from src.utils.logger import logger
@@ -255,16 +253,18 @@ def protein_channel_qvalues(ids):
     protein group (protein_group, the run's: assign_protein_groups) is in the
     row's channel.
 
-    Read off the ChannelScore the channel FDR put on *ids* (channel_qvalues):
-    every precursor-channel it scored has one, the decoy channel's too.  Each
-    (group, channel) is scored by the best ChannelScore of the group's
-    target precursors in that channel, and each real channel's groups are
-    ranked against the decoy channel's (per_channel_qvalues), as Channel_Qvalue
-    ranks precursors.  A false call is the group missing from the channel or
-    from the run: the decoy channel is the null for both.  So every group
-    scored is ranked, not only those passing the run's Protein_Qvalue: one that
-    is not in the run at all is a null in every channel, the decoy channel's
-    included, and the two sides stay balanced.
+    Scored as Protein_Qvalue is, on the ChannelScore the channel FDR put on
+    *ids* (channel_qvalues) in place of PredVal.  For each real channel, a PEP
+    (model.estimate_pep) is fitted on the ChannelScore of its precursors
+    against the decoy channel's, as Channel_Qvalue ranks them; a peptide
+    (untag_seq) is its precursors' lowest PEP in the channel, each group in the
+    channel and in the decoy channel is scored by 1 - prod(PEP) of its
+    peptides (ranked by -sum(log PEP)), and the channel's groups are ranked
+    against the decoy channel's.  A false call is the group missing from the
+    channel or from the run: the decoy channel is the null for both.  So every
+    group scored is ranked, not only those passing the run's Protein_Qvalue:
+    one that is not in the run at all is a null in every channel, the decoy
+    channel's included, and the two sides stay balanced.
 
     Returns one value per *ids* row, in its order and with its index: the
     q-value of its (group, channel), for the target rows; null for the
@@ -274,19 +274,29 @@ def protein_channel_qvalues(ids):
     nothing = pd.Series(np.nan, index=ids.index)
     if "ChannelScore" not in ids.columns or "protein_group" not in ids.columns:
         return nothing
-    keys = ["protein_group", "channel"]
     scored = ids.loc[~ids["is_decoy"].to_numpy(dtype=bool) & ids["protein_group"].notna() & ids["ChannelScore"].notna(),
-                     keys + ["is_decoy_channel", "ChannelScore"]]
-    best = (pl.from_pandas(scored)
-            .group_by(keys + ["is_decoy_channel"]).agg(pl.col("ChannelScore").max())
-            .sort(keys))               # group_by's order is arbitrary: sorted, so the output's is fixed
-    if best.height == 0:
+                     ["protein_group", "untag_seq", "channel", "is_decoy_channel", "ChannelScore"]]
+    in_decoy_channel = scored["is_decoy_channel"].to_numpy(dtype=bool)
+    channels = scored["channel"].to_numpy()
+    tables = []
+    for channel in np.unique(channels[~in_decoy_channel]):
+        rows = scored[(channels == channel) | in_decoy_channel]
+        null = rows["is_decoy_channel"].to_numpy(dtype=bool)
+        peptides = (rows.assign(pep=estimate_pep(rows["ChannelScore"].to_numpy(dtype=np.float64), null),
+                                null=null)
+                    .groupby(["null", "protein_group", "untag_seq"])["pep"].min())
+        with np.errstate(divide="ignore"):
+            scores = (-np.log(peptides)).groupby(["null", "protein_group"]).sum().rename("score").reset_index()
+        scores["Protein_Channel_Qvalue"] = target_decoy_qvalues(scores["score"].to_numpy(),
+                                                                scores["null"].to_numpy(dtype=bool))
+        tables.append(scores.loc[~scores["null"], ["protein_group", "Protein_Channel_Qvalue"]]
+                      .assign(channel=channel))
+    if not tables:
         return nothing
-    q = per_channel_qvalues(best["channel"].to_numpy(), best["ChannelScore"].to_numpy(),
-                            best["is_decoy_channel"].to_numpy().astype(bool))
-    table = best.select(keys).to_pandas().assign(Protein_Channel_Qvalue=q)
+    table = pd.concat(tables, ignore_index=True)
     table["channel"] = table["channel"].astype(ids["channel"].dtype)
+    keys = ["protein_group", "channel"]
     merged = ids[keys].merge(table, on=keys, how="left")    # left: the ids' rows, in their order
     q = merged["Protein_Channel_Qvalue"].to_numpy(dtype=float, copy=True)
-    q[ids["is_decoy"].to_numpy(dtype=bool)] = np.nan
+    q[ids["is_decoy"].to_numpy(dtype=bool) | ids["is_decoy_channel"].fillna(False).to_numpy(dtype=bool)] = np.nan
     return pd.Series(q, index=ids.index)

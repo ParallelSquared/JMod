@@ -55,16 +55,17 @@ def test_protein_fdr_ranks_by_the_plex_set_when_there_is_one():
 
 
 class TestProteinChannelQvalues:
-    """Whether a protein is in a channel: its best precursor in the channel,
-    each real channel ranked against the decoy channel, from the ChannelScore
-    the channel FDR put on the IDs."""
+    """Whether a protein is in a channel: 1 - prod(PEP) of its peptides in the
+    channel, the PEPs fitted on the ChannelScore the channel FDR put on the
+    IDs, each real channel against the decoy channel."""
 
     @staticmethod
     def _ids():
-        # P1 has two precursors in channel 0: its best, 0.9, counts.  Channel 20
+        # P1 has two peptides in channel 0, a at 0.2 and b at 0.9.  Channel 20
         # is the decoy channel; the library decoy and P3 were not scored
         return pd.DataFrame({
             "protein_group": ["P1", "P1", "P1", "P1", "P2", "P2", "P2", "P1", "P3"],
+            "untag_seq": ["a", "b", "a", "a", "c", "c", "c", "a", "d"],
             "channel": [0, 0, 4, 20, 0, 4, 20, 0, 0],
             "is_decoy_channel": [False, False, False, True, False, False, True, False, False],
             "is_decoy": [False, False, False, False, False, False, False, True, False],
@@ -74,12 +75,33 @@ class TestProteinChannelQvalues:
     def test_each_channel_against_the_decoy_channel(self):
         q = protein_channel_qvalues(self._ids())
         assert list(q.index) == list(range(10, 19))
-        # channel 0: P1 0.9 T, P2 0.8 T, then the decoy channel's 0.5, 0.3: 1/2 for both
-        # channel 4: P2 0.7 T, 0.5 D, 0.3 D, P1 0.1 T: 1/1, 2/1, 3/1, 3/2, the lowest from below
+        # channel 0: 0.9 T, 0.8 T, 0.5 D, 0.3 D, 0.2 T: decoy share 0 0 1 1 0,
+        # isotonic 0 0 2/3 2/3 2/3, PEP 0 0 1 1 1.  P1 (b at PEP 0) and P2 rank
+        # above both decoy-channel groups (PEP 1): (1 + 0) / 2 for both
         assert q.loc[[10, 11, 14]].tolist() == pytest.approx([0.5, 0.5, 0.5])
+        # channel 4: 0.7 T, 0.5 D, 0.3 D, 0.1 T: PEP 0 1 1 1.  P2 first, 1/1; P1
+        # ties both decoy-channel groups at PEP 1: (1 + 2) / 2
         assert q.loc[[12, 15]].tolist() == pytest.approx([1.5, 1.0])
         # the decoy channel, a library decoy (its target's protein name), a protein not scored
         assert q.loc[[13, 16, 17, 18]].isna().all()
+
+    def test_peptides_multiply(self):
+        # Two peptides each at PEP 1/2 in channel 0 make P1 1 - 1/4: above a
+        # decoy-channel group with one peptide at PEP 1/2, which the best
+        # peptide alone would tie
+        ids = pd.DataFrame({
+            "protein_group": ["P1", "P1", "P2", "P1", "P1", "P2"],
+            "untag_seq": ["a", "b", "c", "a", "b", "c"],
+            "channel": [0, 0, 0, 20, 20, 20],
+            "is_decoy_channel": [False, False, False, True, True, True],
+            "is_decoy": [False] * 6,
+            "ChannelScore": [0.5, 0.5, 0.9, 0.5, 0.1, 0.1]})
+        q = protein_channel_qvalues(ids)
+        # 0.9 T, 0.5 T T D, 0.1 D D: decoy share 0, 1/3, 1: PEP 0, 1/2, 1.
+        # P2 (PEP 0) and P1 (1/4) above decoy P1 (1/2), then decoy P2 (1):
+        # (1 + 0) / 2 for both (on its best peptide P1 would tie decoy P1: 1)
+        assert q.loc[[0, 1, 2]].tolist() == pytest.approx([0.5, 0.5, 0.5])
+        assert q.loc[[3, 4, 5]].isna().all()
 
     def test_nothing_fitted(self):
         ids = self._ids()
@@ -192,15 +214,17 @@ class TestProteinFdrOnGroups:
 
 
 def test_channel_qvalues_are_on_the_groups():
-    # Two strings in one group: the group's best ChannelScore in the channel counts
+    # Two strings in one group: both of the group's peptides in the channel count
     ids = pd.DataFrame({
         "protein_group": ["A", "A", "A", "B", "B"],
+        "untag_seq": ["a1", "a2", "a1", "b1", "b1"],
         "channel": [0, 0, 20, 0, 20],
         "is_decoy_channel": [False, False, True, False, True],
         "is_decoy": False,
         "ChannelScore": [0.2, 0.9, 0.5, 0.8, 0.3]})
     q = protein_channel_qvalues(ids)
-    # channel 0: A 0.9, B 0.8, then the decoy channel's 0.5, 0.3: 1/2 for both
+    # channel 0: 0.9 T, 0.8 T, 0.5 D, 0.3 D, 0.2 T: PEP 0 0 1 1 1.  A (a2 at PEP 0)
+    # and B above the decoy channel's A and B (PEP 1): (1 + 0) / 2 for both
     assert q.iloc[[0, 1, 3]].tolist() == pytest.approx([0.5, 0.5, 0.5])
     assert q.iloc[[2, 4]].isna().all()
 
