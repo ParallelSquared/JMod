@@ -22,8 +22,8 @@ from scipy import sparse
 
 # Import the functions we want to test
 from src.spectral_fitting import (
-    get_closest_ms1, get_scribe, get_residuals, max_matched_residual, get_manhattan_distance, hyperscore2, merge_spectrum_peaks, create_entries, gof_stat, huber_nnls_irls,
-    _dia_prep_2d_jit, _match_mz_only, _match_mz_im, _create_entries_direct_jit,
+    get_closest_ms1, get_scribe, get_residuals, max_matched_residual, get_manhattan_distance, hyperscore2, merge_spectrum_peaks, gof_stat, huber_nnls_irls,
+    _dia_prep_2d_jit, _match_mz_only, _match_mz_im, _create_entries_jit,
     _keep_passing, _resp_ent_angle_jit, plex_size,
 )
 from src.utils.frag_encoding import encode_frag_name
@@ -53,7 +53,7 @@ class TestDiaPrep2D:
         mob = np.array([0.90, 1.30, 0.90])
         bmz, bint, bmob = _dia_prep_2d_jit(mz, ints, mob, 20e-6, 0.05)
         spec_mz = np.array([200.0, 400.0]); spec_int = np.array([1.0, 1.0])
-        res = _create_entries_direct_jit(
+        res = _create_entries_jit(
             np.zeros(0), spec_mz, spec_int,
             np.array([0], dtype=np.int64), np.array([2], dtype=np.int32),
             np.array([0, 1], dtype=np.int32), np.array([0], dtype=np.int64),
@@ -77,7 +77,7 @@ class TestMainSearchMs1Error:
         # at IM 0.90, precursor m/z 500.
         mz = np.array([200.0, 400.0]); ints = np.array([900.0, 500.0]); mob = np.array([0.90, 0.90])
         bmz, bint, bmob = _dia_prep_2d_jit(mz, ints, mob, 20e-6, 0.05)
-        res = _create_entries_direct_jit(
+        res = _create_entries_jit(
             np.zeros(0), np.array([200.0, 400.0]), np.array([1.0, 1.0]),
             np.array([0], dtype=np.int64), np.array([2], dtype=np.int32),
             np.array([0, 1], dtype=np.int32), np.array([0], dtype=np.int64),
@@ -251,38 +251,6 @@ class TestMergeSpectrumPeaks:
         expected = np.array([[50.0, 50],[60.0, 60],[100.0, 30.0],[200.0, 200]])
         output = np.array(dia_spec.peak_list(), dtype=np.float64).T
         assert np.all(output == expected), f"Expected {expected}, got {output}"
-
-class TestCreateEntries:
-    def test_create_entries_minimal(self):
-        centroid_breaks = np.array([100, 200, 300])
-        candidate_peaks = [np.array([[100, 1.0], [200, 2.0]])]
-        mass_window_candidates = [np.array([100, 200])]
-        top_n_idxs = [np.array([0, 1])]
-        prec_mzs = np.array([100.0])
-        
-        class DummyMS1:
-            mz = np.array([100.0])
-        
-        ms1_spec = DummyMS1()
-        ms1_tol = 1.0
-        top_n = 1
-        atleast_m = 1
-
-        out = create_entries(
-            centroid_breaks,
-            candidate_peaks,
-            mass_window_candidates,
-            top_n,
-            atleast_m,
-            prec_mzs,
-            ms1_spec,
-            ms1_tol,
-            top_n_idxs=top_n_idxs
-        )
-
-        # check that it returns a tuple with the expected number of elements
-        assert isinstance(out, tuple)
-        assert len(out) == 15
 
 class TestGofStat:
     def test_gof_stat_basic(self):
@@ -568,7 +536,7 @@ class TestEntropyNormalizedAngle:
     def _run(lib_int, codes, dia):
         mz = np.array([200.0, 400.0]); ints = np.asarray(dia, float); mob = np.array([0.90, 0.90])
         bmz, bint, bmob = _dia_prep_2d_jit(mz, ints, mob, 20e-6, 0.05)
-        res = _create_entries_direct_jit(
+        res = _create_entries_jit(
             np.zeros(0), np.array([200.0, 400.0]), np.asarray(lib_int, float),
             np.array([0], dtype=np.int64), np.array([2], dtype=np.int32),
             np.array([0, 1], dtype=np.int32), np.array([0], dtype=np.int64),

@@ -1071,135 +1071,7 @@ def _assemble_coo_jit(
 
 
 @njit(nogil=True)
-def _create_entries_core_jit(
-    centroid_breaks, all_frag_mz, all_frag_int, frag_offsets,
-    all_top_n_local, top_n_offsets,
-    prec_mzs, ms1_mz, ms1_tol,
-    frac_lib_threshold, atleast_m, match_ms1):
-    """JIT core of create_entries: searchsorted + filtering + flat array construction.
-
-    Replaces ~200-400 GIL acquire/release cycles (from individual numpy calls) with
-    a single GIL-free JIT call. This is the key enabler for effective multithreading.
-
-    Args:
-        centroid_breaks: float64[] — sorted DIA bin edges
-        all_frag_mz: float64[] — all candidate fragment m/z, flattened
-        all_frag_int: float64[] — all candidate fragment intensities, flattened
-        frag_offsets: int32[n+1] — candidate i's frags at [offsets[i], offsets[i+1])
-        all_top_n_local: int32[] — top-N indices (local within each candidate)
-        top_n_offsets: int32[n+1] — candidate i's top-N at [offsets[i], offsets[i+1])
-        prec_mzs: float64[n] — precursor m/z per candidate
-        ms1_mz: float64[] — MS1 spectrum m/z (sorted)
-        ms1_tol: float64 — relative MS1 tolerance
-        frac_lib_threshold: float64 — minimum frac of lib intensity matched
-        atleast_m: int — minimum top-N fragments matched
-        match_ms1: bool — whether to require MS1 peak presence
-
-    Returns:
-        (passing, flat_rows, flat_cols, flat_vals, flat_offsets,
-         ms1_error_out, all_coords, all_norm_int)
-    """
-    n_cands = len(frag_offsets) - 1
-    total_frags = int(frag_offsets[n_cands])
-
-    # Step 1: Searchsorted — which DIA bin does each fragment land in?
-    # Odd coord = matched a DIA peak, even = unmatched
-    all_coords = np.empty(total_frags, dtype=np.int64)
-    for i in range(total_frags):
-        all_coords[i] = np.searchsorted(centroid_breaks, all_frag_mz[i])
-
-    # Step 2: Top-N match counting per candidate
-    top_n_matched = np.zeros(n_cands, dtype=np.int32)
-    for i in range(n_cands):
-        for k in range(int(top_n_offsets[i]), int(top_n_offsets[i + 1])):
-            global_idx = int(frag_offsets[i]) + int(all_top_n_local[k])
-            if global_idx < total_frags and all_coords[global_idx] % 2 == 1:
-                top_n_matched[i] += 1
-
-    # Step 3: Normalized intensities + fraction of lib intensity matched
-    all_norm_int = np.empty(total_frags, dtype=np.float64)
-    frac_matched_arr = np.zeros(n_cands, dtype=np.float64)
-    for i in range(n_cands):
-        s = int(frag_offsets[i])
-        e = int(frag_offsets[i + 1])
-        int_sum = 0.0
-        for k in range(s, e):
-            int_sum += all_frag_int[k]
-        inv_sum = 1.0 / int_sum if int_sum > 0.0 else 0.0
-        for k in range(s, e):
-            all_norm_int[k] = all_frag_int[k] * inv_sum
-            if all_coords[k] % 2 == 1:
-                frac_matched_arr[i] += all_norm_int[k]
-
-    # Step 4: MS1 closest-peak error (vectorized searchsorted per candidate)
-    n_ms1 = len(ms1_mz)
-    ms1_error = np.full(n_cands, np.nan)
-    if n_ms1 > 0:
-        for i in range(n_cands):
-            q = prec_mzs[i]
-            idx = np.searchsorted(ms1_mz, q)
-            left = max(0, idx - 1)
-            right = min(idx, n_ms1 - 1)
-            left_diff = (ms1_mz[left] - q) / q
-            right_diff = (ms1_mz[right] - q) / q
-            if abs(left_diff) <= abs(right_diff):
-                closest = left_diff
-            else:
-                closest = right_diff
-            if abs(closest) <= ms1_tol:
-                ms1_error[i] = closest
-
-    # Candidate filtering
-    n_passing = 0
-    passing = np.empty(n_cands, dtype=np.int32)
-    for i in range(n_cands):
-        ok = frac_matched_arr[i] > frac_lib_threshold and top_n_matched[i] > atleast_m
-        if match_ms1:
-            ok = ok and not np.isnan(ms1_error[i])
-        if ok:
-            passing[n_passing] = i
-            n_passing += 1
-    passing = passing[:n_passing]
-
-    # Step 5: Build flat output arrays for matched fragments of passing candidates
-    flat_offsets = np.zeros(n_passing + 1, dtype=np.int32)
-    for j in range(n_passing):
-        i = passing[j]
-        s = int(frag_offsets[i])
-        e = int(frag_offsets[i + 1])
-        count = 0
-        for k in range(s, e):
-            if all_coords[k] % 2 == 1:
-                count += 1
-        flat_offsets[j + 1] = flat_offsets[j] + count
-
-    total_matched = int(flat_offsets[n_passing])
-    flat_rows = np.empty(total_matched, dtype=np.int32)
-    flat_cols = np.empty(total_matched, dtype=np.int32)
-    flat_vals = np.empty(total_matched, dtype=np.float64)
-
-    for j in range(n_passing):
-        i = passing[j]
-        s = int(frag_offsets[i])
-        e = int(frag_offsets[i + 1])
-        pos = int(flat_offsets[j])
-        for k in range(s, e):
-            if all_coords[k] % 2 == 1:
-                flat_rows[pos] = np.int32((all_coords[k] + 1) // 2 - 1)
-                flat_cols[pos] = np.int32(j)
-                flat_vals[pos] = all_norm_int[k]
-                pos += 1
-
-    # MS1 error for passing candidates
-    ms1_error_out = np.empty(n_passing, dtype=np.float64)
-    for j in range(n_passing):
-        ms1_error_out[j] = ms1_error[passing[j]]
-
-    return passing, flat_rows, flat_cols, flat_vals, flat_offsets, ms1_error_out, all_coords, all_norm_int
-
-
-@njit(nogil=True)
-def _create_entries_direct_jit(
+def _create_entries_jit(
     centroid_breaks,
     spec_data_mz, spec_data_int, spec_offsets, spec_lengths,
     topn_data, topn_offsets, topn_lengths,
@@ -1208,12 +1080,11 @@ def _create_entries_direct_jit(
     frac_lib_threshold, atleast_m, match_ms1,
     bin_mz, bin_int, bin_mob, mz_tol, im_tol, has_im,
     frag_names_data, dia_int):
-    """Like _create_entries_core_jit but reads directly from library backing arrays.
+    """JIT core of create_entries: fragment matching + filtering + flat array construction.
 
-    Instead of pre-flattened fragment arrays, this takes the library's contiguous
-    spectrum_data (split into mz/int columns), spectrum_offsets, spectrum_lengths,
-    and a list of candidate indices into those arrays. Eliminates the Python-level
-    flattening that was the #1 GIL bottleneck.
+    Reads the library's contiguous spectrum_data (split into mz/int columns),
+    spectrum_offsets and spectrum_lengths in place, given a list of candidate
+    indices into those arrays, in a single GIL-free call.
 
     Args:
         centroid_breaks: float64[] — sorted DIA bin edges
@@ -1234,7 +1105,6 @@ def _create_entries_direct_jit(
         match_ms1:     bool — whether to require MS1 peak presence
 
     Returns:
-        Same as _create_entries_core_jit:
         (passing, flat_rows, flat_cols, flat_vals, flat_offsets,
          ms1_error_out, all_coords, all_norm_int, frag_offsets)
     """
@@ -1498,7 +1368,7 @@ def _resp_ent_angle_jit(passing, cand_idx, col_offset, coeffs,
                         peak_idx_lookup, y_pred, obs_rows):
     """Entropy-normalized spectral angle against the candidate's share of each peak.
 
-    As in _create_entries_direct_jit step 4b -- theta / sqrt(D1 - 1) over the
+    As in _create_entries_jit step 4b -- theta / sqrt(D1 - 1) over the
     candidate's monoisotopic library fragments, theta between sqrt(library) and
     sqrt(observed), unmatched fragments observed as 0 -- but each matched peak's
     observed intensity is first split by responsibility: the candidate's
@@ -1576,27 +1446,28 @@ def _keep_passing(keep, passing, flat_rows, flat_cols, flat_vals, flat_offsets, 
             *[a[kept] for a in per_passing])
 
 
-def create_entries_direct(centroid_breaks,
-                          spec_data_mz, spec_data_int,
-                          spec_offsets, spec_lengths,
-                          topn_data, topn_offsets, topn_lengths,
-                          candidate_indices,
-                          atleast_m,
-                          prec_mzs,
-                          ms1_spec,
-                          ms1_tol,
-                          bin_mz=None,
-                          bin_int=None,
-                          bin_mob=None,
-                          mz_tol=0.0,
-                          im_tol=0.0,
-                          has_im=False,
-                          frag_names_data=None,
-                          dia_int=None):
-    """Like create_entries but reads directly from library backing arrays.
+def create_entries(centroid_breaks,
+                   spec_data_mz, spec_data_int,
+                   spec_offsets, spec_lengths,
+                   topn_data, topn_offsets, topn_lengths,
+                   candidate_indices,
+                   atleast_m,
+                   prec_mzs,
+                   ms1_spec,
+                   ms1_tol,
+                   bin_mz=None,
+                   bin_int=None,
+                   bin_mob=None,
+                   mz_tol=0.0,
+                   im_tol=0.0,
+                   has_im=False,
+                   frag_names_data=None,
+                   dia_int=None):
+    """Match the candidates' library fragments to the DIA spectrum, filter the
+    candidates, and build the flat matrix entries of those that pass.
 
-    Eliminates Python-level flattening of candidate_peaks and top_n_idxs
-    by passing the library's contiguous storage into the JIT.
+    The library's contiguous storage goes into the JIT as is, without
+    flattening the candidates' fragments in Python.
 
     Args:
         centroid_breaks: float64[] — sorted DIA bin edges
@@ -1633,7 +1504,7 @@ def create_entries_direct(centroid_breaks,
 
     passing, flat_rows, flat_cols, flat_vals, flat_offsets, ms1_error_out, \
         all_coords, all_norm_int, frag_offsets, prec_im_out, ent_angle_out, topn_out, frac_out = \
-        _create_entries_direct_jit(
+        _create_entries_jit(
             np.ascontiguousarray(centroid_breaks, dtype=np.float64),
             spec_data_mz, spec_data_int,
             spec_offsets, spec_lengths,
@@ -2551,72 +2422,6 @@ def _batch_closest_peak_diff(query_mzs, ref_mzs, max_diff):
     return closest_diff
 
 
-# TODO: remove dead code — `create_entries` (and its `_create_entries_jit`) is
-# superseded by `create_entries_direct` and has no callers.
-def create_entries(centroid_breaks,
-                   candidate_peaks,
-                   mass_window_candidates,
-                   top_n,atleast_m,
-                   prec_mzs,
-                   ms1_spec,
-                   ms1_tol,
-                   spec_frags=None,
-                   top_n_idxs=None
-                   ):
-
-    n_cands = len(candidate_peaks)
-    if n_cands == 0:
-        return ([], [], [], [],
-                np.empty(0, np.int32), np.empty(0, np.int32), np.empty(0, np.float64),
-                np.zeros(1, np.int32), [], [],
-                np.array([], dtype=np.float64),
-                np.empty(0, np.int64), np.empty(0, np.float64),
-                np.zeros(1, np.int32), np.empty(0, np.int32))
-
-    # Flatten candidate spectra into contiguous arrays for JIT
-    stacked = np.concatenate(candidate_peaks)
-    all_frag_mz = np.ascontiguousarray(stacked[:, 0])
-    all_frag_int = np.ascontiguousarray(stacked[:, 1])
-    frag_lengths = np.array([M.shape[0] for M in candidate_peaks], dtype=np.int32)
-    frag_offsets = np.empty(n_cands + 1, dtype=np.int32)
-    frag_offsets[0] = 0
-    np.cumsum(frag_lengths, out=frag_offsets[1:])
-
-    # Flatten top-N indices (local positions within each candidate)
-    all_top_n_local = np.concatenate(top_n_idxs).astype(np.int32)
-    top_n_lengths = np.array([len(idxs) for idxs in top_n_idxs], dtype=np.int32)
-    top_n_offsets = np.empty(n_cands + 1, dtype=np.int32)
-    top_n_offsets[0] = 0
-    np.cumsum(top_n_lengths, out=top_n_offsets[1:])
-
-    # JIT core: searchsorted + filtering + flat array construction (nogil=True)
-    passing, flat_rows, flat_cols, flat_vals, flat_offsets, ms1_error_out, all_coords, all_norm_int = \
-        _create_entries_core_jit(
-            np.ascontiguousarray(centroid_breaks, dtype=np.float64),
-            all_frag_mz, all_frag_int, frag_offsets,
-            all_top_n_local, top_n_offsets,
-            np.ascontiguousarray(prec_mzs, dtype=np.float64),
-            np.ascontiguousarray(ms1_spec.mz, dtype=np.float64),
-            float(ms1_tol),
-            float(config.args.lib_frac), int(atleast_m),
-            bool(config.args.require_ms1))
-
-    # Reconstruct Python lists from JIT output
-    peaks_in_dia = passing.tolist()
-    pep_cand_loc = [all_coords[frag_offsets[i]:frag_offsets[i + 1]] for i in peaks_in_dia]
-    pep_cand_list = [candidate_peaks[i] for i in peaks_in_dia]
-    pep_cand = [mass_window_candidates[i] for i in peaks_in_dia]
-    norm_intensities = [all_norm_int[frag_offsets[i]:frag_offsets[i + 1]] for i in peaks_in_dia]
-    lib_peaks_matched = [pep_cand_loc[j] % 2 == 1 for j in range(len(peaks_in_dia))]
-
-    return (peaks_in_dia,
-            pep_cand,
-            pep_cand_loc,
-            pep_cand_list,
-            flat_rows, flat_cols, flat_vals, flat_offsets, norm_intensities, lib_peaks_matched, ms1_error_out,
-            all_coords, all_norm_int, frag_offsets, passing)
-
-
 #@profile
 class SpectrumHits(NamedTuple):
     """fit_to_lib2's output for one spectrum, as columns: one row per library
@@ -2874,7 +2679,7 @@ def fit_to_lib2(dia_spec,
     # the library
     ref_passing, ref_flat_rows, ref_flat_cols, ref_flat_vals, ref_flat_offsets, ref_ms1_error, \
         ref_all_coords, ref_all_norm_int, ref_frag_offsets, ref_prec_im, ref_cand_idx, \
-        ref_ent_angle, ref_topn, ref_frac = create_entries_direct(
+        ref_ent_angle, ref_topn, ref_frac = create_entries(
             candidate_indices=window_idxs, prec_mzs=rt_mz[:,1][window_idxs],
             **_lib_arrays, **_match_args)
 
@@ -2883,7 +2688,7 @@ def fit_to_lib2(dia_spec,
         decoy_mz = rt_mz[:,1][decoy_window_idxs]
         decoy_passing, decoy_flat_rows, decoy_flat_cols, decoy_flat_vals, decoy_flat_offsets, decoy_ms1_error, \
             dec_all_coords, dec_all_norm_int, dec_frag_offsets, dec_prec_im, dec_cand_idx, \
-            dec_ent_angle, dec_topn, dec_frac = create_entries_direct(
+            dec_ent_angle, dec_topn, dec_frac = create_entries(
                 candidate_indices=decoy_window_idxs, prec_mzs=decoy_mz,
                 **_lib_arrays, **_match_args)
 
@@ -3014,7 +2819,7 @@ def fit_to_lib2(dia_spec,
                             0,
                             decoy_col_offset,
                             unique_lookup_dia=unique_lookup_dia)
-    # 29th column: entropy-normalized spectral angle (_create_entries_direct_jit);
+    # 29th column: entropy-normalized spectral angle (_create_entries_jit);
     # 30th: the same against each peak's responsibility-split intensity
     features = np.column_stack((features, ref_ent_angle, ref_resp_angle))
 
