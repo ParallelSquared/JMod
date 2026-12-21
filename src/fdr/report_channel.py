@@ -32,8 +32,8 @@ def _by_channel(features, column):
 
 def _styles(groups):
     """The real channels in the channel colours and line styles
-    (figures.channel_colors, as in the experiment's plots, and
-    figures.channel_linestyles: dashed once the colours start again), the decoy
+    (figures.channel_colors, and figures.channel_linestyles: dashed once the
+    colours start again), the decoy
     channel a dashed black line, so "the real channels together, the decoy
     apart" reads without the legend."""
     n_real = sum(not decoy for _, decoy, _, _ in groups)

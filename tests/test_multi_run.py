@@ -1,15 +1,14 @@
 import os
 from unittest.mock import patch
 
-import numpy as np
 import polars as pl
 import pytest
 
 from src.mass_tags import available_tags
 from src.models.spec_lib.library_store import SpectrumLibraryStore
-from src.multi_run import (_PRECURSOR_LEVEL, _PROTEIN_LEVEL, _Units, _id_panels, collect_results, combine_runs,
-                           mbr_library_rts, mbr_targets, plot_intensity_per_run, plot_lost_to_global_q,
-                           plot_run_correlation, precursors_per_protein, precursors_per_run, proteins_per_run)
+from src.multi_run import (EXPERIMENT_REPORT, _PRECURSOR_LEVEL, _PROTEIN_LEVEL, _ExperimentReport, _Units,
+                           _detect_protease, _missed_cleavages, _run_labels, collect_results, combine_runs,
+                           mbr_library_rts, mbr_targets, precursors_per_run)
 from tests.models.spec_lib.test_spec_lib import _entry
 
 
@@ -59,7 +58,7 @@ class TestGlobalQvalue:
         runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.1, 0.001)]),
                 2: _write_run(tmp_path, "b", [("AAA", False, 0.9, 0.001)])}
         _, precursors, _ = collect_results(runs, target_decoy_ratio=1.0, fdr_threshold=0.01)
-        assert precursors.select("MaxScore", "BestRun").row(0) == (pytest.approx(0.9), 2)
+        assert precursors["MaxScore"].to_list() == [pytest.approx(0.9)]
 
     @pytest.mark.parametrize("rows", [
         [("AAA", False, 0.9, 0.001), ("DDD", True, 0.9, 0.5)],
@@ -102,7 +101,7 @@ class TestPrecursorsPerRun:
                            "plex_Area": [8.0, 4.0, 2.0], "Qvalue": [0.001] * 3,
                            "Channel_Qvalue": [0.5, 0.001, 0.001], "Global_Qvalue": [0.001] * 3})
         units = _Units(df, [1, 2])
-        assert units.labels == ["1·0", "1·4", "2·0", "2·4"]
+        assert units.channel_labels == ["Channel 0", "Channel 4"]
         rows = precursors_per_run(df, units, fdr_threshold=0.01).sort("unit")
         assert rows.select("unit", "log2_area", "qvalue_pass").rows() == [
             (0, 3.0, False), (1, 2.0, True), (3, 1.0, True)]
@@ -118,6 +117,11 @@ class TestPrecursorsPerRun:
         assert [lvl.label for lvl in units.id_levels(_PRECURSOR_LEVEL)] == ["Global_Qvalue", "Qvalue"]
         assert precursors_per_run(df, units, fdr_threshold=0.01)["qvalue_pass"].all()
 
+    def test_time_channels_name_both_channels(self):
+        df = pl.DataFrame({"run_idx": [1, 1], "time_channel": [1, 2], "channel": [0, 4]})
+        # The channel pairs the experiment has, each named by both its channels
+        assert _Units(df, [1]).channel_labels == ["Time channel 1, Channel 0", "Time channel 2, Channel 4"]
+
     def test_label_free_is_qvalue_and_global_qvalue(self):
         df = pl.DataFrame({"run_idx": [1, 2], "channel": [0, 0], "untag_prec": ["AAA_2"] * 2,
                            "plex_Area": [8.0, 4.0], "Qvalue": [0.001] * 2, "Global_Qvalue": [0.001] * 2})
@@ -125,83 +129,50 @@ class TestPrecursorsPerRun:
             "Global_Qvalue", "Qvalue"]
 
 
-class TestProteinsLostToGlobalQ:
-    def test_columns_are_stacked_by_precursor_count(self):
-        # P1: 1 precursor, in both runs.  P2: 5 precursors, in run 1.  Both fail
-        # the global protein q-value; P3 passes it and is not counted
-        rows = ([(1, "P1", "A_2"), (2, "P1", "A_2")] + [(1, "P2", f"B{i}_2") for i in range(5)]
-                + [(1, "P3", "C_2")])
-        run_idx, protein, untag_prec = zip(*rows)
-        df = pl.DataFrame({"run_idx": run_idx, "channel": [0] * len(rows), "protein": protein,
-                           "untag_prec": untag_prec, "Qvalue": [0.001] * len(rows),
-                           "Protein_Qvalue": [0.001] * len(rows),
-                           "Protein_Global_Qvalue": [0.5 if p != "P3" else 0.001 for p in protein]})
-        units = _Units(df, [1, 2])
-        with patch("src.multi_run.save_figure") as save:
-            plot_lost_to_global_q(proteins_per_run(df, units, 0.01), _PROTEIN_LEVEL, units, 0.01, "out",
-                                  precursors_per_protein(df, 0.01))
-        ax = save.call_args.args[1].axes[0]
-        # One stack per precursor count, each over the columns for 1 and 2 runs
-        assert [[bar.get_height() for bar in stack] for stack in ax.containers] == [
-            [0, 1], [0, 0], [0, 0], [1, 0]]
-        assert "2 of 3" in ax.get_title()
-        assert "Protein_Global_Qvalue < 0.01" in ax.get_title()
-        assert "Protein_Qvalue < 0.01" in ax.get_xlabel()
+class TestRunLabels:
+    def test_the_start_and_end_every_run_shares_are_left_off(self):
+        assert _run_labels(["2026-12-16_9plex_B1_DIA", "2026-12-16_9plex_B12_DIA"]) == ["B1", "B12"]
 
-    def test_units_are_counted_at_the_plex_set_level_not_the_channel_fdr(self):
-        # AAA is a run-level ID in both channels of run 1, but fails the channel FDR in one:
-        # it counts in both, as the run-level ID it is
-        df = pl.DataFrame({"run_idx": [1, 1], "channel": [0, 4], "untag_prec": ["AAA_2"] * 2,
-                           "plex_Area": [8.0, 4.0], "Qvalue": [0.001] * 2,
-                           "Channel_Qvalue": [0.001, 0.5], "Global_Qvalue": [0.5] * 2})
-        units = _Units(df, [1])
-        with patch("src.multi_run.save_figure") as save:
-            plot_lost_to_global_q(precursors_per_run(df, units, 0.01), _PRECURSOR_LEVEL, units, 0.01, "out")
-        ax = save.call_args.args[1].axes[0]
-        assert [bar.get_height() for bar in ax.containers[0]] == [0, 1]
-        assert "Qvalue < 0.01" in ax.get_xlabel()
+    def test_a_shared_start_is_cut_only_at_a_word(self):
+        # B1 and B12 share "B1", but not as a word of its own
+        assert _run_labels(["run_B1", "run_B12"]) == ["B1", "B12"]
+
+    def test_a_long_label_keeps_its_start_and_end(self):
+        labels = _run_labels(["2026-11-01_AstralZoom_B1_DIA_10vw", "2026-11-02_AstralClassic_B2_DIA_20vw"])
+        assert labels == ["01_Astral…1_DIA_10vw", "02_Astral…2_DIA_20vw"]
+
+    def test_labels_the_cut_leaves_alike_become_the_runs_numbers(self):
+        names = ["Q" * 30 + "A" + "Z" * 30, "Q" * 30 + "B" + "Z" * 30]
+        assert _run_labels(names) == ["1", "2"]
+
+    def test_one_run_keeps_its_name(self):
+        assert _run_labels(["2026-12-16_B1"]) == ["2026-12-16_B1"]
 
 
-def _two_run_ids(**columns):
-    """Two runs of channels 0 and 4, each with 12 run-level precursor IDs, plus *columns*."""
-    rows = [(run, ch, f"P{p}_2") for run in (1, 2) for ch in (0, 4) for p in range(12)]
-    run_idx, channel, untag_prec = zip(*rows)
-    return pl.DataFrame({"run_idx": run_idx, "channel": channel, "untag_prec": untag_prec,
-                         "plex_Area": np.linspace(1e5, 1e6, len(rows)), "Qvalue": [0.001] * len(rows),
-                         "Global_Qvalue": [0.001] * len(rows),
-                         **{name: values(rows) for name, values in columns.items()}})
+class TestDetectProtease:
+    def test_peptides_ending_in_k_or_r_are_trypsins(self):
+        # A protein's C-terminal peptide ends where no protease cut
+        assert _detect_protease(["PEPTIDEK", "ELVISR", "LIVESK", "AAAAR", "PEPC"]) == "Trypsin"
+
+    def test_peptides_ending_only_in_k_are_lys_cs(self):
+        assert _detect_protease(["PEPTIDEK", "ELVISK", "LIVESK", "AAAAK"]) == "Lys-C"
+
+    def test_an_n_terminal_cutter_is_told_by_the_first_residue(self):
+        assert _detect_protease(["DPEPTIDE", "DELVIS", "DLIVES"]) == "Asp-N"
+
+    def test_none_when_no_protease_fits(self):
+        assert _detect_protease(["PEPTIDEA", "ELVISL", "LIVESK"]) is None
+        assert _detect_protease([]) is None
 
 
-def _panel_titles_of(plot, df):
-    units = _Units(df, [1, 2])
-    with patch("src.multi_run.save_figure") as save:
-        plot(precursors_per_run(df, units, 0.01), units, 0.01, "out")
-    return [ax.get_title() for ax in save.call_args.args[1].axes if ax.get_title()]
+class TestMissedCleavages:
+    @pytest.mark.parametrize("peptide, missed", [("PEPTIDEK", 0), ("PEPKTIDER", 1), ("AKRK", 2),
+                                                 ("PEPKPTIDER", 0)])   # trypsin does not cut before P
+    def test_trypsin(self, peptide, missed):
+        assert _missed_cleavages(peptide, "Trypsin") == missed
 
-
-class TestIntensityPlotsSayWhichIds:
-    @pytest.mark.parametrize("plot", [plot_intensity_per_run, plot_run_correlation])
-    def test_without_a_channel_fdr_one_panel_of_the_run_level_ids(self, plot):
-        assert _panel_titles_of(plot, _two_run_ids()) == ["precursors at Qvalue < 0.01"]
-
-    @pytest.mark.parametrize("plot", [plot_intensity_per_run, plot_run_correlation])
-    def test_with_a_channel_fdr_a_second_panel_of_those_passing_it(self, plot):
-        df = _two_run_ids(Channel_Qvalue=lambda rows: [0.001] * len(rows))
-        assert _panel_titles_of(plot, df) == ["precursors at Qvalue < 0.01",
-                                              "precursors at Channel_Qvalue < 0.01"]
-
-    def test_the_channel_panel_keeps_only_the_precursors_passing_their_channel_fdr(self):
-        # run 1's channel 0 fails its channel FDR throughout
-        df = _two_run_ids(Channel_Qvalue=lambda rows: [0.5 if (run, ch) == (1, 0) else 0.001
-                                                       for run, ch, _ in rows])
-        units = _Units(df, [1, 2])
-        (_, run_level), (_, channel_level) = _id_panels(precursors_per_run(df, units, 0.01), units, 0.01)
-        assert sorted(run_level["unit"].unique().to_list()) == [0, 1, 2, 3]
-        assert sorted(channel_level["unit"].unique().to_list()) == [1, 2, 3]
-
-    def test_a_channel_fdr_nothing_passes_leaves_its_correlation_panel_blank(self):
-        df = _two_run_ids(Channel_Qvalue=lambda rows: [0.5] * len(rows))
-        assert len(_panel_titles_of(plot_run_correlation, df)) == 2
+    def test_an_n_terminal_cutter_skips_the_first_residue(self):
+        assert _missed_cleavages("DPEDTIE", "Asp-N") == 1
 
 
 def _first_pass_ids(rows):
@@ -287,48 +258,77 @@ class TestGroupedResults:
         grouped, _, _ = collect_results({1: with_it}, target_decoy_ratio=1.0, fdr_threshold=0.01)
         assert grouped["Channel_Qvalue"].to_list() == [pytest.approx(0.004)]
 
-    def test_table_beside_every_plot_in_its_folder(self, tmp_path):
+    def test_the_report_beside_the_table(self, tmp_path):
         rows = [("AAA", False, 0.9, 0.001), ("DDD", True, 0.1, 0.9)]
         runs = {i: _write_run(tmp_path, name, rows) for i, name in enumerate("abc", start=1)}
-        experiment_dir = tmp_path / "experiment"
-        experiment_dir.mkdir()
-        combine_runs(runs, str(experiment_dir), target_decoy_ratio=1.0, fdr_threshold=0.01)
-        assert sorted(p.name for p in (experiment_dir / "experiment_results").iterdir()) == [
-            "01_precursors_per_run.png", "02_proteins_per_run.png", "03_precursor_data_completeness.png",
-            "04_protein_data_completeness.png", "05_intensity_per_run.png", "06_run_correlation.png",
-            "07_precursors_lost_to_global_q.png", "08_proteins_lost_to_global_q.png",
-            "run_index.txt"]
-        assert (experiment_dir / "combined_filtered_IDs.parquet").is_file()
+        experiment_dir = _combined(tmp_path, runs)
+        # No experiment_results folder; no QC report either, as these runs have no report pages
+        assert sorted(p.name for p in experiment_dir.iterdir()) == ["combined_filtered_IDs.parquet",
+                                                                    EXPERIMENT_REPORT]
+        # IDs, intensity, completeness, the runs
+        assert _pages(experiment_dir / EXPERIMENT_REPORT) == 4
 
     def test_channels_make_one_run_comparable(self, tmp_path):
         rows = [("AAA", False, 0.9, 0.001), ("AAA", False, 0.8, 0.001), ("DDD", True, 0.1, 0.9)]
         runs = {1: _write_run(tmp_path, "a", rows, channels=[0, 4, 0])}
-        experiment_dir = tmp_path / "experiment"
-        experiment_dir.mkdir()
-        combine_runs(runs, str(experiment_dir), target_decoy_ratio=1.0, fdr_threshold=0.01)
-        # One run of two channels is two (run, channel) units, enough to compare
-        names = {p.name for p in (experiment_dir / "experiment_results").iterdir()}
-        assert {"00_channel_colors.png", "03_precursor_data_completeness.png"} <= names
+        # One run of two channels is two (run, channel) units, enough for the completeness page
+        assert _pages(_combined(tmp_path, runs) / EXPERIMENT_REPORT) == 4
 
-    def test_single_run_gets_only_the_per_run_plots(self, tmp_path):
+    def test_a_single_run_has_no_completeness_page(self, tmp_path):
         runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001), ("DDD", True, 0.1, 0.9)])}
-        experiment_dir = tmp_path / "experiment"
-        experiment_dir.mkdir()
-        combine_runs(runs, str(experiment_dir), target_decoy_ratio=1.0, fdr_threshold=0.01)
-        assert sorted(p.name for p in (experiment_dir / "experiment_results").iterdir()) == [
-            "01_precursors_per_run.png", "02_proteins_per_run.png", "05_intensity_per_run.png",
-            "run_index.txt"]
+        # IDs, intensity, the runs
+        assert _pages(_combined(tmp_path, runs) / EXPERIMENT_REPORT) == 3
 
     def test_earlier_results_are_kept(self, tmp_path):
         runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001)])}
         experiment_dir = tmp_path / "experiment"
-        (experiment_dir / "experiment_results").mkdir(parents=True)
+        experiment_dir.mkdir()
+        (experiment_dir / EXPERIMENT_REPORT).write_text("earlier experiment")
         (experiment_dir / "combined_filtered_IDs.parquet").write_text("earlier experiment")
         combine_runs(runs, str(experiment_dir), target_decoy_ratio=1.0, fdr_threshold=0.01)
         assert (experiment_dir / "combined_filtered_IDs.parquet").read_text() == "earlier experiment"
+        assert (experiment_dir / EXPERIMENT_REPORT).read_text() == "earlier experiment"
         # Both datestamped
         assert len(list(experiment_dir.glob("combined_filtered_IDs_*.parquet"))) == 1
-        assert len(list(experiment_dir.glob("experiment_results_*"))) == 1
+        assert len(list(experiment_dir.glob("experiment_report_*.pdf"))) == 1
+
+
+def _combined(tmp_path, runs):
+    """The experiment folder combine_runs wrote *runs* into."""
+    experiment_dir = tmp_path / "experiment"
+    experiment_dir.mkdir()
+    combine_runs(runs, str(experiment_dir), target_decoy_ratio=1.0, fdr_threshold=0.01)
+    return experiment_dir
+
+
+def _pages(pdf):
+    from pypdf import PdfReader
+    return len(PdfReader(pdf).pages)
+
+
+class TestExperimentReport:
+    def test_tryptic_peptides_get_a_missed_cleavage_page(self, tmp_path):
+        # Trypsin's: every peptide ends in K or R; PEPKTIDEK misses a cut, PEPKPTIDER's KP is not one
+        rows = [(seq, False, 0.9, 0.001) for seq in ("PEPKTIDEK", "PEPKPTIDER", "ELVISR", "LIVESK")]
+        runs = {1: _write_run(tmp_path, "a", rows)}
+        ids, _, _ = collect_results(runs, target_decoy_ratio=1.0, fdr_threshold=0.01)
+        report = _ExperimentReport(ids, [1], 0.01)
+        assert report.protease == "Trypsin"
+        assert report._missed_share(report.precursors, "run_idx").tolist() == [25.0]
+        # IDs, intensity, missed cleavages (no completeness with one unit), the runs
+        assert _pages(_combined(tmp_path, runs) / EXPERIMENT_REPORT) == 4
+
+    def test_a_run_with_no_ids_is_named_by_its_number(self, tmp_path):
+        runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001)])}
+        ids, _, _ = collect_results(runs, target_decoy_ratio=1.0, fdr_threshold=0.01)
+        assert _ExperimentReport(ids, [1, 2], 0.01).names == ["a", "run 2"]
+
+    def test_a_report_that_fails_leaves_the_combining_done(self, tmp_path):
+        runs = {1: _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001)])}
+        with patch("src.multi_run._ExperimentReport", side_effect=RuntimeError("drawing failed")):
+            experiment_dir = _combined(tmp_path, runs)
+        # The table is written, and neither the report nor a part of it is left
+        assert sorted(p.name for p in experiment_dir.iterdir()) == ["combined_filtered_IDs.parquet"]
 
 
 class TestDecoyChannel:

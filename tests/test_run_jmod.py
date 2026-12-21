@@ -405,7 +405,7 @@ class TestMakeLibrary:
         assert (finished.dir / "mbr_library").is_dir()
 
     def test_an_older_experiment_is_combined_first_from_its_runs(self, finished):
-        # No JMod_config.json and no experiment_results: the settings are a run's,
+        # No JMod_config.json and no experiment report: the settings are a run's,
         # the runs go by name, and the ratio is the library's from params.txt
         run_jmod.run_make_library(str(finished.dir))
         (run_folders, experiment_dir, ratio, _), = finished.combined

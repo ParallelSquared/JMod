@@ -278,9 +278,9 @@ def run_inspect_library(lib_file):
 
 def run_combine_results(experiment_dir):
     """--combine_results: combine an experiment's finished runs again, without
-    searching anything or reading the library: combined_filtered_IDs.parquet
-    and experiment_results/ (combine_runs), each datestamped beside any
-    earlier ones.
+    searching anything or reading the library: combined_filtered_IDs.parquet,
+    experiment_report.pdf and experiment_qc_report.pdf (combine_runs), each
+    datestamped beside any earlier ones.
 
     The runs are found and the library's target/decoy ratio read as for
     --make_library.  The log is a JMod_log.log in *experiment_dir*,
@@ -458,7 +458,7 @@ def _start_experiment_log():
     """Create the experiment folder, open the log there, and record the configuration.
 
     Everything the experiment makes goes in one folder: the log, the
-    configuration, the runs' results folders, experiment_results/ and, as
+    configuration, the runs' results folders, the experiment's reports and, as
     needed, first_pass/, mbr_library/ and a memory-mapped library.  Where, from
     the output folder (-o, or the GUI's), or the first data file's folder when
     there is none: see experiment_folder.  Returns it.

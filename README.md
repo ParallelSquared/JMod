@@ -379,7 +379,8 @@ uv run python path/to/run_jmod.py --inspect_library path/to/library.parquet --ta
 JMod produces multiple output files. Each search writes them to a folder determined by -o or 'Output Folder' in the GUI, with one results folder per searched file. Below is a brief description of the main outputs alongside an example directory structure. A more comprehensive description of each output file can be found [here.](/Help/outputs.pdf)
 
 - ```combined_filtered_IDs.parquet```: IDs from all searched files filtered at 1% FDR, with global q-values
-- ```experiment_results/```: Plots comparing the searched files
+- ```experiment_report.pdf```: Figures comparing the searched files: IDs, intensity and missed cleavages per run, and data completeness
+- ```experiment_qc_report.pdf```: Every searched run's QC page
 - ```JMod_config.json```: Configuration file for this current search
 - ```JMod_log.log```: Log of the search
 - ```filtered_IDs.parquet```: IDs filtered at 1% FDR with select columns
@@ -521,8 +522,8 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
 ├── combined_filtered_IDs.parquet
 ├── JMod_config.json
 ├── JMod_log.log
-├── experiment_results/
-│   └── [experiment_plots].png
+├── experiment_report.pdf
+├── experiment_qc_report.pdf
 └── [file]_results/
     ├── filtered_IDs.parquet
     ├── filtered_precursors.parquet

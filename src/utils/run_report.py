@@ -153,7 +153,7 @@ def _write_page(run_folder, out, finished=True):
                 placed.append(path)
         top += row_h + GAP
 
-    with _pdf_pages()(out) as pdf:
+    with pdf_pages()(out) as pdf:
         pdf.savefig(fig)
     return placed
 
@@ -228,7 +228,7 @@ def _pngs(folder):
     return found
 
 
-def _pdf_pages():
+def pdf_pages():
     """matplotlib's PdfPages, its module imported without lxml.
 
     The PDF backend imports fontTools.subset, which imports lxml if it can, and

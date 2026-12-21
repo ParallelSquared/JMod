@@ -42,7 +42,7 @@ def _find_run_folders(output_dir):
 
     Found by name -- <data file>_results, with a datestamp when the name was
     taken, and a run_failed_ prefix if the run failed -- since the output
-    folder also holds the experiment's own folders, such as experiment_results/.
+    folder also holds the experiment's own, such as first_pass/ and mbr_library/.
     """
     stem = os.path.splitext(os.path.basename(TEST_MZML))[0]
     pattern = re.compile(rf"(run_failed_)?{re.escape(stem)}_results(_\d{{4}}(_\d\d){{5}})?")
@@ -221,10 +221,12 @@ class TestJModIntegration:
                 f"filtered_IDs contains {decoy_seqs} sequences starting with 'Decoy_'"
 
     def test_experiment_results_combine_the_run(self, pipeline_results):
-        """The experiment's combined table holds this one run's IDs."""
+        """The experiment's combined table holds this one run's IDs, and its report is beside it."""
+        from src.multi_run import EXPERIMENT_REPORT
         combined_path = os.path.join(pipeline_results['output_dir'], 'combined_filtered_IDs.parquet')
         assert os.path.isfile(combined_path), "combined_filtered_IDs.parquet not found"
-        assert os.path.isdir(os.path.join(pipeline_results['output_dir'], 'experiment_results'))
+        assert os.path.isfile(os.path.join(pipeline_results['output_dir'], EXPERIMENT_REPORT))
+        assert not os.path.exists(os.path.join(pipeline_results['output_dir'], 'experiment_results'))
         combined = pd.read_parquet(combined_path)
         assert len(combined) > 0, "The combined table is empty"
         assert set(combined['run_idx']) == {1}
@@ -414,6 +416,8 @@ class TestMBRIntegration:
         assert n_ids[0] == n_ids[1], f"IDs differ between the two final runs of the same file: {n_ids}"
 
     def test_each_pass_has_its_experiment_report(self, mbr_pipeline_results):
+        from src.multi_run import EXPERIMENT_REPORT as FIGURES
         from src.utils.run_report import EXPERIMENT_REPORT
         for folder in (mbr_pipeline_results['first_pass_dir'], mbr_pipeline_results['output_dir']):
             assert os.path.isfile(os.path.join(folder, EXPERIMENT_REPORT)), folder
+            assert os.path.isfile(os.path.join(folder, FIGURES)), folder

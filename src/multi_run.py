@@ -19,6 +19,7 @@ from typing import NamedTuple
 import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.figure import Figure
 from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 import numpy as np
@@ -31,9 +32,9 @@ from src.utils.logger import logger
 from src.utils.parse_peptides import untag_sequences
 from src.utils.errors import JModError
 from src.utils.figures import (BLUE, BLUE_RAMP, DARK_BLUE, GRID_COLOR, LIGHT_BLUE, MUTED_COLOR, ORANGE,
-                               SURFACE_COLOR, TEXT_COLOR, channel_colors, save_figure)
+                               SURFACE_COLOR, TEXT_COLOR, save_figure)
 from src.utils.misc_functions import datestamped
-from src.utils.run_report import write_experiment_report
+from src.utils.run_report import pdf_pages, write_experiment_report as write_experiment_qc_report
 
 # The first pass's IDs that go into the match-between-runs library are those
 # with their run-level q-value, Qvalue, below the FDR threshold.  Global_Qvalue
@@ -44,25 +45,17 @@ _MIN_SHARED_FOR_ALIGNMENT = 20
 
 
 class _Level(NamedTuple):
-    """What the global q-value plots of one level (precursor or protein) are
-    about.  Its q-values are named in the labels by their columns."""
+    """What the experiment report's figures of one level (precursor or
+    protein) are about.  Its q-values are named in the labels by their columns."""
     key: str             # the column the global q-value is computed per
     noun: str            # e.g. "precursor", in the labels
     global_q: str        # its global q-value
     channel_q: str       # its channel FDR's q-value
     run_q: str           # its run-level q-value
-    ids_file: str        # plot_ids_per_run's file
-    lost_file: str       # plot_lost_to_global_q's file
-    best_run_file: str   # plot_best_score_run's file
-    completeness_file: str  # plot_data_completeness's file
 
 
-_PRECURSOR_LEVEL = _Level("untag_prec", "precursor", "Global_Qvalue", "Channel_Qvalue", "Qvalue",
-                          "01_precursors_per_run.png", "07_precursors_lost_to_global_q.png",
-                          "11_precursor_best_score_run.png", "03_precursor_data_completeness.png")
-_PROTEIN_LEVEL = _Level("protein", "protein", "Protein_Global_Qvalue", "Protein_Channel_Qvalue", "Protein_Qvalue",
-                        "02_proteins_per_run.png", "08_proteins_lost_to_global_q.png",
-                        "12_protein_best_score_run.png", "04_protein_data_completeness.png")
+_PRECURSOR_LEVEL = _Level("untag_prec", "precursor", "Global_Qvalue", "Channel_Qvalue", "Qvalue")
+_PROTEIN_LEVEL = _Level("protein", "protein", "Protein_Global_Qvalue", "Protein_Channel_Qvalue", "Protein_Qvalue")
 
 # The columns that can tell an ID's channel apart within a run, and their names
 # in the plots, outermost first: within a run, time channels group channels.
@@ -71,12 +64,15 @@ _CHANNEL_COLUMNS = {"time_channel": "time channel", "silac_channel": "SILAC chan
 
 
 class _IdLevel(NamedTuple):
-    """One q-value an ID can pass in a (run, channel), for the ID and
-    completeness plots."""
+    """One q-value an ID can pass in a (run, channel), for the data
+    completeness figure."""
     column: str          # the per-run table's column saying whether the ID passes; None: every ID does
     label: str           # in the legends: the q-value's column (_Units.id_levels)
     shade: str           # its shade of the channel's colour: "dark", "full" or "light"
 
+
+# The q-value levels' shades of blue, the palette's own steps
+_BLUE_SHADES = {"dark": DARK_BLUE, "full": BLUE, "light": LIGHT_BLUE}
 
 # From the strictest, as (column, shade).  The run-level IDs pass their
 # run-level q-value (Qvalue; Protein_Qvalue); the
@@ -85,76 +81,30 @@ class _IdLevel(NamedTuple):
 # runs have one
 _ID_LEVELS = [("qvalue_pass", "dark"), ("retained", "full"), (None, "light")]
 
-# The proteins' plot_lost_to_global_q stacks each column by 1, 2, 3 and this
-# many or more precursors, light to dark
-_PRECURSOR_STACK_COLORS = [BLUE_RAMP[1], BLUE_RAMP[2], BLUE_RAMP[4], BLUE_RAMP[6]]
-
 
 def combine_runs(completed_run_folders, experiment_dir, target_decoy_ratio, fdr_threshold):
-    """Combine the completed runs into one table, and plot it.
+    """Combine the completed runs into one table, and report on it.
 
     *completed_run_folders* maps each completed run's index to its results
     folder.  Writes combined_filtered_IDs.parquet in *experiment_dir*: every
     run's IDs that pass the run-level FDR, with a global q-value per untagged
     precursor and per protein.  Nothing is filtered on the global q-values;
-    that is left to the user.  The plots and run_index.txt go in an
-    experiment_results folder beside it; those that compare runs only when
-    there are enough runs to compare.  Then the experiment's QC report,
-    experiment_qc_report.pdf beside them: every run's search QC page
+    that is left to the user.  Beside it the experiment's report,
+    EXPERIMENT_REPORT (write_experiment_report), and its QC report,
+    experiment_qc_report.pdf: every run's search QC page
     (run_report.write_experiment_report).  Each is datestamped if its name is
     taken.  Returns the combined table.
     """
     logger.info("")
     logger.info(f"Combining the results of {len(completed_run_folders)} run(s)")
-    df, untag_prec_global_qs, protein_global_qs = collect_results(completed_run_folders, target_decoy_ratio,
-                                                                  fdr_threshold)
+    df, _, _ = collect_results(completed_run_folders, target_decoy_ratio, fdr_threshold)
 
     combined_path = datestamped(os.path.join(experiment_dir, "combined_filtered_IDs.parquet"))
     df.write_parquet(combined_path)
     logger.info(f"Combined IDs written to {os.path.abspath(combined_path)}")
-    results_dir = datestamped(os.path.join(experiment_dir, "experiment_results"))
-    os.makedirs(results_dir)
-    write_run_index(df, completed_run_folders, results_dir)
-
-    # Each run's channels (mass tag, SILAC or time channels) are plotted apart
-    units = _Units(df, sorted(completed_run_folders))
-    precursors = precursors_per_run(df, units, fdr_threshold)
-    proteins = proteins_per_run(df, units, fdr_threshold)
-    # Made in the order of their numbers: identifications, completeness,
-    # quantity, then the global q-values' diagnostics, precursors before
-    # proteins.  Those that compare units are made only when there are enough
-    # of them.  The channels' colours have a key of their own
-    if units.columns:
-        plot_channel_colors(units, results_dir)
-    plot_ids_per_run(precursors, _PRECURSOR_LEVEL, units, fdr_threshold, results_dir)
-    plot_ids_per_run(proteins, _PROTEIN_LEVEL, units, fdr_threshold, results_dir)
-    if units.n_units >= 2:
-        plot_data_completeness(precursors, _PRECURSOR_LEVEL, units, fdr_threshold, results_dir)
-        plot_data_completeness(proteins, _PROTEIN_LEVEL, units, fdr_threshold, results_dir)
-    plot_intensity_per_run(precursors, units, fdr_threshold, results_dir)
-    if units.n_units >= 3:
-        plot_run_correlation(precursors, units, fdr_threshold, results_dir)
-    if units.n_units >= 2:
-        plot_lost_to_global_q(precursors, _PRECURSOR_LEVEL, units, fdr_threshold, results_dir)
-        plot_lost_to_global_q(proteins, _PROTEIN_LEVEL, units, fdr_threshold, results_dir,
-                              precursors_per_protein(df, fdr_threshold))
-    # Not made for now (10-12): summed intensity, and which run the best scores came from
-    # plot_summed_intensity_per_run(precursors, units, results_dir)
-    # if units.n_units >= 2:
-    #     plot_best_score_run(untag_prec_global_qs, _PRECURSOR_LEVEL, units, results_dir)
-    #     plot_best_score_run(protein_global_qs, _PROTEIN_LEVEL, units, results_dir)
-    write_experiment_report(experiment_dir, completed_run_folders)
+    write_experiment_report(df, sorted(completed_run_folders), experiment_dir, fdr_threshold)
+    write_experiment_qc_report(experiment_dir, completed_run_folders)
     return df
-
-
-def write_run_index(df, completed_run_folders, results_dir):
-    """run_index.txt: each run's index in the plots and tables (run_idx), its
-    data file and its results folder, tab-separated."""
-    data_files = dict(df.group_by("run_idx").agg(pl.col("file_name").first()).iter_rows())
-    with open(os.path.join(results_dir, "run_index.txt"), "w") as f:
-        f.write("run_idx\tdata_file\tresults_folder\n")
-        for run_idx in sorted(completed_run_folders):
-            f.write(f"{run_idx}\t{data_files.get(run_idx, '')}\t{completed_run_folders[run_idx]}\n")
 
 
 def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold):
@@ -233,30 +183,13 @@ def global_qvalues(df, key, target_decoy_ratio, qvalue_name):
     Each key's target and decoy are ranked by their best score across runs,
     channels and SILAC channels (and a protein's precursors), PredVal, and targets and
     decoys are counted as the per-run q-value does.  Returns one row per key and
-    is_decoy with its best score, the run it came from (BestRun) and that run's
-    channel (Best_channel and so on, one per channel column), the number of runs
-    and of (run, channel) units it was scored in, and the q-value, named
+    is_decoy with its best score (MaxScore) and the q-value, named
     *qvalue_name*: JMod's estimator (model.target_decoy_qvalues), with
     tied scores ranked targets first, then by *key*, so the order never depends
     on the runs' row order.
     """
-    channel_columns = [c for c in _CHANNEL_COLUMNS if c in df.collect_schema().names()]
-    score = "PredVal"
-    # Ties go to the earliest run, then the lowest channel
-    best_first = [score, "run_idx", *channel_columns]
-    descending = [True] + [False] * (1 + len(channel_columns))
-    scores = (
-        # A decoy shares its target's protein name, so they are told apart by is_decoy
-        df.group_by(key, "is_decoy")
-        .agg(
-            pl.col(score).max().alias("MaxScore"),
-            pl.col("run_idx").sort_by(best_first, descending=descending).first().alias("BestRun"),
-            *(pl.col(c).sort_by(best_first, descending=descending).first().alias(f"Best_{c}")
-              for c in channel_columns),
-            pl.col("run_idx").n_unique().alias("n_scored_runs"),
-            pl.struct("run_idx", *channel_columns).n_unique().alias("n_scored_units"),
-        )
-    )
+    # A decoy shares its target's protein name, so they are told apart by is_decoy
+    scores = df.group_by(key, "is_decoy").agg(pl.col("PredVal").max().alias("MaxScore"))
 
     # group_by's order is arbitrary: fixed first, as the estimator's ties keep the row order
     scores = scores.sort("is_decoy", key).collect()
@@ -319,26 +252,14 @@ def proteins_per_run(df, units, fdr_threshold):
     )
 
 
-def precursors_per_protein(df, fdr_threshold):
-    """Each protein at the run-level protein q-value in some run, with how many
-    untagged precursors identify it (``n_precursors``): those that are run-level
-    IDs (Qvalue) in some run."""
-    return (
-        df.filter(pl.col("Protein_Qvalue") < fdr_threshold)
-        .group_by("protein")
-        .agg(pl.col("untag_prec").filter(pl.col("Qvalue") < fdr_threshold)
-             .n_unique().alias("n_precursors"))
-    )
-
-
 class _Units:
-    """The (run, channel) units the plots show, in order: each run's channels.
+    """The (run, channel) units the experiment report shows, in order: each
+    run's channels.
 
     The channel columns are those that vary in the experiment (time channel,
     SILAC channel, mass tag channel), outermost first.  With none, as
     label-free, a unit is a run.  Every run is given every channel, so one with
-    no IDs in a channel still shows it, empty.  Each unit's colour follows its
-    innermost channel.
+    no IDs in a channel still shows it, empty.
     """
 
     def __init__(self, df, run_idxs):
@@ -354,23 +275,16 @@ class _Units:
         # e.g. "channel", and "(run, channel) pairs" for the axis labels
         self.channel_name = ", ".join(_CHANNEL_COLUMNS[c] for c in self.columns)
         self.plural = f"(run, {self.channel_name}) pairs" if self.columns else "runs"
-        self.axis_name = ", ".join(["Run", *(_CHANNEL_COLUMNS[c].capitalize() for c in self.columns)])
-        self.labels = [self._label(row) for row in self.frame.select("run_idx", *self.columns).rows()]
+        # Each channel's name in the figures, e.g. "Channel 4", or "Time channel 1, Channel 4"
+        self.channel_labels = [", ".join(f"{_first_upper(_CHANNEL_COLUMNS[c])} {self._value(v)}"
+                                         for c, v in zip(self.columns, channel)) for channel in self.channels]
         # Whether the runs have a channel FDR's q-value
         self.has_channel_q = _channel_q(df) is not None
 
-        # The colour of each channel of a run, by its innermost channel
-        innermost = sorted({ch[-1] for ch in self.channels}) if self.columns else [None]
-        self.inner_colors = dict(zip(innermost, channel_colors(len(innermost))))
-        self.channel_colors = [self.inner_colors[ch[-1] if ch else None] for ch in self.channels]
-        self.colors = self.channel_colors * len(run_idxs)
-
-    def index(self, table, run_column="run_idx", channel_columns=None):
-        """*table* with each row's unit index (``unit``), matched on its run and
-        channel columns (by default named as in the IDs)."""
-        on = [run_column, *(channel_columns or self.columns)]
+    def index(self, table):
+        """*table* with each row's unit index (``unit``), matched on its run and channel columns."""
         keys = self.frame.select("unit", "run_idx", *self.columns)
-        return table.join(keys, left_on=on, right_on=["run_idx", *self.columns], how="inner")
+        return table.join(keys, on=["run_idx", *self.columns], how="inner")
 
     def counts(self, table, column=None):
         """Per unit, in order: *table*'s rows, or its rows where *column* is true."""
@@ -386,21 +300,14 @@ class _Units:
         return [_IdLevel(column, labels[column], shade) for column, shade in _ID_LEVELS
                 if column != "qvalue_pass" or self.has_channel_q]
 
-    def channel_legend_handles(self):
-        """A legend entry per innermost channel colour, when there are channels."""
-        if not self.columns:
-            return []
-        name = _CHANNEL_COLUMNS[self.columns[-1]].capitalize()
-        return [Patch(facecolor=color, label=f"{name} {self._value(value)}")
-                for value, color in self.inner_colors.items()]
-
-    def _label(self, row):
-        # e.g. "3", or "3·8" for run 3's channel 8
-        return "·".join(self._value(v) for v in row)
-
     @staticmethod
     def _value(v):
         return f"{v:g}" if isinstance(v, float) else str(v)
+
+
+def _first_upper(text):
+    # "SILAC channel" stays as it is, "time channel" becomes "Time channel"
+    return text[:1].upper() + text[1:]
 
 
 def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None):
@@ -521,290 +428,359 @@ def _unit_name(unit, unit_columns):
     return ", ".join(parts)
 
 
-def plot_ids_per_run(per_run, level, units, fdr_threshold, results_dir):
-    """Columns, grouped by run: each (run, channel)'s precursors (or proteins,
-    per *level*) at each q-value level (units.id_levels).
+# ---------------------------------------------------------------- the experiment report
 
-    Each level's count is its own column from zero, drawn largest first, so
-    every level's top is at its count and the smaller ones sit in front: the
-    run-level IDs (their plex set's q-value) at the top, and below them the
-    channel FDR's q-value and the global q-value, in whichever order their
-    counts fall.  *per_run* is precursors_per_run's (proteins_per_run's) table.
+EXPERIMENT_REPORT = "experiment_report.pdf"
+# Its pages: landscape US letter, two figures to a page
+_REPORT_PAGE = (11, 8.5)
+_REPORT_STYLE = {"font.size": 8, "axes.titlesize": 11, "axes.titlecolor": TEXT_COLOR,
+                 "axes.labelcolor": MUTED_COLOR, "xtick.color": MUTED_COLOR, "ytick.color": MUTED_COLOR}
+# The heat strips: a sequential blue, and peach, a light orange apart from the
+# blues, for a (run, channel) with no IDs
+_STRIP_CMAP = LinearSegmentedColormap.from_list("blues", BLUE_RAMP)
+_NO_IDS_COLOR = matplotlib.colors.to_hex(0.4 * np.array(matplotlib.colors.to_rgb(ORANGE)) + 0.6)
+_STRIP_CMAP.set_bad(_NO_IDS_COLOR)
+# Up to this many runs every run is named on the run axis; past it about this many, evenly spread
+_MAX_RUN_LABELS = 40
+# A run's name on the axis is cut to this many characters, keeping its start and end
+_MAX_RUN_LABEL = 20
+# The runs page: runs down a column, and at most this many columns to a page
+_RUNS_PER_COLUMN, _MAX_RUN_COLUMNS = 45, 3
+
+
+# Common proteases, to tell from a sample's peptides which digested it: the
+# residues each cuts at, on which side of them ("C": after, "N": before), and
+# the residues after a site that block the cut (trypsin's P)
+_PROTEASES = {
+    "Trypsin": ("KR", "C", "P"),
+    "Lys-C": ("K", "C", ""),
+    "Arg-C": ("R", "C", "P"),
+    "Glu-C": ("E", "C", ""),
+    "Chymotrypsin": ("FWY", "C", "P"),
+    "Asp-N": ("D", "N", ""),
+    "Lys-N": ("K", "N", ""),
+}
+# A protease is taken only when at least this share of the peptides end where it cuts
+_MIN_PROTEASE_END_SHARE = 0.8
+
+
+def _detect_protease(peptides):
+    """The protease (a _PROTEASES key) where most of *peptides* (stripped
+    sequences) end, or None when none fits at least _MIN_PROTEASE_END_SHARE of
+    them: a digest's peptides end where it cut, protein termini aside.  Of
+    those fitting about as well as the best (within 2 points), the one cutting
+    at the fewest residues: peptides ending only in K are Lys-C's, not trypsin's.
     """
-    levels = units.id_levels(level)
-    counts = np.array([units.counts(per_run, lvl.column) for lvl in levels])  # level x unit
-
-    noun = level.noun.capitalize()
-    fig, ax = plt.subplots(figsize=(_figure_width(units.n_units), 4))
-    x, width = _unit_positions(fig, units)
-    # Largest first at every unit: rank r draws each unit's r-th largest level
-    order = np.argsort(-counts, axis=0, kind="stable")
-    for rank in range(len(levels)):
-        at_rank = order[rank]
-        ax.bar(x, counts[at_rank, np.arange(units.n_units)], width=width,
-               color=[_shade(units.colors[u], levels[i].shade) for u, i in enumerate(at_rank)],
-               # A thin surface-coloured edge keeps the levels and neighbouring columns apart
-               edgecolor=SURFACE_COLOR, linewidth=0.8)
-    if not units.columns:
-        _label_columns(ax, x, counts.max(axis=0), "{:,}")
-    _style_axes(ax, units.run_idxs)
-    _unit_axis(ax, units, x)
-    ax.yaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.set_ylabel(f"{noun}s", color=MUTED_COLOR)
-    ax.set_title(f"{noun}s Per Run", loc="center", color=TEXT_COLOR)
-    # The levels' shades, shown in the channels' first colour
-    level_handles = [Patch(facecolor=_shade(units.channel_colors[0], lvl.shade), edgecolor=SURFACE_COLOR,
-                           linewidth=0.8, label=f"{lvl.label} < {fdr_threshold:g}") for lvl in levels]
-    _legend(ax, below=True, handles=level_handles)
-    save_figure(os.path.join(results_dir, level.ids_file), fig)
+    peptides = [p for p in peptides if p]
+    if not peptides:
+        return None
+    shares = {name: sum((p[-1] if side == "C" else p[0]) in residues for p in peptides) / len(peptides)
+              for name, (residues, side, _) in _PROTEASES.items()}
+    best = max(shares.values())
+    if best < _MIN_PROTEASE_END_SHARE:
+        return None
+    return min((name for name, share in shares.items() if share >= best - 0.02),
+               key=lambda name: len(_PROTEASES[name][0]))
 
 
-def plot_summed_intensity_per_run(precursors, units, results_dir):
-    """Columns, grouped by run: log2 of each (run, channel)'s summed plex_Area
-    over its run-level IDs."""
-    summed = dict(precursors.group_by("unit").agg(pl.col("area").sum()).iter_rows())
-    log2_summed = np.array([math.log2(summed[u]) if summed.get(u, 0) > 0 else 0
-                            for u in range(units.n_units)])
-
-    fig, ax = plt.subplots(figsize=(_figure_width(units.n_units), 4))
-    x, width = _unit_positions(fig, units)
-    ax.bar(x, log2_summed, width=width, color=units.colors, edgecolor=SURFACE_COLOR, linewidth=0.8)
-    _label_columns(ax, x, log2_summed, "{:.1f}", vertical=bool(units.columns))
-    _style_axes(ax, units.run_idxs)
-    _unit_axis(ax, units, x)
-    if log2_summed.max() > 0:
-        ax.set_ylim(top=log2_summed.max() * 1.1)  # room above the column labels
-    ax.set_ylabel("log2 sum plex_Area", color=MUTED_COLOR)
-    ax.set_title("Summed intensity per run", loc="center", color=TEXT_COLOR)
-    save_figure(os.path.join(results_dir, "10_summed_intensity_per_run.png"), fig)
+def _missed_cleavages(peptide, protease):
+    """How many sites *protease* (a _PROTEASES key) cuts at inside *peptide* (a
+    stripped sequence), not at its ends: its missed cleavages."""
+    residues, side, blocked = _PROTEASES[protease]
+    if side == "C":
+        return sum(peptide[i] in residues and peptide[i + 1] not in blocked for i in range(len(peptide) - 1))
+    return sum(peptide[i] in residues for i in range(1, len(peptide)))
 
 
-def _id_panels(precursors, units, fdr_threshold):
-    """The precursors the intensity and correlation plots show, a panel each,
-    as (which IDs, precursors_per_run's rows): the run-level IDs, and beside
-    them, when the runs have a channel FDR, those that pass it."""
-    panels = [(f"precursors at {_PRECURSOR_LEVEL.run_q} < {fdr_threshold:g}", precursors)]
-    if units.has_channel_q:
-        panels.append((f"precursors at {_PRECURSOR_LEVEL.channel_q} < {fdr_threshold:g}",
-                       precursors.filter(pl.col("qvalue_pass"))))
-    return panels
+def write_experiment_report(df, run_idxs, experiment_dir, fdr_threshold):
+    """The experiment's figures, <experiment_dir>/EXPERIMENT_REPORT
+    (datestamped if one is there already), from the combined IDs *df* of the
+    runs *run_idxs*.
 
-
-def _panel_titles(fig, axes, title, panels):
-    """*title* over the figure, and over each panel which IDs it shows."""
-    fig.suptitle(title, color=TEXT_COLOR)
-    for ax, (ids_label, _) in zip(axes, panels):
-        ax.set_title(ids_label, loc="center", fontsize=9, color=MUTED_COLOR)
-
-
-def plot_intensity_per_run(precursors, units, fdr_threshold, results_dir):
-    """Box plots, grouped by run: the distribution of log2 plex_Area in each
-    (run, channel), over its run-level IDs, and with a channel FDR, in a panel
-    beside them on the same scale, over those passing it (_id_panels).
-
-    Units on the same intensity scale have their medians level.  Whiskers reach
-    1.5 x IQR; points beyond them are not drawn, so 90 runs stay readable.
+    Two figures to a landscape page: the precursors and proteins each run
+    identifies; each run's intensity; its missed cleavages, when the protease
+    can be told from the peptides; the data completeness; then the runs, listed
+    in order.  The per-run figures have the runs along x, by name
+    (_run_labels), so they read the same at 1 run or 200.  With channels (mass
+    tag, SILAC or time channels) the run-level value is a line above a heat
+    strip of the channels, a row each, so a channel low in every run shows as a
+    pale row and a bad run as a pale column.  Returns its path, or None (a
+    warning) when it could not be written: the experiment goes on without it.
     """
-    panels = _id_panels(precursors, units, fdr_threshold)
-    fig, axes = plt.subplots(1, len(panels), sharey=True, squeeze=False,
-                             figsize=(len(panels) * _figure_width(units.n_units), 4))
-    axes = axes[0]
-    x, width = _unit_positions(fig, units, n_panels=len(panels))
-    for ax, (_, ids) in zip(axes, panels):
-        by_unit = dict(ids.filter(pl.col("log2_area").is_not_null())
-                       .group_by("unit").agg(pl.col("log2_area")).iter_rows())
-        data = [np.asarray(by_unit.get(u, [np.nan])) for u in range(units.n_units)]
-        boxes = ax.boxplot(data, positions=x, widths=width * 0.9,
-                           showfliers=False, patch_artist=True, manage_ticks=False,
-                           medianprops=dict(linewidth=1.5))
-        # Each box in its channel's colour: a light fill, the colour's edge, a dark median
-        for u, color in enumerate(units.colors):
-            boxes["boxes"][u].set(facecolor=_shade(color, "light"), edgecolor=color)
-            for part in ("whiskers", "caps"):
-                for line in boxes[part][2 * u:2 * u + 2]:
-                    line.set_color(color)
-            boxes["medians"][u].set_color(_shade(color, "dark"))
-        _style_axes(ax, units.run_idxs, zero_baseline=False)
-        _unit_axis(ax, units, x)
-    axes[0].set_ylabel("log2 plex_Area", color=MUTED_COLOR)
-    _panel_titles(fig, axes, "Intensity per run", panels)
-    save_figure(os.path.join(results_dir, "05_intensity_per_run.png"), fig)
+    out = datestamped(os.path.join(experiment_dir, EXPERIMENT_REPORT))
+    part = out + ".part"
+    try:
+        with matplotlib.rc_context(_REPORT_STYLE):
+            report = _ExperimentReport(df, run_idxs, fdr_threshold)
+            with pdf_pages()(part) as pdf:
+                for page in report.pages():
+                    pdf.savefig(page)
+        os.replace(part, out)
+    except Exception as error:
+        logger.warning(f"Could not write the experiment report {out} ({type(error).__name__}: {error})")
+        if os.path.exists(part):
+            os.remove(part)
+        return None
+    return out
 
 
-def plot_lost_to_global_q(per_run, level, units, fdr_threshold, results_dir, n_precursors=None):
-    """Columns: the precursors (or proteins, per *level*) the global q-value
-    removes, by the number of (run, channel) units they are run-level IDs in
-    (Qvalue; Protein_Qvalue).  With *n_precursors*
-    (precursors_per_protein's table), each column is stacked by the proteins'
-    precursors: 1, 2, 3, 4+.  *per_run* is precursors_per_run's
-    (proteins_per_run's) table, of run-level IDs only.
-    """
-    per_key = (
-        per_run.group_by(level.key)
-        .agg(pl.col("unit").n_unique().alias("n_units"), pl.col("retained").first())
-    )
-    lost = per_key.filter(~pl.col("retained"))
-    if n_precursors is None:
-        stacks = [(None, lost, BLUE)]
-    else:
-        lost = lost.join(n_precursors, on=level.key, how="left")
-        n_stacks = len(_PRECURSOR_STACK_COLORS)
-        stack = pl.col("n_precursors").clip(upper_bound=n_stacks)
-        stacks = [(f"{n}+ precursors" if n == n_stacks else f"{n} precursor{'s' if n > 1 else ''}",
-                   lost.filter(stack == n), color)
-                  for n, color in enumerate(_PRECURSOR_STACK_COLORS, start=1)]
-
-    x = np.arange(1, units.n_units + 1)
-    fig, ax = plt.subplots(figsize=(_figure_width(units.n_units), 4))
-    counts = np.zeros(len(x), dtype=int)
-    for label, part, color in stacks:
-        by_n_units = dict(part.group_by("n_units").len().iter_rows())
-        stack_counts = np.array([by_n_units.get(n, 0) for n in x])
-        ax.bar(x, stack_counts, bottom=counts, width=_bar_width(fig, units.n_units), color=color,
-               edgecolor=SURFACE_COLOR, linewidth=0.8, label=label)
-        counts += stack_counts
-    _label_columns(ax, x, counts, "{:,}")
-    if n_precursors is not None:
-        _legend(ax, below=True)
-    _style_axes(ax, x)
-    ax.yaxis.set_major_locator(MaxNLocator(integer=True))
-    if not counts.any():
-        ax.set_ylim(0, 1)
-        ax.text(0.5, 0.5, "None", transform=ax.transAxes, ha="center", va="center", color=MUTED_COLOR)
-    ax.set_xlabel(f"Number of {units.plural.title()} with {level.run_q} < {fdr_threshold:g}",
-                  color=MUTED_COLOR)
-    ax.set_ylabel(f"{level.noun.capitalize()}s", color=MUTED_COLOR)
-    ax.set_title(f"{level.noun.capitalize()}s failing {level.global_q} < {fdr_threshold:g}: "
-                 f"{lost.height:,} of {per_key.height:,}",
-                 loc="center", color=TEXT_COLOR)
-    save_figure(os.path.join(results_dir, level.lost_file), fig)
+def _run_labels(names):
+    """The runs' names on the axes: *names* without the start and end they all
+    share (cut at a _, -, . or space, so a label starts and ends on a word),
+    each cut to _MAX_RUN_LABEL characters around a "…", keeping its start and
+    end.  The runs' numbers instead where that leaves two alike."""
+    labels = list(names)
+    if len(names) > 1:
+        seps = "_-. "
+        prefix = os.path.commonprefix(names)
+        start = max(prefix.rfind(c) for c in seps) + 1
+        suffix = os.path.commonprefix([n[start:][::-1] for n in names])
+        end = max(suffix.rfind(c) for c in seps) + 1
+        trimmed = [n[start:len(n) - end] for n in names]
+        if all(trimmed):
+            labels = trimmed
+    head = (_MAX_RUN_LABEL - 1) // 2
+    tail = _MAX_RUN_LABEL - 1 - head
+    labels = [label if len(label) <= _MAX_RUN_LABEL else f"{label[:head]}…{label[-tail:]}" for label in labels]
+    if len(set(labels)) < len(labels):
+        labels = [str(i) for i in range(1, len(names) + 1)]
+    return labels
 
 
-def plot_best_score_run(global_qs, level, units, results_dir):
-    """Which (run, channel) each precursor's (or protein's, per *level*) best
-    score, the one the global q-value uses, came from: one panel for targets,
-    one for decoys.  *global_qs* is global_qvalues' table.
-
-    Only those scored in every (run, channel) are counted, so each has the same
-    chance to hold the best score: if none scores higher than the others, each
-    holds about an even share.
-    """
-    in_every_unit = units.index(global_qs.filter(pl.col("n_scored_units") == units.n_units),
-                                run_column="BestRun", channel_columns=[f"Best_{c}" for c in units.columns])
-    even_share = 100 / units.n_units
-
-    fig, axes = plt.subplots(2, 1, sharex=True, figsize=(_figure_width(units.n_units), 6))
-    x, width = _unit_positions(fig, units)
-    for ax, is_decoy, name, color in ((axes[0], False, "Targets", BLUE),
-                                      (axes[1], True, "Decoys", ORANGE)):
-        subset = in_every_unit.filter(pl.col("is_decoy") == is_decoy)
-        shares = 100 * units.counts(subset) / max(subset.height, 1)
-
-        ax.bar(x, shares, width=width, color=color, edgecolor=SURFACE_COLOR, linewidth=0.8)
-        ax.axhline(even_share, color=MUTED_COLOR, linewidth=1)
-        ax.annotate("even share", xy=(1, even_share), xycoords=("axes fraction", "data"),
-                    xytext=(0, 3), textcoords="offset points", ha="right", va="bottom",
-                    fontsize=8, color=MUTED_COLOR)
-        _style_axes(ax, units.run_idxs)
-        ax.tick_params(axis="x", which="both", length=0)  # the panels share _unit_axis's ticks
-        ax.set_ylabel(f"% of {level.noun}s", color=MUTED_COLOR)
-        ax.set_title(f"{name} ({subset.height:,} scored in all {units.plural})",
-                     loc="left", fontsize=10, color=TEXT_COLOR)
-    _unit_axis(axes[1], units, x)
-    fig.suptitle(f"Run each {level.noun}'s best score came from", color=TEXT_COLOR)
-    save_figure(os.path.join(results_dir, level.best_run_file), fig)
+def _file_stem(path):
+    # A data file's name without its folder or extension (a Bruker .d folder's too)
+    return os.path.splitext(os.path.basename(str(path).replace("\\", "/").rstrip("/")))[0]
 
 
-def plot_data_completeness(per_run, level, units, fdr_threshold, results_dir):
-    """Lines: how many precursors (or proteins, per *level*) are identified in
-    at least k (run, channel) units, for every k, at each q-value level
-    (units.id_levels).  At the global q-value, an ID counts in the units it
-    is a run-level ID in, if it passes.
+class _ExperimentReport:
+    """The experiment report's pages, from the combined IDs."""
 
-    *per_run* is precursors_per_run's (proteins_per_run's) table.
-    """
-    k = np.arange(1, units.n_units + 1)
-    noun = level.noun.capitalize()
-    fig, ax = plt.subplots(figsize=(_figure_width(units.n_units), 4))
-    marker = "o" if units.n_units <= 30 else None
-    for lvl in units.id_levels(level):
-        passing = per_run if lvl.column is None else per_run.filter(pl.col(lvl.column))
-        n_units = passing.group_by(level.key).agg(pl.col("unit").n_unique())["unit"].to_numpy()
-        at_least = np.array([(n_units >= i).sum() for i in k])
-        # The global q-value's line stays on top where the lines meet
-        ax.plot(k, at_least, color=_shade(BLUE, lvl.shade), linewidth=2, marker=marker, markersize=5,
-                zorder=3 if lvl.column == "retained" else 2,
-                markeredgecolor=SURFACE_COLOR, label=f"{lvl.label} < {fdr_threshold:g}")
-    _style_axes(ax, k)
-    ax.yaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.set_xlabel(f"Identified in at least K {units.plural}", color=MUTED_COLOR)
-    ax.set_ylabel(f"{noun}s", color=MUTED_COLOR)
-    ax.set_title(f"{noun} Data Completeness", loc="center", color=TEXT_COLOR)
-    _legend(ax, below=True)
-    save_figure(os.path.join(results_dir, level.completeness_file), fig)
+    def __init__(self, df, run_idxs, fdr_threshold):
+        self.fdr = fdr_threshold
+        self.units = _Units(df, run_idxs)
+        self.n_runs = len(run_idxs)
+        self.x = np.arange(1, self.n_runs + 1)
+        self.precursors = precursors_per_run(df, self.units, fdr_threshold)
+        self.proteins = proteins_per_run(df, self.units, fdr_threshold)
+        files = dict(df.group_by("run_idx").agg(pl.col("file_name").first()).iter_rows())
+        # A run with no IDs has no file name in the IDs
+        self.names = [_file_stem(files[r]) if r in files else f"run {r}" for r in run_idxs]
+        self.labels = _run_labels(self.names)
+        peptides = df.select("untag_prec", "stripped_seq").unique("untag_prec")
+        self.protease = _detect_protease(peptides["stripped_seq"].to_list())
+        self.missed = None
+        if self.protease:
+            self.missed = peptides.select(
+                "untag_prec", pl.col("stripped_seq").map_elements(lambda p: _missed_cleavages(p, self.protease),
+                                                                  return_dtype=pl.Int32).alias("missed"))
 
+    def pages(self):
+        """The figures' pages, then the runs'."""
+        P, R = _PRECURSOR_LEVEL, _PROTEIN_LEVEL
+        yield self._page(lambda sub: self._ids(sub, P, self.precursors),
+                         lambda sub: self._ids(sub, R, self.proteins))
+        yield self._page(self._intensity, whole=True)
+        last = [draw for draw, made in ((self._missed_cleavages_per_run, self.protease is not None),
+                                        (self._completeness, self.units.n_units >= 2)) if made]
+        if last:
+            yield self._page(*last)
+        width = 0.03 + (max(map(len, self.labels)) + 2 + max(map(len, self.names))) * 0.006
+        columns = max(1, min(_MAX_RUN_COLUMNS, int(1 / width)))
+        for first in range(0, self.n_runs, _RUNS_PER_COLUMN * columns):
+            yield self._runs_page(first, columns)
 
-def _unit_correlation(ids, units, min_shared):
-    """Pearson correlation of log2 plex_Area between every pair of (run,
-    channel) units over the precursors (precursors_per_run's rows) both
-    quantify: NaN for pairs sharing fewer than *min_shared*."""
-    quantified = ids.filter(pl.col("log2_area").is_not_null())
-    if quantified.is_empty():
-        return np.full((units.n_units, units.n_units), np.nan)
-    wide = quantified.pivot(on="unit", index="untag_prec", values="log2_area").to_pandas()
-    wide.columns = [str(c) for c in wide.columns]
-    wide = wide.reindex(columns=[str(u) for u in range(units.n_units)])
-    return wide.corr(min_periods=min_shared).to_numpy()
+    @staticmethod
+    def _page(*draws, whole=False):
+        """A page of *draws*' figures, one to each half, or the first filling it (*whole*)."""
+        fig = Figure(figsize=_REPORT_PAGE, layout="constrained")
+        # Little padding within a figure, so a line sits right on its strip; the halves get hspace
+        fig.get_layout_engine().set(h_pad=0.04, w_pad=0.1)
+        if whole:
+            draws[0](fig)
+        else:
+            for sub, draw in zip(fig.subfigures(2, 1, hspace=0.12), draws):
+                draw(sub)
+        return fig
 
+    def _grid(self, values):
+        """Per-unit *values* as runs x channels."""
+        return np.asarray(values, dtype=float).reshape(self.n_runs, len(self.units.channels))
 
-def plot_run_correlation(precursors, units, fdr_threshold, results_dir):
-    """Heatmap: Pearson correlation of log2 plex_Area between every pair of
-    (run, channel) units, over the run-level IDs both quantify, and with a
-    channel FDR, in a panel beside it on the same colour scale, over those
-    passing it (_id_panels).  An outlier shows as a pale row and column."""
-    # Pairs sharing fewer precursors than this are left blank
-    min_shared = 10
-    panels = _id_panels(precursors, units, fdr_threshold)
-    corrs = [_unit_correlation(ids, units, min_shared) for _, ids in panels]
+    def _strip_q(self, level):
+        """The q-value the strips' channels are at: the channel FDR's when the
+        runs have one, else the run-level q-value."""
+        return level.channel_q if self.units.has_channel_q else level.run_q
 
-    n = units.n_units
-    off_diagonal = np.concatenate([corr[~np.eye(n, dtype=bool)] for corr in corrs])
-    lowest = np.nanmin(off_diagonal) if np.isfinite(off_diagonal).any() else 0.0
-    cmap = LinearSegmentedColormap.from_list("blues", BLUE_RAMP)
-    cmap.set_bad(GRID_COLOR)
+    # ---- the figures
 
-    size = min(12, max(5, 3 + 0.1 * n))
-    fig, axes = plt.subplots(1, len(panels), squeeze=False, figsize=(len(panels) * size + 1, size))
-    axes = axes[0]
-    step = math.ceil(n / 20)  # at most about 20 labels per axis
-    ticks = list(range(0, n, step))
-    for ax, corr in zip(axes, corrs):
-        image = ax.imshow(np.ma.masked_invalid(corr), cmap=cmap, vmin=lowest, vmax=1)
-        for set_ticks, set_labels in ((ax.set_xticks, ax.set_xticklabels),
-                                      (ax.set_yticks, ax.set_yticklabels)):
-            set_ticks(ticks)
-            set_labels([units.labels[i] for i in ticks])
-        if units.columns:
-            ax.tick_params(axis="x", labelrotation=90)  # run·channel labels are too wide to sit side by side
-        ax.tick_params(colors=MUTED_COLOR, length=0)
+    def _ids(self, sub, level, table):
+        """The run's distinct IDs at the run-level q-value, over each channel's
+        at its channel FDR's (none: the no-IDs colour)."""
+        noun = level.noun.capitalize()
+        by_run = dict(table.group_by("run_idx").agg(pl.col(level.key).n_unique()).iter_rows())
+        line = np.array([by_run.get(r, 0) for r in self.units.run_idxs], dtype=float)
+        counts = self._grid(self.units.counts(table, "qvalue_pass"))
+        counts[counts == 0] = np.nan
+        self._line_and_strip(sub, line, counts, f"{noun}s\n{level.run_q} < {self.fdr:g}",
+                             f"{noun}s, {self._strip_q(level)} < {self.fdr:g}", f"{noun}s Per Run")
+
+    def _intensity(self, fig):
+        """Each channel's median log2 plex_Area over the run's run-level IDs
+        and, with a channel FDR, over its own IDs passing it, on one colour
+        scale.  Without channels a line per run."""
+        level = _PRECURSOR_LEVEL
+        panels = [(f"{level.run_q} < {self.fdr:g}", self._medians(self.precursors))]
+        if self.units.has_channel_q:
+            panels.append((f"{level.channel_q} < {self.fdr:g}",
+                           self._medians(self.precursors.filter(pl.col("qvalue_pass")))))
+        # Two strips fill the page; one figure takes its top half
+        target = fig if len(panels) == 2 else fig.subfigures(2, 1, hspace=0.12)[0]
+        if not self.units.columns:
+            ax = target.subplots()
+            self._line(ax, panels[0][1][:, 0], "Median log2 plex_Area", names=True, from_zero=False)
+            ax.set_title(f"Intensity Per Run: {panels[0][0]}")
+            return
+        values = np.concatenate([grid.ravel() for _, grid in panels])
+        finite = values[np.isfinite(values)]
+        lo, hi = (finite.min(), finite.max()) if finite.size else (0, 1)
+        axes = target.subplots(len(panels), 1, sharex=True, squeeze=False)[:, 0]
+        for i, (ax, (label, grid)) in enumerate(zip(axes, panels)):
+            image = self._strip(ax, grid, lo, hi, names=i == len(panels) - 1)
+            ax.set_title(f"Intensity Per Run: {label}")
+        self._colorbar(target, image, list(axes), "Median log2 plex_Area")
+
+    def _medians(self, ids):
+        median = dict(ids.filter(pl.col("log2_area").is_not_null()).group_by("unit")
+                      .agg(pl.col("log2_area").median()).iter_rows())
+        return self._grid([median.get(u, np.nan) for u in range(self.units.n_units)])
+
+    def _missed_cleavages_per_run(self, sub):
+        """% of the run's run-level precursors with a missed cleavage, over each
+        channel's at its channel FDR's."""
+        level = _PRECURSOR_LEVEL
+        line = self._missed_share(self.precursors.unique(["run_idx", "untag_prec"]), "run_idx")
+        grid = self._grid(self._missed_share(self.precursors.filter(pl.col("qvalue_pass")), "unit"))
+        self._line_and_strip(sub, line, grid, f"Missed cleavage (%)\n{level.run_q} < {self.fdr:g}",
+                             f"Missed cleavage (%), {self._strip_q(level)} < {self.fdr:g}",
+                             f"Missed Cleavages Per Run: {self.protease}")
+
+    def _missed_share(self, ids, by):
+        """% of *ids*' precursors with a missed cleavage, per *by* (run_idx or unit)."""
+        share = dict(ids.join(self.missed, on="untag_prec", how="left").group_by(by)
+                     .agg(100 * (pl.col("missed") > 0).mean()).iter_rows())
+        keys = self.units.run_idxs if by == "run_idx" else range(self.units.n_units)
+        return np.array([share.get(k, np.nan) for k in keys], dtype=float)
+
+    def _completeness(self, sub):
+        """How many precursors (proteins) are identified in at least K (run,
+        channel) units, for every K, at each q-value level."""
+        n = self.units.n_units
+        k = np.arange(1, n + 1)
+        points = {"marker": "o", "markersize": 3.5} if n <= 30 else {}
+        for ax, level, table in zip(sub.subplots(1, 2), (_PRECURSOR_LEVEL, _PROTEIN_LEVEL),
+                                    (self.precursors, self.proteins)):
+            for lvl in self.units.id_levels(level):
+                rows = table if lvl.column is None else table.filter(pl.col(lvl.column))
+                n_units = rows.group_by(level.key).agg(pl.col("unit").n_unique())["unit"].to_numpy()
+                at_least = np.cumsum(np.bincount(n_units, minlength=n + 1)[::-1])[::-1][1:]
+                # The global q-value's line stays on top where the lines meet
+                ax.plot(k, at_least, color=_BLUE_SHADES[lvl.shade], linewidth=2, label=f"{lvl.label} < {self.fdr:g}",
+                        zorder=3 if lvl.column == "retained" else 2, **points)
+            _style_axes(ax, k)
+            ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+            ax.set_xlabel(f"Identified in at least K {self.units.plural}")
+            ax.set_ylabel(f"{level.noun.capitalize()}s")
+            ax.set_title(f"{level.noun.capitalize()} Data Completeness")
+            ax.legend(frameon=False, fontsize=7, labelcolor=MUTED_COLOR)
+
+    def _runs_page(self, first, columns):
+        """The runs in order from *first*: each one's number, its name on the
+        axes, and its data file's name."""
+        fig = Figure(figsize=_REPORT_PAGE)
+        fig.text(0.04, 0.94, "Runs", fontsize=11, color=TEXT_COLOR)
+        ax = fig.add_axes((0.04, 0.04, 0.92, 0.86))
+        ax.set_axis_off()
+        # About one 7 pt character, as a share of the page's width
+        names_at = 0.03 + (max(map(len, self.labels)) + 2) * 0.006
+        last = min(first + _RUNS_PER_COLUMN * columns, self.n_runs)
+        for k, i in enumerate(range(first, last)):
+            column, row = divmod(k, _RUNS_PER_COLUMN)
+            x, y = column / columns, 1 - (row + 0.5) / _RUNS_PER_COLUMN
+            ax.text(x, y, str(i + 1), fontsize=7, color=MUTED_COLOR, va="center")
+            ax.text(x + 0.03, y, self.labels[i], fontsize=7, color=TEXT_COLOR, va="center", fontweight="bold")
+            if self.labels[i] != self.names[i]:
+                ax.text(x + names_at, y, self.names[i], fontsize=6.5, color=MUTED_COLOR, va="center")
+        return fig
+
+    # ---- the pieces
+
+    def _line_and_strip(self, sub, line, grid, line_label, strip_label, title):
+        """The run-level *line* above the channels' strip of *grid* (a count or a
+        share, coloured from zero), with one colour bar beside both so they keep
+        the same width.  Without channels the line alone."""
+        if not self.units.columns:
+            ax = sub.subplots()
+            self._line(ax, line, line_label, names=True)
+            ax.set_title(title)
+            return
+        top, bottom = sub.subplots(2, 1, sharex=True, height_ratios=[1, 1.5])
+        self._line(top, line, line_label, names=False)
+        top.set_title(title)
+        # Counts and shares from zero, so channels a few IDs apart look alike
+        finite = grid[np.isfinite(grid)]
+        image = self._strip(bottom, grid, 0, finite.max() if finite.size and finite.max() > 0 else 1)
+        self._colorbar(sub, image, [top, bottom], strip_label)
+
+    def _line(self, ax, y, ylabel, names, from_zero=True):
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.spines[["left", "bottom"]].set_color(GRID_COLOR)
+        ax.grid(axis="y", color=GRID_COLOR, linewidth=0.7)
+        ax.set_axisbelow(True)
+        ax.plot(self.x, y, color=TEXT_COLOR, linewidth=1.6,
+                **({"marker": "o", "markersize": 3.5} if self.n_runs <= 30 else {}))
+        self._run_axis(ax, names)
+        if from_zero:
+            top = np.nanmax(y) if np.isfinite(y).any() else 0
+            ax.set_ylim(0, max(top, 1) * 1.1)
+        ax.set_ylabel(ylabel)
+
+    def _strip(self, ax, grid, vmin=None, vmax=None, names=True):
+        """*grid* (runs x channels) as a heat strip: a row per channel, a column per run."""
+        if not np.isfinite(grid).any():
+            vmin, vmax = 0, 1
+        image = ax.imshow(np.ma.masked_invalid(grid.T), aspect="auto", cmap=_STRIP_CMAP, interpolation="nearest",
+                          extent=(0.5, self.n_runs + 0.5, len(self.units.channels) - 0.5, -0.5),
+                          vmin=vmin, vmax=vmax)
+        ax.set_yticks(range(len(self.units.channels)), self.units.channel_labels)
         for spine in ax.spines.values():
             spine.set_visible(False)
-        if n <= 12:
-            midpoint = (lowest + 1) / 2
-            for i in range(n):
-                for j in range(n):
-                    if np.isfinite(corr[i, j]):
-                        ax.text(j, i, f"{corr[i, j]:.2f}", ha="center", va="center", fontsize=8,
-                                color=SURFACE_COLOR if corr[i, j] > midpoint else TEXT_COLOR)
-        ax.set_xlabel(units.axis_name, color=MUTED_COLOR)
-    axes[0].set_ylabel(units.axis_name, color=MUTED_COLOR)
-    # One colour bar: the panels share its scale
-    colorbar = fig.colorbar(image, ax=list(axes), fraction=0.046 / len(panels), pad=0.04 / len(panels))
-    colorbar.set_label("Pearson r", color=MUTED_COLOR)
-    colorbar.ax.tick_params(colors=MUTED_COLOR, length=0)
-    colorbar.outline.set_visible(False)
-    _panel_titles(fig, axes, "Run-to-run correlation of log2 plex_Area", panels)
-    save_figure(os.path.join(results_dir, "06_run_correlation.png"), fig)
+        self._run_axis(ax, names)
+        return image
+
+    def _run_axis(self, ax, names):
+        """The runs along x by name, every run while _MAX_RUN_LABELS fit, else
+        every k-th (the runs page lists them all); names hidden on a line above a strip."""
+        ax.set_xlim(0.5, self.n_runs + 0.5)
+        step = -(-self.n_runs // _MAX_RUN_LABELS)
+        ticks = list(range(1, self.n_runs + 1, step))
+        labels = [self.labels[t - 1] for t in ticks]
+        # On end only when side by side they would not fit (about 0.07 in a character, 9 in of axis)
+        on_end = len(ticks) * (max(map(len, labels)) + 1) * 0.07 > 9
+        ax.set_xticks(ticks, labels if names else [""] * len(ticks), rotation=90 if on_end else 0)
+        ax.tick_params(length=0)
+        if names:
+            ax.set_xlabel("Run")
+
+    @staticmethod
+    def _colorbar(sub, image, axes, label):
+        bar = sub.colorbar(image, ax=axes, fraction=0.025, pad=0.01, aspect=12)
+        bar.outline.set_visible(False)
+        bar.ax.tick_params(length=0)
+        bar.set_label(label)
+        # The no-IDs colour, as a swatch under the bar
+        bar.ax.legend(handles=[Patch(facecolor=_NO_IDS_COLOR, label="No IDs")], loc="upper left",
+                      bbox_to_anchor=(-0.2, -0.03), frameon=False, fontsize=7, labelcolor=MUTED_COLOR,
+                      handlelength=1.2, handleheight=1.2, borderaxespad=0)
 
 
 def plot_library_size_by_run(targets, fdr_threshold, qvalue_column, mbr_dir):
@@ -855,7 +831,7 @@ def plot_library_size_by_run(targets, fdr_threshold, qvalue_column, mbr_dir):
     ax.set_xlabel("Run", color=MUTED_COLOR)
     ax.set_ylabel("Untagged Precursors", color=MUTED_COLOR)
     ax.set_title("MBR library size by run", loc="center", color=TEXT_COLOR)
-    _legend(ax, below=True)
+    _legend_below(ax)
     save_figure(os.path.join(mbr_dir, "library_size_by_run.png"), fig)
 
 
@@ -904,143 +880,24 @@ def _figure_width(n_columns):
     return min(16, max(6, 2 + 0.14 * n_columns))
 
 
-def _bar_width(fig, n_columns):
-    # A fraction of each slot, but never wider than about a quarter of an inch
-    slot_inches = fig.get_figwidth() * 0.8 / n_columns
-    return min(0.8, 0.25 / slot_inches)
-
-
-def _unstick(bars):
-    # A stacked segment's base is a sticky edge, which autoscaling will not pad
-    # past: sitting on the tallest column, it would leave no room above it for
-    # the column's label
-    for bar in bars:
-        bar.sticky_edges.y.clear()
-
-
-def _unit_positions(fig, units, n_panels=1):
-    """The x of each (run, channel)'s column, grouped side by side around its
-    run, and the columns' width, in each of *fig*'s *n_panels* side by side.
-
-    Within a run the channels are grouped by their outer channels (e.g. a time
-    channel's mass tag channels), half a column apart.  A run's group takes
-    most of its slot, its columns at most about a quarter of an inch each;
-    past the figure's widest they only grow thinner.  With one channel this is
-    _bar_width's column centred on the run.
-    """
-    n_channels = len(units.channels)
-    # Each column's place in its run's group, a half-column gap before each new outer group
-    places, place = [], 0.0
-    for i, ch in enumerate(units.channels):
-        if i and ch[:-1] != units.channels[i - 1][:-1]:
-            place += 0.5
-        places.append(place)
-        place += 1
-    span = places[-1] + 1
-    slot_inches = fig.get_figwidth() / n_panels * 0.8 / len(units.run_idxs)
-    width = min(0.8 / span, 0.25 / slot_inches)
-    offsets = (np.array(places) + 0.5 - span / 2) * width
-    return np.array([r + o for r in units.run_idxs for o in offsets]), width
-
-
-def _unit_axis(ax, units, x):
-    """The run axis: each run under its group of columns, and when a run's
-    channels are grouped by outer channels (e.g. time channels), each outer
-    channel beneath its group while they fit.  The innermost channel is shown
-    by colour only (plot_channel_colors is the key)."""
-    if not units.columns:
-        ax.set_xlabel("Run", color=MUTED_COLOR)
-        return
-    ax.tick_params(axis="x", which="both", colors=MUTED_COLOR, length=0)
-    ax.set_xlabel(units.axis_name, color=MUTED_COLOR)
-    ax.set_xticks(units.run_idxs, [str(r) for r in units.run_idxs])
-    if len(units.columns) == 1 or units.n_units > 60:
-        return
-    # One label under each run's group of columns sharing their outer channels
-    outer = [tuple(label.split("·")[1:-1]) for label in units.labels]
-    start = 0
-    for i in range(1, len(outer) + 1):
-        if i == len(outer) or outer[i] != outer[start]:
-            ax.annotate(outer[start][-1], xy=((x[start] + x[i - 1]) / 2, 0),
-                        xycoords=("data", "axes fraction"), xytext=(0, -3), textcoords="offset points",
-                        ha="center", va="top", fontsize=7, color=MUTED_COLOR)
-            start = i
-    ax.tick_params(axis="x", which="major", pad=14)
-
-
-def plot_channel_colors(units, results_dir):
-    """The key to the channels' colours in the other plots: a swatch per
-    innermost channel."""
-    handles = units.channel_legend_handles()
-    n_columns = min(len(handles), 5)
-    n_rows = math.ceil(len(handles) / n_columns)
-    fig = plt.figure(figsize=(1.6 * n_columns, 0.5 + 0.35 * n_rows))
-    # Row by row: matplotlib fills a legend's columns first, so reorder the handles to match
-    ordered = [handles[r * n_columns + c] for c in range(n_columns) for r in range(n_rows)
-               if r * n_columns + c < len(handles)]
-    legend = fig.legend(handles=ordered, loc="center", ncol=n_columns, frameon=False, fontsize=9,
-                        title="Channel colours", title_fontsize=10)
-    for label in legend.get_texts():
-        label.set_color(MUTED_COLOR)
-    legend.get_title().set_color(TEXT_COLOR)
-    save_figure(os.path.join(results_dir, "00_channel_colors.png"), fig)
-
-
-def _label_columns(ax, x, values, fmt, vertical=False):
-    # Value on top of each non-empty column, only while there are few enough to
-    # read; *vertical* for narrow grouped columns, whose labels would overlap
-    nonzero = [(xi, v) for xi, v in zip(x, values) if v]
-    if len(nonzero) > 25:
-        return
-    if vertical and nonzero:
-        # Standing labels are tall: room for them above the tallest column
-        ax.set_ylim(top=max(v for _, v in nonzero) * 1.2)
-    for xi, v in nonzero:
-        ax.annotate(fmt.format(v), xy=(xi, v), xytext=(0, 2), textcoords="offset points",
-                    ha="center", va="bottom", fontsize=8, color=MUTED_COLOR,
-                    rotation=90 if vertical else 0)
-
-
-def _legend(ax, below=False, handles=None):
-    # Right of the plot, one entry per line; or *below* it, in one row in the
-    # order the entries were drawn (or *handles*' order), anchored to the
-    # figure's bottom edge so it clears the x-axis label
-    if below:
-        if handles is None:
-            handles, _ = ax.get_legend_handles_labels()
-        # Below the axes' labels: when rows of channel labels reach past the
-        # figure's bottom edge, start under them instead
-        fig = ax.figure
-        axes_bottom = ax.get_tightbbox(fig.canvas.get_renderer()).y0
-        axes_bottom = fig.transFigure.inverted().transform((0, axes_bottom))[1]
-        top = 0.0 if axes_bottom >= 0 else axes_bottom - 0.02
-        legend = fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, top),
-                            ncol=len(handles), frameon=False, fontsize=9)
-    else:
-        legend = ax.legend(loc="upper left", bbox_to_anchor=(1, 1), frameon=False, fontsize=9)
+def _legend_below(ax):
+    # Below the plot, in one row in the order the entries were drawn, anchored
+    # to the figure's bottom edge so it clears the x-axis label; when the axes'
+    # labels reach past that edge, under them instead
+    handles, _ = ax.get_legend_handles_labels()
+    fig = ax.figure
+    axes_bottom = ax.get_tightbbox(fig.canvas.get_renderer()).y0
+    axes_bottom = fig.transFigure.inverted().transform((0, axes_bottom))[1]
+    top = 0.0 if axes_bottom >= 0 else axes_bottom - 0.02
+    legend = fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, top),
+                        ncol=len(handles), frameon=False, fontsize=9)
     for text in legend.get_texts():
         text.set_color(MUTED_COLOR)
 
 
-def _shade(color, shade):
-    """*color* in one of the q-value levels' shades: "full", "dark" or "light".
-
-    Blue takes the palette's own steps (as label-free plots always have); the
-    other channel colours are mixed towards white or black to match.
-    """
-    if shade == "full":
-        return color
-    if color == BLUE:
-        return {"dark": DARK_BLUE, "light": LIGHT_BLUE}[shade]
-    rgb = np.array(matplotlib.colors.to_rgb(color))
-    rgb = rgb * 0.6 if shade == "dark" else rgb + (1 - rgb) * 0.55
-    return matplotlib.colors.to_hex(rgb)
-
-
-def _style_axes(ax, x, zero_baseline=True):
+def _style_axes(ax, x):
     ax.set_xlim(min(x) - 0.6, max(x) + 0.6)
-    if zero_baseline:
-        ax.set_ylim(bottom=0)
+    ax.set_ylim(bottom=0)
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.spines[["top", "right"]].set_visible(False)
     ax.spines[["left", "bottom"]].set_color(GRID_COLOR)
