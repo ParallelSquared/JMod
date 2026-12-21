@@ -665,7 +665,7 @@ def _large_coeff_block_jit(coo_rows, coo_cols, coo_vals, n_rows,
     Computes three outputs for candidates with coefficient > 1:
       1. frac_int_matched_pred_sigcoeff: ratio of predicted intensity from
          large-coeff candidates to their matched observed intensity
-      2. subset_cosine: cosine similarity between observed and predicted
+      2. spectrum_cosine: cosine similarity between observed and predicted
          spectra at real DIA peaks matched by large-coeff candidates.
          Computed entirely from flat arrays (original DIA peak space), so
          penalty rows (unmatched fragments) are never included.
@@ -688,7 +688,7 @@ def _large_coeff_block_jit(coo_rows, coo_cols, coo_vals, n_rows,
             -1 if the candidate has no entry.
 
     Returns:
-        (predicted_spec, frac, subset_cosine)
+        (predicted_spec, frac, spectrum_cosine)
 
     Previously this was ~10 GIL-holding numpy/scipy calls (~4000 py-spy samples):
       np.where, np.isin, np.unique, np.concatenate, np.delete,
@@ -762,9 +762,9 @@ def _large_coeff_block_jit(coo_rows, coo_cols, coo_vals, n_rows,
             sum_y2 += y * y
 
     denom = np.sqrt(sum_x2) * np.sqrt(sum_y2)
-    subset_cosine = dot_xy / denom if denom > 0.0 else 0.0
+    spectrum_cosine = dot_xy / denom if denom > 0.0 else 0.0
 
-    return predicted_spec, frac, subset_cosine
+    return predicted_spec, frac, spectrum_cosine
 
 
 @njit(nogil=True)
@@ -884,7 +884,7 @@ def _assemble_features_jit(
     hyperscores, b_counts, y_counts, longest_y_ions,
     scribe_scores, max_matched_residuals,
     gof_stats, manhattan_distances, fitted_spectral_contrasts,
-    frac_int_matched_pred, lc_frac, lc_cosine,
+    frac_int_matched_pred, lc_frac, spectrum_cosine,
     prec_mz, tic, im_error):
     """Assemble the 24-column feature matrix in one nogil pass.
 
@@ -894,7 +894,7 @@ def _assemble_features_jit(
 
     Per-candidate arrays (length n) are copied directly into their column.
     Scalar features (frac_int_matched, frac_int_pred, frac_int_matched_pred,
-    lc_frac, lc_cosine, tic) are broadcast by filling the column with the value.
+    lc_frac, spectrum_cosine, tic) are broadcast by filling the column with the value.
     """
     n = len(num_lib_peaks_matched)
     out = np.empty((n, 24), dtype=np.float64)
@@ -919,7 +919,7 @@ def _assemble_features_jit(
         out[i, 17] = fitted_spectral_contrasts[i]
         out[i, 18] = frac_int_matched_pred  # scalar broadcast
         out[i, 19] = lc_frac                # scalar broadcast
-        out[i, 20] = lc_cosine              # scalar broadcast
+        out[i, 20] = spectrum_cosine        # scalar broadcast
         out[i, 21] = prec_mz[i]
         out[i, 22] = tic                    # scalar broadcast
         out[i, 23] = im_error[i]
@@ -2442,7 +2442,7 @@ def _get_features_jit(rt_mz, prec_im,
     frac_int_matched = sum_dia_spec_int / tic
 
     n_coo_rows = sparse_row_indices.max() + 1 if len(sparse_row_indices) > 0 else 0
-    predicted_spec_full, lc_frac, lc_cosine = _large_coeff_block_jit(
+    predicted_spec_full, lc_frac, spectrum_cosine = _large_coeff_block_jit(
         sparse_row_indices, sparse_col_indices, sparse_values, n_coo_rows,
         coeffs, val_obs, all_rows, all_vals, all_offsets, col_to_pos)
     predicted_spec = predicted_spec_full[:-1]   # drop penalty row (unmatched-fragment intensity)
@@ -2476,7 +2476,7 @@ def _get_features_jit(rt_mz, prec_im,
         hyperscores, b_counts, y_counts, longest_y_ions,
         scribe_scores, max_matched_residuals,
         gof_stats, manhattan_distances, fitted_spectral_contrasts,
-        frac_int_matched_pred, lc_frac, lc_cosine,
+        frac_int_matched_pred, lc_frac, spectrum_cosine,
         rt_mz[:, 1].copy(), tic, im_error)
 
 
@@ -3365,8 +3365,8 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
         large_coeffs[large_coeffs<1] = 0 # set those <1 to 0
         scaled_matrix = np.multiply(sparse_lib_matrix.toarray(),large_coeffs)#scale the matrix
         subset_pred_spec = np.sum(scaled_matrix,1)
-        subset_cosine = cosim(dia_spec_int[subset_row_indices],subset_pred_spec[subset_row_indices])
-        large_coeff_cosine = np.ones_like(num_lib_peaks_matched)*subset_cosine
+        spectrum_cosine = cosim(dia_spec_int[subset_row_indices],subset_pred_spec[subset_row_indices])
+        spectrum_cosines = np.ones_like(num_lib_peaks_matched)*spectrum_cosine
         hyperscores, b_counts, y_counts = map(list, zip(*[hyperscore_b_y(library[i]["frags"],j) for i,j in zip(ref_pep_cand,lib_peaks_matched)]))
         longest_y_ions = [longest_y(library[i]["frags"],j) for i,j in zip(ref_pep_cand,lib_peaks_matched)]
 
@@ -3432,7 +3432,7 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
                             fitted_spectral_contrasts,
                             frac_int_matched_pred,
                             frac_int_matched_pred_sigcoeff,
-                            large_coeff_cosine,
+                            spectrum_cosines,
                             rt_mz[:,1][window_idxs[ref_peaks_in_dia]]
                                 ],-1)
         

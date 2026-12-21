@@ -93,9 +93,12 @@ _CARRIED_FEATURES = [
     # fragment elution correlations
     "n_corr_frags", *_CORRELATION_SUMMARIES, *_RANKED_CORRELATIONS,
     "mean_prec_frag_corr", "max_prec_frag_corr",
-    # the apex spectrum's match to the library
+    # the apex spectrum's match to the library.  spectrum_cosine is the apex
+    # scan's whole fit -- observed against predicted at the peaks of every
+    # candidate with a coefficient above 1, one value for the scan -- not this
+    # channel's match to its library, which is cosine_all
     "gof_stats", "scribe_scores", "max_matched_residuals", "manhattan_distances",
-    "fitted_spectral_contrasts", "cosine", "frac_shared_intensity",
+    "fitted_spectral_contrasts", "spectrum_cosine", "frac_shared_intensity",
     "frac_int_matched", "frac_int_pred", "frac_int_uniq", "frac_int_uniq_pred",
     "frac_int_matched_pred", "frac_int_matched_pred_sigcoeff", "frac_lib_int", "frac_dia_int",
     "b_counts", "y_counts", "longest_y_ions", "med_frag_error",
@@ -115,11 +118,6 @@ _CARRIED_FEATURES = [
 ]
 # Read for the placeholder rules only, not written
 _RULE_COLUMNS = ["channels_matched", "plexfitMS1"]
-# Carried under another name.  JMod's cosine is the apex scan's whole fit --
-# observed against predicted at the peaks of every candidate with a coefficient
-# above 1, one value for the scan -- not this channel's match to its library,
-# which is cosine_all
-_RENAMED = {"cosine": "scan_fit_cosine"}
 # The last residue (JMod's, off the stripped sequence), written as last_aa_code:
 # its place in _AMINO_ACIDS, -1 for anything else.  An ordinal, as the reference
 # had it: a tree can still split off any one residue
@@ -487,7 +485,7 @@ _FROM_EXTREME = {
                      "n_corr_frags", "mean_frag_corr", "median_frag_corr", "max_frag_corr", "min_frag_corr",
                      "mean_top3_frag_corr", "frac_corr_above_0p5", "mean_frag_mean_corr",
                      *_RANKED_CORRELATIONS, "mean_prec_frag_corr", "max_prec_frag_corr",
-                     "scan_fit_cosine", "frac_lib_int", "frac_dia_int", "frac_int_uniq",
+                     "spectrum_cosine", "frac_lib_int", "frac_dia_int", "frac_int_uniq",
                      "b_counts", "y_counts", "longest_y_ions",
                      "ms1_cor", "iso_cor", "traceproduct", "gauss_r2_joint", "plexfitMS1_p",
                      "longest_consecutive_scans", "n_chan_frags",
@@ -616,7 +614,7 @@ def build_channel_features(ids, list_cols, scan_coeffs, scan_cycles, library, ma
     # mz_error's -1 as a feature of its own, before null_placeholders makes it
     # null: whether there was an MS1 peak, apart from how far off it was
     carried = carried.with_columns(has_ms1_peak=~_PLACEHOLDERS["mz_error"])
-    carried = null_placeholders(carried).drop(_RULE_COLUMNS).rename(_RENAMED)
+    carried = null_placeholders(carried).drop(_RULE_COLUMNS)
     # hstack: one row each, so unequal heights are an error, not padding
     return add_set_comparisons(
         carried

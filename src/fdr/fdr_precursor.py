@@ -35,7 +35,7 @@ NOT_FEATURES = ['spec_id', 'Ms1_spec_id', 'seq', 'window_mz', 'frag_names', 'fra
               "plexfittrace_ps_all",
               "unique_frag_mz", "untag_prec",
               "channels_matched",
-              "unique_obs_int", 'MS1_Int',"MS1_Area", "iso_cor", "cosine", "traceproduct","iso1_cor","iso2_cor","ms1_cor","plexfitMS1","plexfitMS1_p","plex_Area", "untag_prec","channel","time_channel",
+              "unique_obs_int", 'MS1_Int',"MS1_Area", "iso_cor", "spectrum_cosine", "traceproduct","iso1_cor","iso2_cor","ms1_cor","plexfitMS1","plexfitMS1_p","plex_Area", "untag_prec","channel","time_channel",
               "silac_channel",
               "unique_frag_mz",
               "unique_obs_int",

@@ -432,7 +432,7 @@ A comprehensive list of all output columns and descriptions for each one can be 
 | `fitted_spectral_contrasts` | Spectral contrast angles for each precursor |
 | `frac_int_matched_pred` | Fraction of the matched spectrum intensity predicted by all precursors |
 | `frac_int_matched_pred_sigcoeff` | Fraction of spectrum intensity predicted by precursors with coeff > 1 |
-| `cosine` | Similarity between predicted spectra and observed intensities |
+| `spectrum_cosine` | Similarity between predicted spectra and observed intensities |
 | `mz` | Precursor m/z |
 | `tic` | Total ion current |
 | `file_name` | Name of the file searched |

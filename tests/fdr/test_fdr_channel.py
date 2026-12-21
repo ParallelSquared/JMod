@@ -591,8 +591,7 @@ class TestRunScoreAndSequence:
                              available_tags["PSMtag_5plex"].with_decoy_channel(), 0.01)
         assert features["rt"].to_list() == [61.5] and "PredVal" not in features.columns
         assert features["Qvalue"].to_list() == [0.001] and "Qvalue" not in model_columns(features)
-        # JMod's cosine is the scan's fit, so it is carried under that name
-        assert features["scan_fit_cosine"].to_list() == [1.0] and "cosine" not in features.columns
+        assert features["spectrum_cosine"].to_list() == [1.0]
         assert features["z"].to_list() == [2]
 
     def test_last_aa_code(self):
