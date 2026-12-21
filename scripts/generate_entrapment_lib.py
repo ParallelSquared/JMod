@@ -4,16 +4,29 @@
 For each precursor in the input library, the amino acid sequence is randomly
 shuffled (keeping the C-terminal residue fixed and preserving modifications on
 their new positions). Fragment ion m/z values are recomputed for the shuffled
-sequence while intensities are preserved.
+sequence while intensities are preserved.  A shuffle is redrawn while it is a
+target with I read as L; a target with no such shuffle is dropped, and the
+count reported.
 
-Output contains BOTH original target precursors (protein names suffixed with
-``_0``) and shuffled entrapment precursors (suffixed with ``_1``).
+Output contains BOTH original target precursors (every protein accession,
+name and gene suffixed with ``_0``) and shuffled entrapment precursors
+(suffixed with ``_1``), paired by PrecursorIdx.  Each accession is labelled,
+not only the end of the string, so a protein shared by several strings never
+joins a target and an entrapment string in protein inference.
+
+The input is a DIA-NN-format library, TSV or parquet (DIA-NN 2 column names,
+e.g. a predicted library).  Its Protein.Ids, when present, are written as
+ProteinID, the column JMod infers protein groups from.  The mass tag ``(tag)``
+is stripped from the sequences: the output is untagged, and ``--tag`` adds the
+tag back at search time, on the shuffled sequence's own tag sites.  The library
+is read and written in chunks of precursors, so a full predicted library fits
+in memory; a .parquet output path writes parquet.
 
 Usage::
 
     python scripts/generate_entrapment_lib.py data/filtered_library.tsv -o entrapment.tsv
     python scripts/generate_entrapment_lib.py data/filtered_library.tsv -o entrapment.tsv --seed 42
-    python scripts/generate_entrapment_lib.py data/filtered_library.tsv -o entrapment.tsv -j 8
+    python scripts/generate_entrapment_lib.py lib.parquet -o entrapment.parquet --tag PSMtag -j 8
 """
 
 import argparse
@@ -41,6 +54,24 @@ def parse_peptide(seq: str) -> list[str]:
     'PEP(+79.97)TIDE' -> ['P', 'E', 'P(+79.97)', 'T', 'I', 'D', 'E']
     """
     return _TOKEN_RE.findall(seq)
+
+
+# The mass tag as predicted libraries write it, e.g. (tag)PEPK(tag)R.  It is
+# removed before shuffling: JMod's --tag puts it back on the shuffled sequence.
+TAG_TOKEN = "(tag)"
+
+
+def strip_tag(mod_seq: str) -> str:
+    """*mod_seq* without the mass tag."""
+    return mod_seq.replace(TAG_TOKEN, "")
+
+
+def label_accessions(value: str, label: int) -> str:
+    """Every ;-separated item of *value* (accessions, names, genes) suffixed
+    with ``_<label>``, e.g. 'KRAS;NRAS' -> 'KRAS_0;NRAS_0'."""
+    if not value:
+        return value
+    return ";".join(f"{item}_{label}" for item in value.split(";"))
 
 
 def strip_mods(token: str) -> str:
@@ -74,8 +105,8 @@ def mod_mass(mod_str: str) -> float:
     try:
         return mass.calculate_mass(formula=inner)
     except Exception:
-        print(f"Warning: unknown mod '{inner}', treating as 0 mass", file=sys.stderr)
-        return 0.0
+        # A wrong mass would silently put every m/z of the entry in the wrong place
+        raise ValueError(f"Unknown modification '{inner}': add its mass to KNOWN_MOD_MASSES")
 
 
 # ── Sequence shuffling ────────────────────────────────────────────────────────
@@ -126,50 +157,72 @@ def compute_frag_mz(unmod_seq: list[str], mod_masses: list[float],
     return mz
 
 
+def recompute_mz(entry: dict) -> dict:
+    """*entry* with its precursor and fragment m/z computed from its own
+    (untagged) sequence: for a target read with the mass tag, whose library
+    m/z include it.  --tag adds the tag back at search time."""
+    tokens = parse_peptide(entry["mod_seq"])
+    unmod_seq = [strip_mods(t) for t in tokens]
+    per_residue_mod_mass = [sum(mod_mass(m) for m in extract_mods(t)) for t in tokens]
+    z = int(entry["prec_z"])
+    entry["prec_mz"] = mass.fast_mass(unmod_seq, charge=z) + sum(per_residue_mod_mass) / z
+    entry["frags"] = {frag_key: [compute_frag_mz(unmod_seq, per_residue_mod_mass, frag_key), intensity]
+                      for frag_key, (_, intensity) in entry["frags"].items()}
+    return entry
+
+
 # ── Multiprocessing worker ────────────────────────────────────────────────────
 
 _MAX_COLLISION_RETRIES = 50
+
 _worker_existing_mod_seqs = None
 
 
+# An I outside any modification's brackets: a residue
+_RESIDUE_I = re.compile(r"I(?![^()\[\]]*[)\]])")
+
+
+def il_form(mod_seq: str) -> str:
+    """*mod_seq* with isoleucine read as leucine: the same mass and fragments,
+    so two sequences that differ only in I and L are one peptide."""
+    return _RESIDUE_I.sub("L", mod_seq) if "I" in mod_seq else mod_seq
+
+
 def _init_worker(existing_mod_seqs):
+    """*existing_mod_seqs*: the targets' modified sequences, as il_form."""
     global _worker_existing_mod_seqs
     _worker_existing_mod_seqs = existing_mod_seqs
 
 
 def _entrapment_worker(args):
-    """Worker function for parallel entrapment generation.
+    """The entrapment for one target, or None when none of
+    _MAX_COLLISION_RETRIES shuffles will do.
 
-    Uses a per-peptide deterministic seed: hash(mod_seq) + user_seed.
-    Retries with incremented seed (up to _MAX_COLLISION_RETRIES) if the
-    shuffled sequence collides with an existing target modified sequence.
+    Uses a per-peptide deterministic seed: hash(mod_seq) + user_seed.  A
+    shuffle is retried while it is the target with I read as L, or another
+    target's modified sequence (il_form).
     """
     entry, user_seed = args
     existing_mod_seqs = _worker_existing_mod_seqs
     mod_seq = entry["mod_seq"]
     tokens = parse_peptide(mod_seq)
+    if len(tokens) <= 2 or len(set(strip_mods(t) for t in tokens[:-1])) < 2:
+        return None     # no distinct shuffle (AAAAAAR); only the body, before the C-terminus, moves
 
-    # Check if distinct shuffles are even possible (e.g., AAAAAAR cannot shuffle)
-    # Only the body (excluding C-term) is shuffled
-    shuffleable = len(tokens) > 2 and len(set(strip_mods(t) for t in tokens[:-1])) > 1
+    own = il_form(mod_seq)
 
     # Per-peptide deterministic seed (hashlib for cross-run reproducibility)
     base_seed = int(hashlib.md5(mod_seq.encode()).hexdigest(), 16) + user_seed
-
-    if not shuffleable:
-        rng = random.Random(base_seed)
+    for attempt in range(_MAX_COLLISION_RETRIES):
+        rng = random.Random(base_seed + attempt)
         shuffled_tokens = shuffle_seq(tokens, rng)
         new_mod_seq = "".join(shuffled_tokens)
+        il = il_form(new_mod_seq)
+        if il == own or il in existing_mod_seqs:
+            continue
+        break
     else:
-        for attempt in range(_MAX_COLLISION_RETRIES):
-            rng = random.Random(base_seed + attempt)
-            shuffled_tokens = shuffle_seq(tokens, rng)
-            new_mod_seq = "".join(shuffled_tokens)
-            if new_mod_seq != mod_seq and new_mod_seq not in existing_mod_seqs:
-                break
-        else:
-            print(f"Warning: could not resolve collision for {mod_seq} "
-                  f"after {_MAX_COLLISION_RETRIES} attempts", file=sys.stderr)
+        return None
 
     unmod_seq = [strip_mods(t) for t in shuffled_tokens]
     per_residue_mod_mass = [
@@ -193,9 +246,10 @@ def _entrapment_worker(args):
         "prec_mz": new_prec_mz,
         "prec_z": entry["prec_z"],
         "iRT": entry["iRT"],
-        "protein_group": entry["protein_group"].removesuffix("_0") + "_1",
-        "protein_name": entry["protein_name"].removesuffix("_0") + "_1",
-        "genes": entry["genes"].removesuffix("_0") + "_1",
+        "protein_group": label_accessions(entry["protein_group"], 1),
+        "protein_name": label_accessions(entry["protein_name"], 1),
+        "genes": label_accessions(entry["genes"], 1),
+        "protein_ids": label_accessions(entry.get("protein_ids", ""), 1),
         "IonMob": entry.get("IonMob", ""),
         "frags": new_frags,
     }
@@ -221,33 +275,63 @@ def _resolve_tag(tag: str):
     return match
 
 
-def predict_irts(sequences: list[str], tag: str = "LF") -> np.ndarray:
-    """Predict iRT values for a list of modified peptide sequences.
+def rt_predictor(tag: str = "LF"):
+    """The iRT predictor for *tag*: predict(sequences) -> array.  Loaded once,
+    then called on each chunk.
 
-    These are uncalibrated predictions from the pretrained base model, so
-    they come out on its own z-scored scale rather than in any run's RT
-    units.  That is what an entrapment library wants: a consistent ordering
-    shared by targets and entrapments, not an experiment's minutes.
+    Its predictions are uncalibrated, from the pretrained base model, so they
+    come out on its own z-scored scale rather than in any run's RT units.
+    That is what an entrapment library wants: a consistent ordering shared by
+    targets and entrapments, not an experiment's minutes.
+
+    The sequences given are untagged; a tag's model was trained on tagged
+    peptides, so each is predicted as the search will see it, with the tag on
+    every site its rules name.
     """
     from jrif import RTPredictor
 
-    from src.rt_predictor import JmodRTPredictor, checkpoint_for_tag
+    # Importing JMod reads its config, which parses sys.argv: this script's
+    # arguments are not JMod's
+    argv, sys.argv = sys.argv, sys.argv[:1]
+    try:
+        from src.rt_predictor import JmodRTPredictor, checkpoint_for_tag
+        from src.utils.parse_peptides import parse_peptide, split_nterm
 
-    mass_tag = _resolve_tag(tag)
+        mass_tag = _resolve_tag(tag)
+    finally:
+        sys.argv = argv
     ckpt, name = checkpoint_for_tag(mass_tag)
     print(f"  RT model: {name}")
 
     handle = JmodRTPredictor(RTPredictor.from_checkpoint(ckpt), tag=mass_tag)
-    return handle.predict_seqs(sequences)
+    if mass_tag is None:
+        return handle.predict_seqs
+
+    token = f"({mass_tag.name}-{mass_tag.channel_names[0]})"
+
+    def tagged(mod_seq):
+        nterm, body = split_nterm(mod_seq)
+        residues = "".join(r + token if r[0] in mass_tag.rules else r for r in parse_peptide(body))
+        return nterm + (token if "n" in mass_tag.rules else "") + residues
+
+    return lambda seqs: handle.predict_seqs([tagged(s) for s in seqs])
 
 
 # ── Library I/O ──────────────────────────────────────────────────────────────
+
+def _frag_key(frag_type, frag_nmr, frag_z, loss_type) -> str:
+    key = f"{frag_type}{frag_nmr}"
+    if loss_type and loss_type != "noloss":
+        key += f"-{loss_type}"
+    return key + f"_{frag_z}"
+
 
 def load_tsv_library(path: str) -> list[dict]:
     """Load a DIA-NN format TSV library.
 
     Returns a list of precursor dicts (one per unique precursor row-group),
-    preserving input order and allowing duplicates.
+    preserving input order and allowing duplicates.  Sequences lose the mass
+    tag (strip_tag).
     """
     # Use an ordered dict to group fragments by precursor while preserving
     # insertion order, then convert to list at the end.
@@ -264,25 +348,17 @@ def load_tsv_library(path: str) -> list[dict]:
                 mod_seq = row["ModifiedSequence"].strip("_")
             else:
                 raise ValueError("No ModifiedPeptide or ModifiedSequence column found")
+            tagged = TAG_TOKEN in mod_seq
+            mod_seq = strip_tag(mod_seq)
 
-            z = float(row["PrecursorCharge"])
-
-            frag_type = row.get("FragmentType", "y")
-            frag_nmr = row.get("FragmentSeriesNumber", "1")
-            frag_z = row.get("FragmentCharge", "1")
-            loss_type = row.get("FragmentLossType", "noloss")
-            frag_key = f"{frag_type}{frag_nmr}"
-            if loss_type and loss_type != "noloss":
-                frag_key += f"-{loss_type}"
-            frag_key += f"_{frag_z}"
-
+            z = int(float(row["PrecursorCharge"]))
+            frag_key = _frag_key(row.get("FragmentType", "y"), row.get("FragmentSeriesNumber", "1"),
+                                 row.get("FragmentCharge", "1"), row.get("FragmentLossType", "noloss"))
             frag_mz = float(row.get("ProductMz") or row["FragmentMz"])
             frag_int = float(row.get("LibraryIntensity") or row["RelativeIntensity"])
 
-            # Use (mod_seq, z, frag_key) to detect true precursor boundaries:
-            # a new precursor starts when (mod_seq, z) differs from the previous.
-            # But within the same precursor, different frag_keys are just more
-            # fragments. We track by (mod_seq, z) and accumulate fragments.
+            # A new precursor starts when (mod_seq, z) differs; within one
+            # precursor, different frag_keys are just more fragments
             prec_key = (mod_seq, z)
             if prec_key in seen:
                 idx = seen[prec_key]
@@ -297,13 +373,85 @@ def load_tsv_library(path: str) -> list[dict]:
                     "protein_group": row.get("ProteinGroup", ""),
                     "protein_name": row.get("ProteinName", ""),
                     "genes": row.get("Genes", ""),
+                    "protein_ids": (row.get("ProteinID") or row.get("UniprotID")
+                                    or row.get("Protein.Ids") or ""),
                     "IonMob": row.get("IonMobility", ""),
+                    "tagged": tagged,
                     "frags": {frag_key: [frag_mz, frag_int]},
                 }
                 seen[prec_key] = len(entries)
                 entries.append(entry)
 
     return entries
+
+
+# DIA-NN 2 parquet columns read, by the entry field they fill
+_PARQUET_COLUMNS = [
+    "Modified.Sequence", "Stripped.Sequence", "Precursor.Charge", "Precursor.Mz", "RT", "IM",
+    "Protein.Ids", "Protein.Group", "Protein.Names", "Genes", "Decoy",
+    "Product.Mz", "Relative.Intensity", "Fragment.Type", "Fragment.Charge",
+    "Fragment.Series.Number", "Fragment.Loss.Type",
+]
+
+
+def parquet_target_keys(path: str) -> set:
+    """Every target precursor's (untagged modified sequence, charge) in a
+    parquet library, read without its fragments."""
+    import polars as pl
+
+    lib = pl.scan_parquet(path)
+    if "Decoy" in lib.collect_schema().names():
+        lib = lib.filter(pl.col("Decoy") == 0)
+    keys = (lib.select(pl.col("Modified.Sequence").str.replace_all(TAG_TOKEN, "", literal=True),
+                       pl.col("Precursor.Charge").cast(pl.Int64))
+            .unique().collect())
+    return set(keys.iter_rows())
+
+
+def iter_parquet_library(path: str, chunk_size: int):
+    """A DIA-NN 2 parquet library's target precursors, in chunks of
+    *chunk_size* entries (load_tsv_library's dicts).  A precursor's fragment
+    rows must be consecutive, as DIA-NN writes them."""
+    import pyarrow.parquet as pq
+
+    pf = pq.ParquetFile(path)
+    columns = [c for c in _PARQUET_COLUMNS if c in pf.schema_arrow.names]
+    entries, current, key = [], None, None
+    for batch in pf.iter_batches(batch_size=500_000, columns=columns):
+        d = batch.to_pydict()
+        decoy = d.get("Decoy")
+        for i in range(batch.num_rows):
+            if decoy is not None and decoy[i]:
+                continue
+            k = (d["Modified.Sequence"][i], int(d["Precursor.Charge"][i]))
+            if k != key:
+                if current is not None:
+                    entries.append(current)
+                    if len(entries) >= chunk_size:
+                        yield entries
+                        entries = []
+                key = k
+                current = {
+                    "mod_seq": strip_tag(k[0]),
+                    "seq": d["Stripped.Sequence"][i] if "Stripped.Sequence" in d else "",
+                    "prec_mz": float(d["Precursor.Mz"][i]),
+                    "prec_z": k[1],
+                    "iRT": float(d["RT"][i]),
+                    "protein_group": d["Protein.Group"][i] or "",
+                    "protein_name": (d["Protein.Names"][i] or "") if "Protein.Names" in d else "",
+                    "genes": (d["Genes"][i] or "") if "Genes" in d else "",
+                    "protein_ids": (d["Protein.Ids"][i] or "") if "Protein.Ids" in d else "",
+                    "IonMob": d["IM"][i] if "IM" in d else "",
+                    "tagged": TAG_TOKEN in k[0],
+                    "frags": {},
+                }
+            frag_key = _frag_key(d["Fragment.Type"][i], d["Fragment.Series.Number"][i],
+                                 d["Fragment.Charge"][i], d["Fragment.Loss.Type"][i])
+            current["frags"][frag_key] = [float(d["Product.Mz"][i]), float(d["Relative.Intensity"][i])]
+    if current is not None:
+        entries.append(current)
+    if entries:
+        yield entries
 
 
 DIANN_NAMES = [
@@ -325,13 +473,18 @@ JMOD_TO_DIANN = {
     "protein_group": "ProteinGroup",
     "protein_name": "ProteinName",
     "genes": "Genes",
+    "protein_ids": "ProteinID",
     "entrapment_group_id": "EntrapmentGroupId",
     "precursor_idx": "PrecursorIdx",
 }
 
+# Parquet column types; everything else is a string
+_FLOAT_COLUMNS = {"PrecursorMz", "Tr_recalibrated", "IonMobility", "ProductMz", "LibraryIntensity"}
+_INT_COLUMNS = {"PrecursorCharge", "FragmentCharge", "FragmentSeriesNumber", "EntrapmentGroupId", "PrecursorIdx"}
 
-def _entry_to_rows(entry: dict) -> list[list]:
-    """Convert a single library entry to a list of TSV rows."""
+
+def _entry_to_rows(entry: dict, columns: list[str]) -> list[list]:
+    """Convert a single library entry to a list of rows of *columns*."""
     precursor = {JMOD_TO_DIANN[k]: entry[k] for k in JMOD_TO_DIANN if k in entry}
     precursor["PrecursorCharge"] = int(entry["prec_z"])
 
@@ -351,137 +504,164 @@ def _entry_to_rows(entry: dict) -> list[list]:
         row_dict["FragmentSeriesNumber"] = frag_nmr
         row_dict["FragmentLossType"] = loss
 
-        rows.append([row_dict.get(col, "") for col in DIANN_NAMES])
+        rows.append([row_dict.get(col, "") for col in columns])
     return rows
 
 
-def write_tsv_library(target_lib: list[dict], entrapment_lib: list[dict], path: str):
-    """Write combined target + entrapment library to DIA-NN format TSV."""
-    with open(path, "w", newline="") as f:
-        writer = csv.writer(f, delimiter="\t", quotechar="|", quoting=csv.QUOTE_MINIMAL)
-        writer.writerow(DIANN_NAMES)
+class LibraryWriter:
+    """Writes entries to a DIA-NN-format library, chunk by chunk: parquet when
+    *path* ends in .parquet, else TSV."""
 
-        for entry in target_lib:
-            writer.writerows(_entry_to_rows(entry))
-        for entry in entrapment_lib:
-            writer.writerows(_entry_to_rows(entry))
+    def __init__(self, path: str, columns: list[str]):
+        self.columns = columns
+        self.parquet = path.endswith(".parquet")
+        if self.parquet:
+            import pyarrow as pa
+            import pyarrow.parquet as pq
+
+            self.schema = pa.schema([(c, pa.float64() if c in _FLOAT_COLUMNS
+                                      else pa.int64() if c in _INT_COLUMNS else pa.string())
+                                     for c in columns])
+            self.writer = pq.ParquetWriter(path, self.schema)
+        else:
+            self.file = open(path, "w", newline="")
+            self.writer = csv.writer(self.file, delimiter="\t", quotechar="|", quoting=csv.QUOTE_MINIMAL)
+            self.writer.writerow(columns)
+
+    def write(self, entries: list[dict]):
+        rows = [row for entry in entries for row in _entry_to_rows(entry, self.columns)]
+        if not self.parquet:
+            self.writer.writerows(rows)
+            return
+        import pyarrow as pa
+
+        def cell(column, value):
+            if column in _FLOAT_COLUMNS or column in _INT_COLUMNS:
+                return None if value in ("", None) else value
+            return "" if value is None else str(value)
+
+        data = {c: [cell(c, row[j]) for row in rows] for j, c in enumerate(self.columns)}
+        self.writer.write_table(pa.Table.from_pydict(data, schema=self.schema))
+
+    def close(self):
+        if self.parquet:
+            self.writer.close()
+        else:
+            self.file.close()
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
+
+def _resolve_collision(target: dict, seed: int, seen: set):
+    """An entrapment for *target* whose (sequence as il_form, charge) is not
+    in *seen*, from further seeds, or None."""
+    for seed_offset in range(_MAX_COLLISION_RETRIES, _MAX_COLLISION_RETRIES * 2):
+        result = _entrapment_worker((target, seed + seed_offset))
+        if result is not None and (il_form(result["mod_seq"]), int(result["prec_z"])) not in seen:
+            return result
+    return None
+
 
 def main():
     parser = argparse.ArgumentParser(
         description="Generate entrapment spectral library by shuffling peptide sequences"
     )
-    parser.add_argument("input", help="Input spectral library (DIA-NN TSV format)")
-    parser.add_argument("-o", "--output", required=True, help="Output TSV path")
+    parser.add_argument("input", help="Input spectral library (DIA-NN TSV, or DIA-NN 2 parquet)")
+    parser.add_argument("-o", "--output", required=True, help="Output path (.parquet writes parquet, else TSV)")
     parser.add_argument("--seed", type=int, default=0, help="Random seed (default: 0)")
     parser.add_argument("-j", "--jobs", type=int, default=None,
-                        help="Number of parallel workers (default: all CPUs)")
+                        help="Number of worker threads (default: all CPUs)")
     parser.add_argument("--tag", choices=_RT_TAGS, default="LF",
                         help="RT model tag (default: LF)")
     parser.add_argument("--keep-rt", action="store_true",
                         help="Keep original iRT values instead of predicting new ones")
+    parser.add_argument("--chunk-size", type=int, default=200_000,
+                        help="Precursors read, shuffled and written at a time (default: 200000)")
     args = parser.parse_args()
 
     print(f"Loading library: {args.input}")
-    library = load_tsv_library(args.input)
-    print(f"  {len(library)} precursors loaded")
+    if args.input.endswith(".parquet"):
+        import pyarrow.parquet as pq
 
-    # Tag target proteins with _0 suffix
-    for entry in library:
-        entry["protein_group"] = entry["protein_group"] + "_0"
-        entry["protein_name"] = entry["protein_name"] + "_0"
-        entry["genes"] = entry["genes"] + "_0"
+        target_keys = parquet_target_keys(args.input)
+        n_targets = len(target_keys)
+        seen = {(il_form(m), z) for m, z in target_keys}
+        del target_keys
+        chunks = iter_parquet_library(args.input, args.chunk_size)
+        has_protein_ids = "Protein.Ids" in pq.ParquetFile(args.input).schema_arrow.names
+    else:
+        library = load_tsv_library(args.input)
+        n_targets = len(library)
+        seen = {(il_form(e["mod_seq"]), int(e["prec_z"])) for e in library}
+        chunks = (library[i:i + args.chunk_size] for i in range(0, len(library), args.chunk_size))
+        has_protein_ids = any(e["protein_ids"] for e in library)
+    print(f"  {n_targets} target precursors")
+    columns = DIANN_NAMES + (["ProteinID"] if has_protein_ids else [])
 
-    # Build set of existing modified sequences for target collision detection in workers
-    existing_mod_seqs = frozenset(entry["mod_seq"] for entry in library)
-
-    # Build worker args — plain dicts for pickling
-    worker_args = [(entry, args.seed) for entry in library]
-
-    print(f"Generating entrapment library (seed={args.seed}, jobs={args.jobs or 'all'})...")
-    entrapment = []
-    n_workers = args.jobs or multiprocessing.cpu_count()
-    with multiprocessing.Pool(n_workers, initializer=_init_worker, initargs=(existing_mod_seqs,)) as pool:
-        for result in tqdm.tqdm(pool.imap(_entrapment_worker, worker_args, chunksize=256),
-                                total=len(worker_args), desc="Generating entrapments"):
-            entrapment.append(result)
-
-    print(f"  {len(entrapment)} entrapment precursors generated")
-
-    # Post-hoc deduplication of entrapment-entrapment collisions
-    # Check (mod_seq, prec_z) tuples — same shuffled sequence at different
-    # charge states is expected and not a collision.
-    seen_precursors = {(entry["mod_seq"], entry["prec_z"]) for entry in library}
-    duplicates = []
-    for i, entry in enumerate(entrapment):
-        key = (entry["mod_seq"], entry["prec_z"])
-        if key in seen_precursors:
-            duplicates.append(i)
-        else:
-            seen_precursors.add(key)
-
-    if duplicates:
-        print(f"  {len(duplicates)} entrapment-entrapment collisions detected, resolving...")
-        _init_worker(existing_mod_seqs)  # set global for main-process retries
-        for dup_idx in duplicates:
-            entry = library[dup_idx]
-            resolved = False
-            for seed_offset in range(_MAX_COLLISION_RETRIES, _MAX_COLLISION_RETRIES * 2):
-                result = _entrapment_worker((entry, args.seed + seed_offset))
-                key = (result["mod_seq"], result["prec_z"])
-                if key not in seen_precursors:
-                    seen_precursors.add(key)
-                    entrapment[dup_idx] = result
-                    resolved = True
-                    break
-            if not resolved:
-                print(f"Warning: dropping entrapment for {entry['mod_seq']} — "
-                      f"could not resolve collision", file=sys.stderr)
-                entrapment[dup_idx] = None
-
-        dropped = {i for i, e in enumerate(entrapment) if e is None}
-        if dropped:
-            print(f"  {len(dropped)} entrapments dropped due to unresolvable collisions")
-            # Also drop the paired targets so indices stay aligned
-            library = [e for i, e in enumerate(library) if i not in dropped]
-            entrapment = [e for e in entrapment if e is not None]
-
-    # Assign iRT values
+    # Shuffles must not land on a target's modified sequence (any charge), nor
+    # on another precursor's (sequence, charge): *seen* grows as entrapments
+    # are made.  Both with I read as L (il_form)
+    _init_worker(frozenset(mod_seq for mod_seq, _ in seen))
+    predict = None if args.keep_rt else rt_predictor(args.tag)
     if args.keep_rt:
         print("Keeping original iRT values")
-        # Entrapment entries already have the target's iRT from the worker
-    else:
-        print(f"Predicting iRTs (model={args.tag})...")
-        # Predict on the modified sequence: the model reads modifications, so
-        # a labeled peptide and its unlabeled counterpart are no longer the
-        # same input.
-        unique_seqs = list({entry["mod_seq"] for entry in library} |
-                           {entry["mod_seq"] for entry in entrapment})
-        predicted = predict_irts(unique_seqs, tag=args.tag)
-        seq_to_irt = dict(zip(unique_seqs, predicted))
-        for entry in library:
-            entry["iRT"] = float(seq_to_irt[entry["mod_seq"]])
-        for entry in entrapment:
-            entry["iRT"] = float(seq_to_irt[entry["mod_seq"]])
 
-    # Assign EntrapmentGroupId and PrecursorIdx
-    N = len(library)
-    for i, entry in enumerate(library):
-        entry["entrapment_group_id"] = 0
-        entry["precursor_idx"] = i
-    for i, entry in enumerate(entrapment):
-        entry["entrapment_group_id"] = 1
-        entry["precursor_idx"] = i
+    from multiprocessing.pool import ThreadPool
 
-    n_target_frags = sum(len(e["frags"]) for e in library)
-    n_entrap_frags = sum(len(e["frags"]) for e in entrapment)
-    print(f"  {len(library)} target + {len(entrapment)} entrapment precursors")
+    n_workers = args.jobs or multiprocessing.cpu_count()
+    writer = LibraryWriter(args.output, columns)
+    n_pairs = n_dropped = n_no_shuffle = n_resolved = n_target_frags = n_entrap_frags = 0
+    print(f"Generating entrapment library (seed={args.seed}, jobs={n_workers}) -> {args.output}")
+    with ThreadPool(n_workers) as pool, tqdm.tqdm(total=n_targets, desc="Generating entrapments") as bar:
+        for chunk in chunks:
+            tagged = [entry for entry in chunk if entry.pop("tagged", False)]
+            if tagged:
+                pool.map(recompute_mz, tagged, chunksize=256)
+            entrapment = pool.map(_entrapment_worker, [(entry, args.seed) for entry in chunk], chunksize=256)
+            pairs = []
+            for target, entrap in zip(chunk, entrapment):
+                if entrap is None:
+                    n_no_shuffle += 1   # dropped with its target, so the pairs stay aligned
+                    continue
+                key = (il_form(entrap["mod_seq"]), int(entrap["prec_z"]))
+                if key in seen:
+                    entrap = _resolve_collision(target, args.seed, seen)
+                    if entrap is None:
+                        n_dropped += 1   # and its target, so the pairs stay aligned
+                        continue
+                    n_resolved += 1
+                    key = (il_form(entrap["mod_seq"]), int(entrap["prec_z"]))
+                seen.add(key)
+                pairs.append((target, entrap))
+
+            if predict is not None:
+                seqs = list({t["mod_seq"] for t, _ in pairs} | {e["mod_seq"] for _, e in pairs})
+                seq_to_irt = dict(zip(seqs, predict(seqs)))
+                for target, entrap in pairs:
+                    target["iRT"] = float(seq_to_irt[target["mod_seq"]])
+                    entrap["iRT"] = float(seq_to_irt[entrap["mod_seq"]])
+
+            for target, entrap in pairs:
+                for field in ("protein_group", "protein_name", "genes", "protein_ids"):
+                    target[field] = label_accessions(target.get(field, ""), 0)
+                target["entrapment_group_id"], entrap["entrapment_group_id"] = 0, 1
+                target["precursor_idx"] = entrap["precursor_idx"] = n_pairs
+                n_pairs += 1
+                n_target_frags += len(target["frags"])
+                n_entrap_frags += len(entrap["frags"])
+            writer.write([t for t, _ in pairs] + [e for _, e in pairs])
+            bar.update(len(chunk))
+    writer.close()
+
+    if n_resolved:
+        print(f"  {n_resolved} entrapment collisions resolved with further seeds")
+    if n_dropped:
+        print(f"  {n_dropped} entrapments dropped due to unresolvable collisions, with their targets")
+    if n_no_shuffle:
+        print(f"  {n_no_shuffle} targets dropped: none of {_MAX_COLLISION_RETRIES} shuffles was new "
+              f"with I read as L")
+    print(f"  {n_pairs} target + {n_pairs} entrapment precursors")
     print(f"  {n_target_frags} target + {n_entrap_frags} entrapment fragments")
-
-    print(f"Writing: {args.output}")
-    write_tsv_library(library, entrapment, args.output)
     print("Done.")
 
 

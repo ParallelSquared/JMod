@@ -1058,10 +1058,14 @@ def in_windows(mz, ms2scans, margin_ppm=50.0):
     return ok
 
 
-def loadSpecLib(lib_file, mod_edits=None):
+def loadSpecLib(lib_file, mod_edits=None, keep_decoys=False):
     """Load a spectral library (from its binary cache when there is one), with
     the --strip_mod / --add_fixed_mod edits in *mod_edits* applied.  The cache
-    holds the library as the file has it."""
+    holds the library as the file has it.
+
+    The rows its Decoy column marks are dropped, unless *keep_decoys* (the
+    match-between-runs library): then they are the library's decoys, read
+    from the file each time, since the cache does not say which it holds."""
     from src.models.spec_lib.library_store import SpectrumLibraryStore, StaleStoreCacheError
 
     lib_ext = lib_file.rsplit(".")[-1]
@@ -1070,7 +1074,7 @@ def loadSpecLib(lib_file, mod_edits=None):
     store_file = lib_file + "_store.npz"
 
     spec_lib = None
-    if os.path.exists(store_file):
+    if os.path.exists(store_file) and not keep_decoys:
         try:
             logger.info("Loading Library... from binary cache")
             spec_lib = SpectrumLibraryStore.load(store_file, lib_file)
@@ -1082,15 +1086,16 @@ def loadSpecLib(lib_file, mod_edits=None):
         if lib_ext == "blib":
             spec_lib = SpectrumLibraryStore.from_blib(lib_file)
         elif lib_ext == "tsv":
-            spec_lib = SpectrumLibraryStore.from_tsv(lib_file)
+            spec_lib = SpectrumLibraryStore.from_tsv(lib_file, keep_decoys)
         elif lib_ext == "parquet":
-            spec_lib = SpectrumLibraryStore.from_parquet(lib_file)
+            spec_lib = SpectrumLibraryStore.from_parquet(lib_file, keep_decoys)
         else:
             raise ValueError(f"Unsupported spectral library format: .{lib_ext}")
-        try:
-            spec_lib.save(store_file, lib_file)
-        except OSError as e:  # read-only folder, full disk: the cache only saves time
-            logger.info(f"Binary cache not written ({e})")
+        if not keep_decoys:
+            try:
+                spec_lib.save(store_file, lib_file)
+            except OSError as e:  # read-only folder, full disk: the cache only saves time
+                logger.info(f"Binary cache not written ({e})")
 
     if mod_edits is not None and mod_edits.named:
         # Also registers the masses under the library's spelling (--define_mod too)
@@ -1122,16 +1127,18 @@ def loadSpecLib(lib_file, mod_edits=None):
     return spec_lib, library_tag_bool, source_channel_mass, library_tag_name
 
 
-def create_decoy_lib(library, rules, tag=None, n_iso=0):
+def create_decoy_lib(library, rules, tag=None, n_iso=0, tag_sites=""):
     """Generate decoys and return a combined target+decoy SpectrumLibraryStore.
 
     Decoys are generated without tagging or isotope expansion — those
-    operations should be applied to the combined store afterward.
+    operations should be applied to the combined store afterward.  For an
+    untagged library a mass tag will label, *tag_sites* names the residues it
+    labels (parse_peptides.tag_site_residues), which rev_tag keeps in place.
 
     Returns a combined store with targets at [0, N) and decoys at [N, N+M).
     """
     from src.models.spec_lib.library_store import SpectrumLibraryStore
-    return SpectrumLibraryStore.from_target_with_decoys(library, rules, tag=tag)
+    return SpectrumLibraryStore.from_target_with_decoys(library, rules, tag=tag, tag_sites=tag_sites)
             
             
 # spec_lib = loadSpecLib("/Volumes/Lab/KMD/SpectralLibraries/8ng_LF_24nce.tsv")

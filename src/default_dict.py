@@ -18,6 +18,8 @@
 
 #when changing default values, also think about changing Preset JSONS
 
+import os
+
 """
 'name': {                         # Long flag without dashes
     'flags': ('-n', '--name'),    # Command line flags
@@ -126,19 +128,6 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
-    # TODO: -d/--diaPASEF does nothing: nothing reads config.args.diaPASEF.
-    # timsTOF/diaPASEF handling keys off .d input instead.  Remove it.
-    'diaPASEF': {
-        'flags': ('-d', '--diaPASEF'),
-        'default': False,
-        'takes_value': False,
-        'in_GUI': False,
-        'type': '',
-        'widget': '',
-        'tk_handle': None,
-        'special_upload': False,  #diaPASEF is special, but hard coded specially in GUI because it relies on mzml
-        'values': 'any'
-    },
     'speclib': {  #hard coded a little because it is required to run JMod
         'flags': ('-l', '--speclib'),
         'default': None,
@@ -204,6 +193,20 @@ default_dict = {
         'special_upload': False,
         'values': '+'
     },
+    'protein_groups': {  ## how IDs are rolled up to protein groups (fdr.fdr_protein.assign_protein_groups):
+                         ## parsimony (inferred from Protein.Ids), restricted (each Protein.Ids string,
+                         ## less the proteins parsimony leaves out), or library (the library's
+                         ## protein groups as written, as DIA-NN's --no-prot-inf)
+        'flags': ('--protein_groups',),
+        'default': 'restricted',
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'str',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': ['parsimony', 'restricted', 'library']
+    },
     'free_apex': {
         'flags': ('--free_apex',),
         'default': False,
@@ -238,25 +241,9 @@ default_dict = {
         'special_upload': False,
         'values': '+'
     },
-    # Worker processes for isotope generation (--iso).  Each is a separate
-    # process with its own memory; capped at the number of CPUs.
-    ##TODO fold into -t/--threads like the rest of JMod's parallelism; a separate
-    # worker count for one stage (and processes, not threads) is out of step with them
-    'iso_workers': {
-        'flags': ('--iso_workers',),
-        'default': 3,
-        'takes_value': True,
-        'in_GUI': False,
-        'type': 'int',
-        'widget': '',
-        'tk_handle': None,
-        'special_upload': False,
-        'values': '+'
-    },
-    ##TODO --threads is read nowhere; wire it to something (e.g. main_search's n_threads) or remove it
     'threads': {
         'flags': ('-t', '--threads'),
-        'default': 10,
+        'default': os.cpu_count() or 1,
         'takes_value': True,
         'in_GUI': False,
         'type': 'int',

@@ -391,21 +391,40 @@ class TestMBRIntegration:
             assert os.path.isfile(os.path.join(mbr_dir, name)), f"{name} not in mbr_library/"
         assert os.listdir(os.path.join(mbr_dir, 'lowess')) == ['run_2.png']  # run 1 is the reference
 
-    def test_mbr_library_holds_the_first_pass_ids(self, mbr_pipeline_results):
+    @staticmethod
+    def _mbr_library(mbr_pipeline_results):
+        """mbrlib.parquet with each row's untag_prec, and Decoy (0 throughout
+        when the first pass identified no decoy)."""
         library = pd.read_parquet(os.path.join(mbr_pipeline_results['mbr_dir'], 'mbrlib.parquet'))
+        if 'Decoy' not in library:
+            library = library.assign(Decoy=0)
+        return library.assign(untag_prec=library['ModifiedPeptide'] + '_' + library['PrecursorCharge'].astype(str))
+
+    def test_mbr_library_holds_the_first_pass_ids(self, mbr_pipeline_results):
+        library = self._mbr_library(mbr_pipeline_results)
         first_pass = pd.read_parquet(os.path.join(mbr_pipeline_results['first_pass_dir'],
                                                   'combined_filtered_IDs.parquet'))
-        library_precursors = set(library['ModifiedPeptide'] + '_' + library['PrecursorCharge'].astype(str))
+        library_precursors = set(library.loc[library['Decoy'] == 0, 'untag_prec'])
         assert len(library_precursors) > 0, "The MBR library is empty"
         assert library_precursors == set(first_pass['untag_prec'])
 
+    def test_mbr_library_holds_the_first_pass_decoys(self, mbr_pipeline_results):
+        library = self._mbr_library(mbr_pipeline_results)
+        passing = []
+        for folder in _completed_run_folders(mbr_pipeline_results['first_pass_dir']):
+            ids = pd.read_parquet(os.path.join(folder, 'outputs', 'all_IDs_filtered.parquet'))
+            keep = ids['is_decoy'] & (ids['Qvalue'] < 0.01)
+            if 'is_decoy_channel' in ids:
+                keep &= ~ids['is_decoy_channel'].fillna(False).astype(bool)
+            passing.append(ids.loc[keep, 'untag_prec'])
+        assert set(library.loc[library['Decoy'] == 1, 'untag_prec']) == set(pd.concat(passing))
+
     def test_mbr_library_rts_are_the_reference_runs(self, mbr_pipeline_results):
-        library = pd.read_parquet(os.path.join(mbr_pipeline_results['mbr_dir'], 'mbrlib.parquet'))
+        library = self._mbr_library(mbr_pipeline_results)
+        library = library[library['Decoy'] == 0]
         first_pass = pd.read_parquet(os.path.join(mbr_pipeline_results['first_pass_dir'],
                                                   'combined_filtered_IDs.parquet'))
-        library_rt = (library.assign(untag_prec=library['ModifiedPeptide'] + '_'
-                                     + library['PrecursorCharge'].astype(str))
-                      .groupby('untag_prec')['RT'].first())
+        library_rt = library.groupby('untag_prec')['RT'].first()
         run_1_rt = first_pass[first_pass['run_idx'] == 1].set_index('untag_prec')['rt']
         assert np.allclose(library_rt[run_1_rt.index], run_1_rt, rtol=1e-6)
 

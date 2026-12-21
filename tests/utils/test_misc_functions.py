@@ -124,7 +124,6 @@ class TestWithinTol:
         assert result[1, 0] == 1.   # 202/200 = 1.01, within 2%
         assert result[2, 0] == 0.  # 306/300 = 1.02, outside 2%
 
-# TODO: this gets changed
 class TestGetDiff:
     """Test cases for get_diff function"""
 

@@ -808,3 +808,27 @@ def test_outliers_do_not_inflate_tolerance():
 def test_insufficient_data_returns_none():
     assert fit_im_tolerance(np.array([])) is None
     assert fit_im_tolerance(np.array([np.nan, np.nan])) is None
+
+
+class TestPartialPosterior:
+    """partial_posterior: the narrow component's share of its middle 99.9%."""
+
+    def test_matches_the_mixture(self):
+        from src.rt_alignment import partial_posterior
+        weights, sigmas = np.array([0.8, 0.2]), np.array([0.1, 1.0])
+        k = 3.29 * 0.1
+        inside = weights * (2 * stats.norm.cdf(k / sigmas) - 1)
+        assert partial_posterior(weights, sigmas) == pytest.approx(inside[0] / inside.sum())
+
+    def test_component_order_does_not_matter(self):
+        from src.rt_alignment import partial_posterior
+        assert partial_posterior(np.array([0.2, 0.8]), np.array([1.0, 0.1])) == pytest.approx(
+            partial_posterior(np.array([0.8, 0.2]), np.array([0.1, 1.0])))
+
+    def test_the_plot_shows_it(self, monkeypatch):
+        from src.rt_alignment import partial_posterior, plot_rt_residuals_mixture
+        monkeypatch.setattr("src.rt_alignment.plt.show", lambda *a, **k: None)
+        weights, sigmas = np.array([0.8, 0.2]), np.array([0.1, 1.0])
+        res = np.random.default_rng(0).normal(0, 0.1, 500)
+        assert plot_rt_residuals_mixture(res, "x", weights, sigmas) == pytest.approx(
+            partial_posterior(weights, sigmas))

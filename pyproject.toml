@@ -67,7 +67,6 @@ deps = [
   "joblib",
 
   # Profiling & perf tools
-  "line-profiler",
   "memory-profiler",
   "pyinstrument",
 

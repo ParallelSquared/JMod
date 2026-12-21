@@ -38,21 +38,22 @@ def estimate_pep(scores, is_decoy):
     """Estimate Posterior Error Probability via isotonic regression.
 
     Fits a non-decreasing decoy probability curve over the score distribution.
-    PEP = decoy_prob / (1 - decoy_prob), clamped to [0, 1].
+    PEP = decoy_prob / (1 - decoy_prob), clamped to [0, 1].  Rows with the
+    same score are one point, weighted by their rows, so they get one PEP
+    whatever the order of the rows.
     """
-    order = np.argsort(-scores, kind='stable')  # descending
-    labels = is_decoy[order].astype(float)  # decoy=1, target=0
+    scores = np.asarray(scores)
+    is_decoy = np.asarray(is_decoy, bool)
+    # the distinct scores, highest first: their decoy share and number of rows
+    distinct, inverse, counts = np.unique(-scores, return_inverse=True, return_counts=True)
+    decoy_share = np.bincount(inverse, weights=is_decoy, minlength=len(distinct)) / counts
 
     ir = IsotonicRegression(y_min=0, y_max=1, increasing=True)
-    fitted = ir.fit_transform(np.arange(len(labels)), labels)
+    fitted = ir.fit_transform(np.arange(len(distinct)), decoy_share, sample_weight=counts)
 
     pep = fitted / (1 - fitted + 1e-10)
     pep = np.clip(pep, 0, 1)
-
-    # Map back to original order
-    result = np.empty_like(pep)
-    result[order] = pep
-    return result
+    return pep[inverse]
 
 
 class model_instance():
@@ -127,6 +128,10 @@ class score_model():
                      'min_child_weight': .5}
             dtrain = xgb.DMatrix(X, y, weight=sample_weight, feature_names=list(X.columns))
             m.model = xgb.train(param, dtrain=dtrain, num_boost_round=self.rounds)
+            # TODO: predict the log-odds (output_margin=True) instead of the
+            # probability: in float32 every log-odds above ~17 is exactly 1.0,
+            # so the best IDs (and the protein groups scored by them) tie.
+            # Needs a full entrapment validation
             m.__predict_fn__ = lambda X: m.model.predict(xgb.DMatrix(X, feature_names=list(X.columns)))
         else:   # "nn"
             m.model = MLPClassifier((20, 20, 4), activation="relu")
@@ -173,8 +178,10 @@ class score_model():
 def target_decoy_qvalues(scores, is_decoy, target_decoy_ratio=1.0, rows=None):
     """JMod's target-decoy q-values, ranked by *scores* (highest first):
     (1 + decoys at or above) / (targets at or above) x *target_decoy_ratio*,
-    monotonized, so each is the lowest at or below it.  Ties keep the order of
-    the rows (a stable sort).  Every q-value JMod reports is this: Qvalue,
+    monotonized, so each is the lowest at or below it.  Rows with the same
+    score are one step: each counts every target and decoy at its score, so a
+    q-value does not depend on the order of the rows.  Every q-value JMod
+    reports is this: Qvalue,
     Protein_Qvalue, Channel_Qvalue and the experiment's global q-values
     (multi_run.global_qvalues).
 
@@ -183,9 +190,13 @@ def target_decoy_qvalues(scores, is_decoy, target_decoy_ratio=1.0, rows=None):
     q = np.full(len(scores), np.nan)
     idx = np.arange(len(scores)) if rows is None else np.flatnonzero(rows)
     order = idx[np.argsort(-np.asarray(scores)[idx], kind="stable")]
+    ranked = np.asarray(scores)[order]
     decoy = np.asarray(is_decoy, bool)[order]
+    # the counts at the last row of each run of equal scores, for every row of it
+    last = np.flatnonzero(np.r_[ranked[1:] != ranked[:-1], True])
+    at = last[np.searchsorted(last, np.arange(len(order)))]
     with np.errstate(divide="ignore"):   # no target yet at the very top: inf, monotonized away
-        q_ordered = (1 + np.cumsum(decoy)) / np.cumsum(~decoy) * target_decoy_ratio
+        q_ordered = (1 + np.cumsum(decoy)[at]) / np.cumsum(~decoy)[at] * target_decoy_ratio
     q[order] = np.minimum.accumulate(q_ordered[::-1])[::-1]
     return q
 

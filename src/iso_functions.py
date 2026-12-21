@@ -732,7 +732,7 @@ def iso_library_multi(library, tag, n_iso, n_workers):
     n_iso : int
         Number of isotopes per fragment to generate.
     n_workers : int
-        Threads to generate them with (--iso_workers), at most one per CPU.
+        Threads to generate them with (--threads), at most one per CPU.
 
     Returns
     -------

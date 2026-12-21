@@ -2709,13 +2709,28 @@ def hits_to_arrow(hits, pa_schema):
         schema=pa_schema)
 
 
+# TODO: which column is each entry's protein is a property of the library,
+# not of spectral fitting: move this to the library (SpectrumLibraryStore),
+# decided once when it is loaded (run_jmod.check_library_proteins), not
+# re-judged by each caller from the first entry alone.  fit_to_lib2's "NA"
+# branch is then dead (the check raises first) and goes.
 def protein_column(library):
-    """The library's config.protein_column, or None when it is not filled in
-    (judged by the first entry): fit_to_lib2 then writes "NA"."""
+    """Each library entry's protein: config.protein_column (the library's
+    Protein.Ids, which protein inference needs), or, in a library without it,
+    its protein groups; with --protein_groups library the other way round,
+    its protein groups, or its Protein.Ids when it has none.  None when
+    neither is filled in (judged by the first entry): fit_to_lib2 then
+    writes "NA"."""
     first = library.key_to_idx[next(iter(library.key_to_idx))]
-    column = {'protein_group': library.protein_group, 'protein_name': library.protein_name,
-              'genes': library.genes, 'UniprotID': library.uniprot_id}.get(config.protein_column)
-    return column if column is not None and column[first] not in (None, '') else None
+    columns = {'protein_group': library.protein_group, 'protein_name': library.protein_name,
+               'genes': library.genes, 'UniprotID': library.uniprot_id}
+    names = (('protein_group', config.protein_column) if config.args.protein_groups == 'library'
+             else (config.protein_column, 'protein_group'))
+    for name in names:
+        column = columns.get(name)
+        if column is not None and column[first] not in (None, ''):
+            return column
+    return None
 
 
 def fit_to_lib2(dia_spec,
@@ -2856,7 +2871,7 @@ def fit_to_lib2(dia_spec,
                        dia_int=dia_spectrum[:, 1])
 
     # window_idxs are library indices: the fragment index returns positions in
-    # all_keys, which is list(library)
+    # the library
     ref_passing, ref_flat_rows, ref_flat_cols, ref_flat_vals, ref_flat_offsets, ref_ms1_error, \
         ref_all_coords, ref_all_norm_int, ref_frag_offsets, ref_prec_im, ref_cand_idx, \
         ref_ent_angle, ref_topn, ref_frac = create_entries_direct(
@@ -3060,7 +3075,14 @@ def fit_to_lib2(dia_spec,
     unique_mz, unique_row_offsets = _take_segments_jit(unique_mz, unique_offsets, nz)
     unique_obs, _ = _take_segments_jit(unique_obs, unique_offsets, nz)
 
-    keys = [all_keys[i] for i in lib_idxs]
+    if all_keys is None:
+        seq = library.mod_seq[lib_idxs].tolist()
+        z = library.prec_z[lib_idxs].astype(np.float64)
+    else:
+        # Timeplex: (sequence, charge, time channel), the per-channel library's keys
+        keys = [all_keys[i] for i in lib_idxs]
+        seq = [k[0] for k in keys]
+        z = np.array([k[1] for k in keys], dtype=np.float64)
 
     # Decoy entries have protein info copied from their parent target
     if proteins is not None:
@@ -3073,8 +3095,8 @@ def fit_to_lib2(dia_spec,
         coeff=lib_coefficients[nz],
         spec_id=spec_idx,
         ms1_spec_id=ms1_spec.scan_num,
-        seq=[k[0] for k in keys],
-        z=np.array([k[1] for k in keys], dtype=np.float64),
+        seq=seq,
+        z=z,
         time_channel=(np.array([k[2] for k in keys], dtype=np.float64)
                       if config.args.timeplex else None),
         window_mz=prec_mz,

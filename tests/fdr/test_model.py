@@ -17,7 +17,7 @@ import pandas as pd
 import pytest
 
 from src.utils.errors import JModError
-from src.fdr.model import score_model, target_decoy_qvalues
+from src.fdr.model import estimate_pep, score_model, target_decoy_qvalues
 
 
 def test_score_model_minimal_fixed():
@@ -117,6 +117,36 @@ def test_target_decoy_qvalues_is_jmods_estimator():
     # by score: T(3) D(2) T(1)
     assert target_decoy_qvalues(np.array([1.0, 3.0, 2.0]), np.array([False, False, True]),
                                 target_decoy_ratio=2.0) == pytest.approx([2.0, 2.0, 2.0])
+
+
+def test_tied_scores_are_one_step_whatever_the_row_order():
+    # three targets and a decoy at the top score, then a target: the tie counts
+    # its decoy for every target in it, before or after it in the rows
+    score = np.array([1.0, 1.0, 1.0, 1.0, 0.5])
+    for is_decoy in (np.array([False, False, False, True, False]), np.array([True, False, False, False, False])):
+        assert target_decoy_qvalues(score, is_decoy)[~is_decoy] == pytest.approx([2 / 4, 2 / 4, 2 / 4, 2 / 4])
+    # T(3) T(2) D(2) T(1): the target tied with the decoy is 2/2, not 1/2 as
+    # it would be counted before it; the lowest from below makes every one 2/3
+    q = target_decoy_qvalues(np.array([3.0, 2.0, 2.0, 1.0]), np.array([False, False, True, False]))
+    assert q == pytest.approx([2 / 3] * 4)
+
+
+def test_estimate_pep_gives_tied_scores_one_value_whatever_the_row_order():
+    # a decoy among four rows at the top score: each of them is that point's PEP
+    score = np.array([1.0, 1.0, 1.0, 1.0, 0.5, 0.5])
+    peps = [estimate_pep(score, is_decoy) for is_decoy in
+            (np.array([False, False, False, True, False, True]), np.array([True, False, False, False, True, False]))]
+    for pep in peps:
+        assert pep[:4] == pytest.approx([1 / 3] * 4)    # share 1/4: (1/4) / (3/4)
+        assert pep[4:] == pytest.approx([1.0, 1.0])     # share 1/2: 1, at most 1
+    assert peps[0] == pytest.approx(peps[1])
+
+
+def test_estimate_pep_without_ties_is_unchanged():
+    # distinct scores: one row a point, as the fit over the rows in score order
+    score = np.array([0.9, 0.8, 0.7, 0.6, 0.5])
+    is_decoy = np.array([False, True, False, False, True])
+    assert estimate_pep(score, is_decoy) == pytest.approx([0.0, 1 / 2, 1 / 2, 1 / 2, 1.0])
 
 
 def test_target_decoy_qvalues_of_a_subset():

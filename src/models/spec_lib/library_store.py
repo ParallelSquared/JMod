@@ -13,6 +13,7 @@
 #  limitations under the License.
 
 import numpy as np
+from numba import njit
 from collections import Counter
 import os
 from src.utils.errors import JModError
@@ -39,12 +40,162 @@ _STANDARD_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
 # change so stale caches are re-parsed instead of silently loaded.
 # 6: both the N-term semantics change and the dtype narrowing shipped as 5
 # 7: U/O/J dropped from the accepted residues
-STORE_VERSION = 7
+# 8: precursors in library retention time order (was first appearance)
+STORE_VERSION = 8
 
 
 class StaleStoreCacheError(ValueError):
     """Raised by :meth:`SpectrumLibraryStore.load` when the .npz cache was
     written by a different (or unstamped) parser version."""
+
+
+# Most a reorder keeps in its ring buffer, in elements (256 MB of float32);
+# an entry that moves further is copied aside as it is read (the stash)
+_REORDER_RING_LIMIT = 1 << 26
+
+
+@njit(nogil=True, cache=False)
+def _reorder_walk(offsets, lengths, order, src_order, base, cap, lagging):
+    """Step through a reorder as _reorder_segments_jit does, reading the old
+    data a whole entry at a time in *src_order* (the entries by old offset).
+
+    Returns (the furthest any entry's old data starts behind the read position
+    when the entry is written, how many entries with data lag more than
+    *cap*), and fills *lagging*, when it is long enough, with those entries."""
+    r = base
+    w = base
+    j = 0
+    worst = 0
+    n_lagging = 0
+    for i in range(len(order)):
+        e = order[i]
+        start = offsets[e]
+        n = np.int64(lengths[e])
+        end = max(start + n, w + n)
+        while r < end:
+            se = src_order[j]
+            r = offsets[se] + np.int64(lengths[se])
+            j += 1
+        if r - start > worst:
+            worst = r - start
+        if n > 0 and r - start > cap:
+            if n_lagging < len(lagging):
+                lagging[n_lagging] = e
+            n_lagging += 1
+        w += n
+    return worst, n_lagging
+
+
+@njit(nogil=True, cache=False)
+def _reorder_segments_jit(arr, offsets, lengths, order, src_order, base, ring,
+                          stash_starts, stash_at, stash):
+    """Rewrite *arr*'s entries, contiguous from *base*, in *order*, in place.
+
+    The read position r runs ahead through the old data, an entry at a time
+    in *src_order*, copying it into *ring* (element p at p % len(ring), a
+    power of two); each entry is written at w once r has passed both its old
+    data and the place it goes, so nothing is overwritten before it is read.
+    Entries that fall further behind than the ring holds (_reorder_walk) are
+    also copied into *stash* as they are read: *stash_starts* are their old
+    offsets, sorted, and *stash_at* where each begins in *stash*."""
+    mask = len(ring) - 1
+    r = base
+    w = base
+    j = 0
+    q = 0
+    for i in range(len(order)):
+        e = order[i]
+        start = offsets[e]
+        n = np.int64(lengths[e])
+        end = max(start + n, w + n)
+        while r < end:
+            se = src_order[j]
+            s0 = offsets[se]
+            sn = np.int64(lengths[se])
+            for k in range(sn):
+                ring[(s0 + k) & mask] = arr[s0 + k]
+            while q < len(stash_starts) and stash_starts[q] < s0:
+                q += 1
+            if sn > 0 and q < len(stash_starts) and stash_starts[q] == s0:
+                at = stash_at[q]
+                for k in range(sn):
+                    stash[at + k] = arr[s0 + k]
+            r = s0 + sn
+            j += 1
+        s = np.searchsorted(stash_starts, start)
+        if n > 0 and s < len(stash_starts) and stash_starts[s] == start:
+            at = stash_at[s]
+            for k in range(n):
+                arr[w + k] = stash[at + k]
+        else:
+            for k in range(n):
+                arr[w + k] = ring[(start + k) & mask]
+        w += n
+
+
+def _reorder_plan(offsets, lengths, order, src_order, base, ring_limit=_REORDER_RING_LIMIT):
+    """The ring length and stash (_reorder_segments_jit) for a reorder: a ring
+    long enough for every entry, up to *ring_limit*, and the rest stashed.
+    Returns (ring length, stash_starts, stash_at, stash length)."""
+    none = np.empty(0, dtype=np.int64)
+    worst, _ = _reorder_walk(offsets, lengths, order, src_order, base, np.int64(1 << 62), none)
+    cap = min(1 << (max(int(worst), 1) - 1).bit_length(), ring_limit)
+    _, n_lagging = _reorder_walk(offsets, lengths, order, src_order, base, np.int64(cap), none)
+    lagging = np.empty(n_lagging, dtype=np.int64)
+    if n_lagging:
+        _reorder_walk(offsets, lengths, order, src_order, base, np.int64(cap), lagging)
+    starts = offsets[lagging]
+    by_start = np.argsort(starts)
+    stash_lengths = lengths[lagging][by_start].astype(np.int64)
+    stash_at = np.concatenate(([0], np.cumsum(stash_lengths)[:-1])).astype(np.int64) if n_lagging else none
+    return cap, starts[by_start], stash_at, int(stash_lengths.sum())
+
+
+def _segment_gather(offsets, lengths):
+    """Positions of the segments at *offsets* with *lengths*, one after another."""
+    lengths = np.asarray(lengths, dtype=np.int64)
+    if not len(lengths):
+        return np.empty(0, dtype=np.int64)
+    starts = np.concatenate(([0], np.cumsum(lengths[:-1])))
+    return (np.repeat(np.asarray(offsets, dtype=np.int64) - starts, lengths)
+            + np.arange(int(lengths.sum()), dtype=np.int64))
+
+
+def _reorder_part(offsets, lengths, arrays, order, a, b, ring_limit=_REORDER_RING_LIMIT):
+    """sort_spectra_by_rt for one part (entries a to b) of one set of arrays
+    sharing *offsets* and *lengths*.  Returns whether anything moved."""
+    part_offsets = offsets[a:b]
+    src_order = a + np.argsort(part_offsets, kind="stable")
+    if np.array_equal(order, src_order):
+        return False
+    part_lengths = lengths[a:b].astype(np.int64)
+    total = int(part_lengths.sum())
+    if total == 0:
+        return False
+    base = int(part_offsets.min())
+    if int((part_offsets + part_lengths).max()) - base != total:
+        raise RuntimeError("Library spectra are not contiguous; cannot reorder them in place")
+    offsets_i64 = np.ascontiguousarray(offsets, dtype=np.int64)
+    order = np.ascontiguousarray(order, dtype=np.int64)
+    src_order = np.ascontiguousarray(src_order, dtype=np.int64)
+    cap, stash_starts, stash_at, stash_len = _reorder_plan(
+        offsets_i64, lengths, order, src_order, base, ring_limit)
+    for arr in arrays:
+        frozen = not arr.flags.writeable      # freeze() made it read-only
+        arr.flags.writeable = True
+        _reorder_segments_jit(arr, offsets_i64, lengths, order, src_order, base,
+                              np.empty(cap, dtype=arr.dtype), stash_starts, stash_at,
+                              np.empty(stash_len, dtype=arr.dtype))
+        if isinstance(arr, np.memmap):
+            arr.flush()
+        arr.flags.writeable = not frozen
+    new = np.empty(b - a, dtype=offsets.dtype)
+    new[order - a] = base + np.concatenate(([0], np.cumsum(part_lengths[order - a][:-1])))
+    frozen = not offsets.flags.writeable
+    offsets.flags.writeable = True
+    offsets[a:b] = new
+    offsets.flags.writeable = not frozen
+    return True
 
 
 def _source_stamp(source):
@@ -638,8 +789,16 @@ class SpectrumLibraryStore:
             return self.target_view()
 
         from src.utils.frag_encoding import is_isotope
-        spec_total = int(self.spectrum_lengths[:n].sum())
-        keep = ~is_isotope(self.frag_names_data[:spec_total])
+        spec_lengths = self.spectrum_lengths[:n].astype(np.int64)
+        spec_total = int(spec_lengths.sum())
+        in_order = np.concatenate(([0], np.cumsum(spec_lengths[:-1])))
+        if np.array_equal(self.spectrum_offsets[:n], in_order):
+            take = slice(0, spec_total)
+        else:
+            # a run's sort_spectra_by_rt moved them: each target's peaks, by index
+            take = _segment_gather(self.spectrum_offsets[:n], spec_lengths)
+        frag_codes = self.frag_names_data[take]
+        keep = ~is_isotope(frag_codes)
         lengths = self.frag_lengths[:n].astype(self.spectrum_lengths.dtype)
         if int(keep.sum()) != int(lengths.sum()):
             raise RuntimeError(
@@ -648,11 +807,11 @@ class SpectrumLibraryStore:
         offsets = np.zeros(n, dtype=self.spectrum_offsets.dtype)
         if n > 1:
             np.cumsum(lengths[:-1], out=offsets[1:])
-        return self._copy_targets(spectrum=(self.spectrum_mz[:spec_total][keep],
-                                            self.spectrum_int[:spec_total][keep],
+        return self._copy_targets(spectrum=(self.spectrum_mz[take][keep],
+                                            self.spectrum_int[take][keep],
                                             offsets,
                                             lengths,
-                                            self.frag_names_data[:spec_total][keep]))
+                                            frag_codes[keep]))
 
     def freeze(self):
         """Make every column read-only.
@@ -788,26 +947,59 @@ class SpectrumLibraryStore:
         return self.frag_names_data[off:off + length]
 
     def subset_entries(self, mask):
-        """Return a new store containing only entries where *mask* is True.
-
-        Pre-decoy use only (asserts no decoys): applied once, up front, to
-        drop precursors that no isolation window can ever select. Row order
-        is preserved; the key index is rebuilt from the kept arrays.
+        """Return a new store containing only entries where *mask* is True
+        (take_entries).  Row order is preserved; the key index is rebuilt
+        from the kept arrays.
         """
         mask = np.asarray(mask, dtype=bool)
         if mask.all():
             return self
         return self.take_entries(np.flatnonzero(mask))
 
+    def merge_il_twins(self):
+        """Merge the entries that differ only in I and L, at the same charge:
+        the same mass and fragments, so the search cannot tell them apart.
+        Each set keeps its first entry, with the proteins of all of them
+        (protein groups, names, genes and Protein.Ids each the union of the
+        entries' ;-separated items, in order), so protein inference sees one
+        peptide shared by those proteins rather than a unique peptide of
+        each.  Pre-decoy use only (take_entries).  Returns (store, number of
+        entries merged, number of entries they became)."""
+        import polars as pl
+        from src.utils.parse_peptides import il_form
+        sets = (pl.DataFrame({"il": [il_form(s) for s in self.mod_seq], "z": np.asarray(self.prec_z)})
+                .with_row_index("i").group_by("il", "z", maintain_order=True).agg(pl.col("i"))
+                .filter(pl.col("i").list.len() > 1)["i"].to_list())
+        if not sets:
+            return self, 0, 0
+        keep = np.ones(len(self.mod_seq), dtype=bool)
+        for entries in sets:
+            keep[entries[1:]] = False
+            for column in (self.protein_group, self.protein_name, self.genes, self.uniprot_id):
+                if column is None:
+                    continue
+                items = dict.fromkeys(item for j in entries for item in (column[j] or "").split(";") if item)
+                column[entries[0]] = ";".join(items)
+        return self.take_entries(np.flatnonzero(keep)), sum(len(e) for e in sets), len(sets)
+
     def take_entries(self, kept):
         """Return a new store of the entries at the indices *kept*, in that
         order; an index may repeat (each repeat is a separate entry).
 
-        Pre-decoy use only (asserts no decoys).  The key index is rebuilt from
-        the new arrays.
+        Kept decoys stay decoys, after the kept targets, which *kept* must
+        list first.  A kept decoy stays linked to its target (parent_idx) when
+        that target is kept, and has no target otherwise.  The key index is
+        rebuilt from the new arrays; top_n is left empty (bulk_set_top_n).
         """
-        assert self.n_decoys == 0, "take_entries is a pre-decoy operation"
         kept = np.asarray(kept, dtype=np.intp)
+        is_decoy = np.asarray(self.is_decoy, dtype=bool)[kept]
+        if np.any(is_decoy[:-1] & ~is_decoy[1:]):
+            raise ValueError("take_entries: the kept targets must come before the kept decoys")
+        n_targets = int((~is_decoy).sum())
+        new_index = np.full(len(self.mod_seq), -1, dtype=np.int64)
+        new_index[kept[~is_decoy]] = np.arange(n_targets)
+        parents = np.asarray(self.parent_idx)[kept]
+        parent_idx = np.where(parents >= 0, new_index[np.maximum(parents, 0)], -1).astype(np.int64)
         frag_counts = self.frag_lengths[kept].astype(np.int64)
         gather = np.repeat(self.frag_offsets[kept], frag_counts)
         if len(gather):
@@ -819,6 +1011,9 @@ class SpectrumLibraryStore:
             new_frag_offsets[1:] = np.cumsum(frag_counts[:-1])
 
         pre = self.spectrum_perm is not None
+        # finalized spectra are read through their own offsets: a run's
+        # sort_spectra_by_rt lays them out apart from the frag arrays
+        spec_gather = gather if pre else _segment_gather(self.spectrum_offsets[kept], frag_counts)
         return SpectrumLibraryStore(
             key_to_idx=None,
             mod_seq=self.mod_seq[kept],
@@ -831,11 +1026,11 @@ class SpectrumLibraryStore:
             protein_name=self.protein_name[kept],
             genes=self.genes[kept],
             uniprot_id=self.uniprot_id[kept],
-            spectrum_mz=None if pre else self.spectrum_mz[gather],
-            spectrum_int=None if pre else self.spectrum_int[gather],
+            spectrum_mz=None if pre else self.spectrum_mz[spec_gather],
+            spectrum_int=None if pre else self.spectrum_int[spec_gather],
             spectrum_offsets=None if pre else new_frag_offsets.copy(),
             spectrum_lengths=None if pre else frag_counts.astype(np.int32),
-            frag_names_data=None if pre else self.frag_names_data[gather],
+            frag_names_data=None if pre else self.frag_names_data[spec_gather],
             spectrum_perm=self.spectrum_perm[gather] if pre else None,
             frag_mz=self.frag_mz[gather],
             frag_int=self.frag_int[gather],
@@ -845,7 +1040,69 @@ class SpectrumLibraryStore:
             top_n_data=np.empty(0, dtype=np.int32),
             top_n_offsets=np.zeros(len(kept), dtype=np.int64),
             top_n_lengths=np.zeros(len(kept), dtype=np.int32),
-            parent_idx=np.full(len(kept), -1, dtype=np.int64),
+            parent_idx=parent_idx,
+            n_targets=n_targets,
+            n_decoys=len(kept) - n_targets,
+            is_decoy=is_decoy,
+        )
+
+    def with_decoys(self, decoys, parent_idx):
+        """A new store of this store's entries followed by *decoys*' entries,
+        as decoys: decoy i linked to this store's target *parent_idx*[i], or to
+        none at -1.  Both stores must be in the same state (finalized or not);
+        top_n is concatenated as it stands."""
+        parent_idx = np.asarray(parent_idx, dtype=np.int64)
+        if len(parent_idx) != len(decoys):
+            raise ValueError("with_decoys: one parent index per decoy")
+        if np.any(parent_idx >= self.n_targets):
+            raise ValueError("with_decoys: a decoy's parent must be one of the targets")
+        pre = self.spectrum_perm is not None
+        if pre != (decoys.spectrum_perm is not None):
+            raise ValueError("with_decoys: both stores must be finalized, or neither")
+        n_new = len(decoys)
+
+        def cat(a, b):
+            return np.concatenate([np.asarray(a), np.asarray(b)])
+
+        if pre:
+            spectrum = dict(spectrum_perm=cat(self.spectrum_perm, decoys.spectrum_perm),
+                            spectrum_mz=None, spectrum_int=None, spectrum_offsets=None,
+                            spectrum_lengths=None, frag_names_data=None)
+        else:
+            spectrum = dict(
+                spectrum_perm=None,
+                spectrum_mz=cat(self.spectrum_mz, decoys.spectrum_mz),
+                spectrum_int=cat(self.spectrum_int, decoys.spectrum_int),
+                spectrum_offsets=cat(self.spectrum_offsets,
+                                     np.asarray(decoys.spectrum_offsets) + len(self.spectrum_mz)),
+                spectrum_lengths=cat(self.spectrum_lengths, decoys.spectrum_lengths),
+                frag_names_data=cat(self.frag_names_data, decoys.frag_names_data),
+            )
+        return SpectrumLibraryStore(
+            key_to_idx=None,
+            mod_seq=cat(self.mod_seq, decoys.mod_seq),
+            seq=cat(self.seq, decoys.seq),
+            prec_mz=cat(self.prec_mz, decoys.prec_mz),
+            prec_z=cat(self.prec_z, decoys.prec_z),
+            iRT=cat(self.iRT, decoys.iRT),
+            ion_mob=cat(self.ion_mob, decoys.ion_mob),
+            protein_group=PooledStringColumn.concat([self.protein_group, decoys.protein_group]),
+            protein_name=PooledStringColumn.concat([self.protein_name, decoys.protein_name]),
+            genes=PooledStringColumn.concat([self.genes, decoys.genes]),
+            uniprot_id=PooledStringColumn.concat([self.uniprot_id, decoys.uniprot_id]),
+            **spectrum,
+            frag_mz=cat(self.frag_mz, decoys.frag_mz),
+            frag_int=cat(self.frag_int, decoys.frag_int),
+            frag_keys_data=cat(self.frag_keys_data, decoys.frag_keys_data),
+            frag_offsets=cat(self.frag_offsets, np.asarray(decoys.frag_offsets) + len(self.frag_mz)),
+            frag_lengths=cat(self.frag_lengths, decoys.frag_lengths),
+            top_n_data=cat(self.top_n_data, decoys.top_n_data),
+            top_n_offsets=cat(self.top_n_offsets, np.asarray(decoys.top_n_offsets) + len(self.top_n_data)),
+            top_n_lengths=cat(self.top_n_lengths, decoys.top_n_lengths),
+            parent_idx=cat(self.parent_idx, parent_idx),
+            n_targets=self.n_targets,
+            n_decoys=self.n_decoys + n_new,
+            is_decoy=cat(np.asarray(self.is_decoy, dtype=bool), np.ones(n_new, dtype=bool)),
         )
 
     def finalize_spectra(self, memmap_dir=None, memmap_threshold=100_000_000):
@@ -862,6 +1119,17 @@ class SpectrumLibraryStore:
         cold pages are evicted for free and re-read from SSD, rather than
         cycling through the memory compressor. The store becomes read-only
         at the fragment level (set_spectrum etc. will fail on the maps)."""
+        # TODO: drop the second copy of the fragments.  Without --iso, after
+        # finalize frag_mz/frag_int/frag_keys_data (library-file order) and
+        # spectrum_mz/spectrum_int/frag_names_data (m/z order) hold the same
+        # values at the same offsets, so the library is held (or memory-mapped)
+        # twice.  Point the frag_* arrays at the spectrum_* ones instead.
+        # Blocker: hyperscore_b_y and longest_y (spectral_fitting.fit_to_lib,
+        # the first search) pair library[i]["frags"], in file order, with the
+        # matches, in m/z order, by position, so the change would alter
+        # hyperscore, b_counts, y_counts and longest_y_ions wherever a library
+        # entry's fragments are not m/z-sorted.  Check how many are, then fix
+        # those two functions first.
         if self.spectrum_perm is None:
             return self
         total = len(self.frag_mz)
@@ -896,16 +1164,17 @@ class SpectrumLibraryStore:
             spectrum_int[lo:hi] = self.frag_int[g]
             frag_names_data[lo:hi] = self.frag_keys_data[g]
         if use_mmap:
-            # flush the filled maps, reopen read-only (clean file-backed
-            # pages), and move the frag-side arrays onto disk the same way
+            # flush the filled maps and reopen them (file-backed pages,
+            # writable for each run's sort_spectra_by_rt), and move the
+            # frag-side arrays onto disk the same way, read-only
             for name, arr in (("spectrum_mz", spectrum_mz),
                               ("spectrum_int", spectrum_int),
                               ("frag_names_data", frag_names_data)):
                 arr.flush()
             del spectrum_mz, spectrum_int, frag_names_data
-            spectrum_mz = np.load(os.path.join(memmap_dir, "spectrum_mz.npy"), mmap_mode='r')
-            spectrum_int = np.load(os.path.join(memmap_dir, "spectrum_int.npy"), mmap_mode='r')
-            frag_names_data = np.load(os.path.join(memmap_dir, "frag_names_data.npy"), mmap_mode='r')
+            spectrum_mz = np.load(os.path.join(memmap_dir, "spectrum_mz.npy"), mmap_mode='r+')
+            spectrum_int = np.load(os.path.join(memmap_dir, "spectrum_int.npy"), mmap_mode='r+')
+            frag_names_data = np.load(os.path.join(memmap_dir, "frag_names_data.npy"), mmap_mode='r+')
             for name in ("frag_mz", "frag_int", "frag_keys_data"):
                 path = os.path.join(memmap_dir, name + ".npy")
                 np.save(path, getattr(self, name))
@@ -917,6 +1186,36 @@ class SpectrumLibraryStore:
         self.spectrum_lengths = self.frag_lengths.copy()
         self.spectrum_perm = None
         return self
+
+    def sort_spectra_by_rt(self, rt):
+        """Lay the spectrum data (spectrum_mz, spectrum_int, frag_names_data)
+        and top_n data out in the order of *rt*, each entry's retention time,
+        in place.  Targets and decoys are ordered separately, each in its own
+        part of the arrays (targets first, as _copy_targets reads them).
+
+        Only the data moves: an entry keeps its index, and its offsets point
+        to the new place, so everything indexed by entry is unchanged.  A
+        spectrum's candidates, selected by RT, then sit close together in
+        memory rather than across the whole library.  A part already in
+        order is left alone; otherwise each array is streamed through once,
+        holding as much as entries move, up to _REORDER_RING_LIMIT, plus the
+        data of entries that move further (_reorder_plan); the library's RT
+        order at load (_read_from_tsv_or_parquet) keeps both small.
+        Returns whether anything moved.
+        """
+        rt = np.asarray(rt)
+        n, nt = len(self.spectrum_offsets), self.n_targets
+        moved = False
+        for a, b in ((0, nt), (nt, n)):
+            if b - a < 2:
+                continue
+            order = a + np.argsort(rt[a:b], kind="stable")
+            for offsets, lengths, arrays in (
+                    (self.spectrum_offsets, self.spectrum_lengths,
+                     (self.spectrum_mz, self.spectrum_int, self.frag_names_data)),
+                    (self.top_n_offsets, self.top_n_lengths, (self.top_n_data,))):
+                moved |= _reorder_part(offsets, lengths, arrays, order, a, b)
+        return moved
 
     def get_frags(self, idx):
         """Reconstruct the ``frags`` dict on-the-fly from original frag data.
@@ -939,6 +1238,23 @@ class SpectrumLibraryStore:
         off = self.top_n_offsets[idx]
         length = self.top_n_lengths[idx]
         return self.top_n_data[off:off + length]
+
+    def top_n_frag_mz(self, idx):
+        """The top-N fragments' m/z of the entries *idx* (an index array), in
+        one pass: (each entry's top-N count, int64; their m/z, entry after
+        entry, each entry's in get_top_n order).  What
+        ``get_spectrum(i)[get_top_n(i), 0]`` gives entry by entry."""
+        idx = np.asarray(idx, dtype=np.int64)
+        lengths = self.top_n_lengths[idx].astype(np.int64)
+        starts = np.zeros(len(idx), dtype=np.int64)
+        np.cumsum(lengths[:-1], out=starts[1:])
+        within = np.arange(int(lengths.sum()), dtype=np.int64) - np.repeat(starts, lengths)
+        top_n = self.top_n_data[np.repeat(self.top_n_offsets[idx], lengths) + within]
+        if self.spectrum_perm is not None:
+            base = np.repeat(self.frag_offsets[idx].astype(np.int64), lengths)
+            return lengths, self.frag_mz[base + self.spectrum_perm[base + top_n]]
+        base = np.repeat(self.spectrum_offsets[idx].astype(np.int64), lengths)
+        return lengths, self.spectrum_mz[base + top_n]
 
     def set_spectrum(self, idx, spectrum_array, ordered_frags=None):
         """Replace spectrum data for entry *idx*.
@@ -1722,9 +2038,19 @@ class SpectrumLibraryStore:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _decoy_sequences_and_token_masses(target_store, rules, tag):
+    def _decoy_sequences_and_token_masses(target_store, rules, tag, tag_sites="", existing_decoys=None):
         """Per-precursor Python pass: decoy sequence strings, collision
         removal, and flat per-token prefix/suffix mass sums.
+
+        *existing_decoys* maps the (I/L-form) key of each decoy the library
+        already has to its position: a target whose decoy is one of them gets
+        no new one, and is linked to it instead (``links``).
+
+        *tag_sites* (parse_peptides.tag_site_residues): for an untagged
+        library that a mass tag will label after the decoys are made, the
+        residues it labels, which rev_tag keeps in place.  A decoy is dropped
+        when it equals a target, or an earlier decoy, with I and L taken as
+        equal (il_form): the same mass and fragments.
 
         prefix[k] = masses of first k+1 tokens summed left-to-right (the
         exact fast_mass accumulation order, so b ions are bit-identical);
@@ -1733,6 +2059,7 @@ class SpectrumLibraryStore:
         """
         from src.utils.parse_peptides import (
             parse_peptide, decoy_permutation, change_seq, extract_mod, split_nterm,
+            tag_anchors, il_form,
         )
         from src.utils.chem.mass import std_aa_mass
         from src import config
@@ -1743,7 +2070,12 @@ class SpectrumLibraryStore:
 
         all_keys = list(target_store.keys())
         N = len(all_keys)
-        existing_keys = target_store.key_to_idx  # containment probe (dict or KeyIndex)
+        # Every target's key with I read as L, hashed: a sorted array is a
+        # fraction of the memory of a set of the keys themselves
+        target_il_hashes = np.sort(np.fromiter(
+            (hash((il_form(k[0]), *k[1:])) for k in all_keys), dtype=np.int64, count=N))
+        existing_decoys = existing_decoys or {}
+        links = {}                  # existing decoy position -> its target
         seen_decoy_keys = set()
         tag_re = re.compile(f"(\\({tag.name}.*?\\))") if tag else None
         close_d = {"[": "]", "(": ")"}
@@ -1774,9 +2106,14 @@ class SpectrumLibraryStore:
 
         for i in tqdm.tqdm(range(N), desc="Generating decoys", miniters=10000):
             mod_seq_i = target_store.mod_seq[i]
-            new_seq = change_seq(mod_seq_i, rules, tag=tag)
-            decoy_key = (new_seq, *all_keys[i][1:])
-            if decoy_key in existing_keys:
+            new_seq = change_seq(mod_seq_i, rules, tag=tag, tag_sites=tag_sites)
+            decoy_key = (il_form(new_seq), *all_keys[i][1:])
+            if decoy_key in existing_decoys:
+                links.setdefault(existing_decoys[decoy_key], i)
+                continue
+            h = hash(decoy_key)
+            j = np.searchsorted(target_il_hashes, h)
+            if j < N and target_il_hashes[j] == h:
                 n_target_collisions += 1
                 continue
             if decoy_key in seen_decoy_keys:
@@ -1795,7 +2132,7 @@ class SpectrumLibraryStore:
                 stripped = tokens
             perm = decoy_permutation(
                 stripped, rules,
-                anchored=[j for j, t in enumerate(tag_lists) if t] if tag else ())
+                anchored=tag_anchors(stripped, tag_lists if tag else None, tag_sites))
             new_tokens = [stripped[j] for j in perm]
             L = len(new_tokens)
 
@@ -1848,6 +2185,7 @@ class SpectrumLibraryStore:
             token_offsets[1:] = np.cumsum(token_lengths[:-1])
         return SimpleNamespace(
             all_keys=all_keys,
+            links=links,
             valid_indices=np.array(valid_indices, dtype=np.intp),
             mod_seqs=decoy_mod_seqs,
             keys=decoy_keys,
@@ -1930,8 +2268,13 @@ class SpectrumLibraryStore:
         return d_frag_counts, codes, intensities, m, frag_prec
 
     @classmethod
-    def from_target_with_decoys(cls, target_store, rules, tag=None):
+    def from_target_with_decoys(cls, target_store, rules, tag=None, tag_sites="", _existing_decoys=None):
         """Build a combined target+decoy store columnar-style.
+
+        A store that already holds decoys (the match-between-runs library's
+        first-pass decoys) keeps them: a target whose decoy is already there
+        gets no new one, and that decoy is linked to it.  The new decoys
+        follow the targets, then the decoys it had.
 
         Decoy sequences come from the same decoy_permutation / change_seq
         logic as the legacy worker path, so the generated decoy strings and
@@ -1946,10 +2289,25 @@ class SpectrumLibraryStore:
         The input store is unusable afterward; every caller rebinds.
         """
         from src.utils.logger import logger
+        from src.utils.parse_peptides import il_form
         import tqdm
         import time
 
-        decoys = cls._decoy_sequences_and_token_masses(target_store, rules, tag)
+        if target_store.n_decoys:
+            n = target_store.n_targets
+            existing_keys = {(il_form(target_store.mod_seq[i]), float(target_store.prec_z[i])): i - n
+                             for i in range(n, len(target_store))}
+            existing = target_store.take_entries(np.arange(n, len(target_store)))
+            targets = target_store.take_entries(np.arange(n))
+            combined, links = cls.from_target_with_decoys(targets, rules, tag, tag_sites,
+                                                          _existing_decoys=existing_keys)
+            parent_idx = np.full(len(existing), -1, dtype=np.int64)
+            parent_idx[list(links)] = list(links.values())
+            logger.info(f"{len(existing):,} decoys already in the library, {len(links):,} of them "
+                        f"their target's; {combined.n_decoys:,} made for the other targets")
+            return combined.with_decoys(existing, parent_idx)
+
+        decoys = cls._decoy_sequences_and_token_masses(target_store, rules, tag, tag_sites, _existing_decoys)
         all_keys = decoys.all_keys
         valid_indices = decoys.valid_indices
         N = len(all_keys)
@@ -2074,7 +2432,7 @@ class SpectrumLibraryStore:
         is_decoy = np.zeros(N + M, dtype=bool)
         is_decoy[N:] = True
 
-        return cls(
+        store = cls(
             key_to_idx=None,
             spectrum_perm=spectrum_perm,
             mod_seq=mod_seq,
@@ -2105,6 +2463,7 @@ class SpectrumLibraryStore:
             n_decoys=M,
             is_decoy=is_decoy,
         )
+        return (store, decoys.links) if _existing_decoys is not None else store
 
     # ------------------------------------------------------------------
     # Factory: build tagged store from target + mass tag
@@ -2495,6 +2854,12 @@ class SpectrumLibraryStore:
         ion_type_codes = get_ion_type(codes)
         loss_codes = get_loss(codes)
 
+        # Decoys, 1/0 as other libraries write them (TSV has no boolean)
+        decoy_columns = {}
+        is_decoy = np.asarray(self.is_decoy[:N], dtype=bool)
+        if is_decoy.any():
+            decoy_columns = {"Decoy": pl.Series(is_decoy.astype(np.int8)).gather(entry_idx_pl)}
+
         return pl.DataFrame({
             "ModifiedPeptide": mod_seq,
             "StrippedPeptide": seq,
@@ -2512,26 +2877,32 @@ class SpectrumLibraryStore:
             "ProteinGroup": protein_group,
             "ProteinName": protein_name,
             "Genes": genes,
+            **decoy_columns,
         })
 
     # ------------------------------------------------------------------
     # Factory: direct TSV parser
     # ------------------------------------------------------------------
     @classmethod
-    def from_tsv(cls, spec_lib_file):
+    def from_tsv(cls, spec_lib_file, keep_decoys=False):
         from src.utils.logger import logger
         logger.info("using: SpectrumLibraryStore.from_tsv")
-        return cls._read_from_tsv_or_parquet(spec_lib_file, "tsv")
+        return cls._read_from_tsv_or_parquet(spec_lib_file, "tsv", keep_decoys)
 
     @classmethod
-    def from_parquet(cls, spec_lib_file):
+    def from_parquet(cls, spec_lib_file, keep_decoys=False):
         from src.utils.logger import logger
         logger.info("using: SpectrumLibraryStore.from_parquet")
-        return cls._read_from_tsv_or_parquet(spec_lib_file, "parquet")
+        return cls._read_from_tsv_or_parquet(spec_lib_file, "parquet", keep_decoys)
 
     @classmethod
-    def _read_from_tsv_or_parquet(cls, spec_lib_file, file_type):
-        """Parse a DIA-NN / FragPipe TSV or Parquet directly into columnar form."""
+    def _read_from_tsv_or_parquet(cls, spec_lib_file, file_type, keep_decoys=False):
+        """Parse a DIA-NN / FragPipe TSV or Parquet directly into columnar form.
+
+        The rows its Decoy column marks are dropped, unless *keep_decoys*
+        (the match-between-runs library, whose decoys are the first pass's):
+        then they are the store's decoys, after its targets, with no target
+        each (decoy generation links them, from_target_with_decoys)."""
         from src.utils.logger import logger
         import polars as pl
         import time
@@ -2618,7 +2989,10 @@ class SpectrumLibraryStore:
 
         decoy_diag = (lf.filter(decoy_mask).select(["_mod_pep_raw", "_prec_z"])
                       .unique().select(pl.len()))
-        lf = lf.filter(~decoy_mask)
+        if keep_decoys:
+            lf = lf.with_columns(decoy_mask.alias("_decoy"))
+        else:
+            lf = lf.filter(~decoy_mask)
 
         ## Check for non-valid AAs
         x_mask = _utf8("StrippedPeptide").str.contains("X", literal=True).fill_null(False)
@@ -2721,6 +3095,7 @@ class SpectrumLibraryStore:
             _first("_genes"),
             _first("_uniprot_id"),
             _first("_prec_mz"),
+            *([_first("_decoy")] if keep_decoys else []),
             pl.col("_ridx").min().alias("_first_ridx"),
         )
 
@@ -2745,7 +3120,7 @@ class SpectrumLibraryStore:
         logger.info(f"Parsing spectral library: {null_res['n_rows'].item():,} fragment rows "
                     f"(after decoy/invalid filtering)")
 
-        if decoy_n.item() > 0:
+        if decoy_n.item() > 0 and not keep_decoys:
             logger.info(f"{decoy_n.item()} decoy precursors removed from input library")
         if invalid_res["n"].item() > 0:
             logger.info(f"{invalid_res['n'].item()} precursors with non-standard residues "
@@ -2755,8 +3130,14 @@ class SpectrumLibraryStore:
             progress.close()
             return cls._empty()
 
-        # First-appearance precursor order, then contiguous _pidx
-        prec_df = (prec_df.sort("_first_ridx").drop("_first_ridx")
+        # Precursors in library retention time order (first appearance breaks
+        # ties), then contiguous _pidx.  Every array is laid out in this order,
+        # so the entries a spectrum's RT window selects sit close together in
+        # memory; each run then reorders the fragment data by its calibrated
+        # RT (sort_spectra_by_rt), which this order keeps short
+        # Kept decoys follow the targets
+        order = (["_decoy"] if keep_decoys else []) + ["_iRT", "_first_ridx"]
+        prec_df = (prec_df.sort(order).drop("_first_ridx")
                    .with_row_index("_pidx"))
 
         # Duplicate fragment keys (identical type+number+loss+charge):
@@ -2805,6 +3186,11 @@ class SpectrumLibraryStore:
         genes_arr = np.array(prec_df["_genes"].to_list(), dtype=object)
         uniprot_id_arr = np.array(prec_df["_uniprot_id"].to_list(), dtype=object)
         parent_idx_arr = np.full(n, -1, dtype=np.int64)
+        decoy_fields = {}
+        if keep_decoys:
+            is_decoy_arr = prec_df["_decoy"].to_numpy().astype(bool)
+            n_decoys = int(is_decoy_arr.sum())
+            decoy_fields = dict(n_targets=n - n_decoys, n_decoys=n_decoys, is_decoy=is_decoy_arr)
         _stage("built precursor arrays")
 
         # Original frags: frag_df is already one contiguous block per precursor
@@ -2866,6 +3252,7 @@ class SpectrumLibraryStore:
             top_n_offsets=np.zeros(n, dtype=np.int64),
             top_n_lengths=np.zeros(n, dtype=np.int32),
             parent_idx=parent_idx_arr,
+            **decoy_fields,
         )
 
     # ------------------------------------------------------------------
@@ -2991,6 +3378,15 @@ class SpectrumLibraryStore:
         import polars as pl
         import tqdm
 
+        if self.n_decoys:
+            # A decoy's modifications are its target's, moved: editing them
+            # here would not make the decoy of the edited target
+            # TODO: apply the edits to a library with decoys instead of
+            # refusing (a match-between-runs library searched on its own):
+            # edit the targets, then give each kept decoy its edited
+            # target's modifications at the decoy's positions
+            raise JModError("This library holds decoys (a match-between-runs library), so "
+                            "--strip_mod, --add_fixed_mod and --add_variable_mod cannot be applied to it")
         if self.is_finalized:
             # New m/z values change each spectrum's sort order: go back to the
             # pre-finalize form, which keeps only that order
