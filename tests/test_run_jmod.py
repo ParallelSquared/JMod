@@ -314,8 +314,8 @@ class TestMatchBetweenRuns:
             runs.append((runState.file_name, rest[-2], config.args.use_emp_rt))
             _finish(runState)
 
-        def build_mbr_library(combined_ids, *rest):
-            mbr_inputs.append(combined_ids)
+        def build_mbr_library(combined_ids, first_pass_runs, experiment_dir, *rest):
+            mbr_inputs.append((combined_ids, experiment_dir))
             return SimpleNamespace(target_decoy_ratio=1.0), None
 
         monkeypatch.setattr(experiment, "process_run", process_run)
@@ -330,8 +330,9 @@ class TestMatchBetweenRuns:
         assert mbr_experiment.runs == [("a.mzML", first_pass, False), ("b.mzML", first_pass, False),
                                        ("a.mzML", experiment_dir, True), ("b.mzML", experiment_dir, True)]
         assert [args[1] for args in combined] == [first_pass, experiment_dir]
-        assert mbr_experiment.mbr_inputs == ["combined IDs"]  # built from the first pass
-        assert (tmp_path / "experiment" / "mbr_library").is_dir()
+        # built from the first pass, into the experiment folder itself
+        assert mbr_experiment.mbr_inputs == [("combined IDs", experiment_dir)]
+        assert not (tmp_path / "experiment" / "mbr_library").exists()
 
     def test_the_mbr_library_is_built_with_a_tag_that_has_no_decoy_channel(self, experiment, monkeypatch):
         """The MBR pass reads the input library again, so its tag is taken fresh
@@ -346,7 +347,7 @@ class TestMatchBetweenRuns:
 
         seen = []
         monkeypatch.setattr(experiment, "write_mbr_library",
-                            lambda combined_ids, runs, mbr_dir, mass_tag, *rest: seen.append(mass_tag) or "path")
+                            lambda combined_ids, runs, experiment_dir, mass_tag, *rest: seen.append(mass_tag) or "path")
         monkeypatch.setattr(experiment, "load_library", lambda path, *rest, **kw: (None, False, None))
         monkeypatch.setattr(experiment, "prepare_library", lambda *args: SimpleNamespace())
         _, mbr_tag = experiment.build_mbr_library("ids", {}, "dir", None, None, "memmap_dir")
@@ -377,7 +378,8 @@ def finished(monkeypatch, tmp_path, combined):
     monkeypatch.setattr(run_jmod, "resolve_tags", lambda: (None, None))
     library_inputs = []
     monkeypatch.setattr(run_jmod, "write_mbr_library",
-                        lambda ids, runs, mbr_dir, *tags: library_inputs.append((ids, config.args.speclib)))
+                        lambda ids, runs, experiment_dir, *tags: library_inputs.append((ids, config.args.speclib))
+                        or os.path.join(experiment_dir, run_jmod.MBR_LIBRARY))
     experiment_dir = tmp_path / "experiment"
     library = tmp_path / "lib.tsv"
     library.write_text("")  # only its existence is checked; loading it is stubbed
@@ -391,6 +393,44 @@ def finished(monkeypatch, tmp_path, combined):
                            combined=combined)
 
 
+class TestMbrPlots:
+    """The MBR library's RT alignment plots: pages of mbr.pdf in the experiment
+    folder with --debug, and not drawn at all without."""
+
+    @pytest.fixture
+    def drawn(self, monkeypatch):
+        calls = []
+
+        def mbr_library_rts(ids, fdr, pdf=None, decoy_ids=None):
+            calls.append(pdf is not None)
+            if pdf is not None:
+                import matplotlib.pyplot as plt
+                fig = plt.figure()
+                pdf.savefig(fig)
+                plt.close(fig)
+            return "rts"
+
+        monkeypatch.setattr(run_jmod, "mbr_library_rts", mbr_library_rts)
+        return calls
+
+    def test_not_drawn_without_debug(self, drawn, tmp_path, monkeypatch):
+        monkeypatch.setattr(config.args, "debug", False)
+        assert run_jmod._mbr_library_rts("ids", None, str(tmp_path)) == "rts"
+        assert drawn == [False] and os.listdir(tmp_path) == []
+
+    def test_with_debug_they_are_mbr_pdf(self, drawn, tmp_path, monkeypatch):
+        monkeypatch.setattr(config.args, "debug", True)
+        assert run_jmod._mbr_library_rts("ids", None, str(tmp_path)) == "rts"
+        assert drawn == [True] and os.listdir(tmp_path) == [run_jmod.MBR_PLOTS]
+
+    def test_an_earlier_one_is_kept(self, drawn, tmp_path, monkeypatch):
+        monkeypatch.setattr(config.args, "debug", True)
+        (tmp_path / run_jmod.MBR_PLOTS).write_text("earlier")
+        run_jmod._mbr_library_rts("ids", None, str(tmp_path))
+        assert (tmp_path / run_jmod.MBR_PLOTS).read_text() == "earlier"
+        assert len(list(tmp_path.glob("mbr_*.pdf"))) == 1
+
+
 class TestMakeLibrary:
     """--make_library builds a finished experiment's MBR library, without searching."""
 
@@ -402,7 +442,7 @@ class TestMakeLibrary:
         run_jmod.main()
         assert finished.combined == []  # nothing recombined
         assert [i.equals(ids) for i, _ in finished.library_inputs] == [True]
-        assert (finished.dir / "mbr_library").is_dir()
+        assert not (finished.dir / "mbr_library").exists()  # the library goes in the experiment folder
 
     def test_an_older_experiment_is_combined_first_from_its_runs(self, finished):
         # No JMod_config.json and no experiment report: the settings are a run's,

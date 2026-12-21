@@ -34,7 +34,7 @@ from src.utils.logger import logger
 from src.utils.parse_peptides import change_seq, tag_site_residues, untag_sequences
 from src.utils.errors import JModError
 from src.utils.figures import (BLUE, BLUE_RAMP, DARK_BLUE, GRID_COLOR, LIGHT_BLUE, MUTED_COLOR, ORANGE,
-                               SURFACE_COLOR, TEXT_COLOR, save_figure)
+                               SURFACE_COLOR, TEXT_COLOR)
 from src.utils.misc_functions import datestamped
 from src.utils.run_report import pdf_pages, write_experiment_report as write_experiment_qc_report
 
@@ -380,7 +380,7 @@ def first_pass_decoy_ids(completed_run_folders, fdr_threshold, qvalue_column=Non
     return pl.concat(frames, how="vertical_relaxed") if frames else None
 
 
-def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None, decoy_ids=None):
+def mbr_library_rts(combined_ids, fdr_threshold, pdf=None, qvalue_column=None, decoy_ids=None):
     """One aligned RT for every untagged precursor the first pass identified,
     target or decoy (*decoy_ids*, first_pass_decoy_ids): decoys go through
     the same selection and alignment as the targets, so that in the
@@ -403,8 +403,9 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None, de
 
     The alignment is fitted on the targets alone, and applied to both.
 
-    Writes the plots to *mbr_dir*.  Returns one row per untag_prec and
-    is_decoy, with its rt.
+    With *pdf* (an open PdfPages: --debug's mbr.pdf), its pages: the library's
+    size by run, then each run's alignment to the reference.  Returns one row
+    per untag_prec and is_decoy, with its rt.
     """
     qvalue_column = qvalue_column or "Qvalue"
     ids = combined_ids.filter(pl.col(qvalue_column) < fdr_threshold, ~pl.col("is_decoy"))
@@ -429,8 +430,9 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None, de
                 f"which has the most IDs ({n_targets[reference]:,})")
     reference_rts = units[reference].filter(~pl.col("is_decoy")).drop("is_decoy").rename({"rt": "reference_rt"})
 
-    lowess_dir = os.path.join(mbr_dir, "lowess")
-    os.makedirs(lowess_dir, exist_ok=True)
+    if pdf is not None:
+        _add_page(pdf, plot_library_size_by_run(combined_ids.filter(~pl.col("is_decoy")), fdr_threshold,
+                                                qvalue_column))
     aligned = [units[reference].with_columns(pl.lit(True).alias("is_reference"))]
     for unit in sorted(units):
         if unit == reference:
@@ -443,14 +445,14 @@ def mbr_library_rts(combined_ids, fdr_threshold, mbr_dir, qvalue_column=None, de
             continue
         shared_rt = shared["rt"].to_numpy()
         delta, kept, curve = _fit_rt_alignment(shared_rt, shared["reference_rt"].to_numpy())
-        plot_rt_alignment(shared_rt, delta, kept, curve, name, lowess_dir)
+        if pdf is not None:
+            _add_page(pdf, plot_rt_alignment(shared_rt, delta, kept, curve, name))
         rt = units[unit]["rt"].to_numpy()
         aligned.append(units[unit].with_columns(
             pl.Series("rt", rt + np.interp(rt, curve[:, 0], curve[:, 1])),
             pl.lit(False).alias("is_reference"),
         ))
 
-    plot_library_size_by_run(combined_ids.filter(~pl.col("is_decoy")), fdr_threshold, qvalue_column, mbr_dir)
     return (
         pl.concat(aligned)
         .group_by("untag_prec", "is_decoy")
@@ -938,7 +940,7 @@ class _ExperimentReport:
                       handlelength=1.2, handleheight=1.2, borderaxespad=0)
 
 
-def plot_library_size_by_run(targets, fdr_threshold, qvalue_column, mbr_dir):
+def plot_library_size_by_run(targets, fdr_threshold, qvalue_column):
     """Lines: how large the MBR library grows as runs are added, counting every
     untagged precursor identified in that run or an earlier one.
 
@@ -948,7 +950,7 @@ def plot_library_size_by_run(targets, fdr_threshold, qvalue_column, mbr_dir):
     line for the run-level IDs of *targets* (the first pass's combined
     targets, at their run-level q-value, Qvalue), one
     for those that also pass the global q-value, each labelled with its final
-    size.
+    size.  Returns the figure.
     """
     run_idxs = sorted(targets["run_idx"].unique().to_list())
     run_q, global_q = "Qvalue", "Global_Qvalue"
@@ -987,7 +989,7 @@ def plot_library_size_by_run(targets, fdr_threshold, qvalue_column, mbr_dir):
     ax.set_ylabel("Untagged Precursors", color=MUTED_COLOR)
     ax.set_title("MBR library size by run", loc="center", color=TEXT_COLOR)
     _legend_below(ax)
-    save_figure(os.path.join(mbr_dir, "library_size_by_run.png"), fig)
+    return fig
 
 
 def _greedy_run_order(ids_by_run):
@@ -1005,9 +1007,10 @@ def _greedy_run_order(ids_by_run):
     return order
 
 
-def plot_rt_alignment(rt, delta, kept, curve, name, lowess_dir):
+def plot_rt_alignment(rt, delta, kept, curve, name):
     """Two panels for one run: its RT difference to the reference with the
-    LOWESS fit, and what is left of the difference after the correction."""
+    LOWESS fit, and what is left of the difference after the correction.
+    Returns the figure."""
     rt, delta = rt[kept], delta[kept]
     residual = delta - np.interp(rt, curve[:, 0], curve[:, 1])
 
@@ -1027,7 +1030,13 @@ def plot_rt_alignment(rt, delta, kept, curve, name, lowess_dir):
     axes[0].legend(loc="upper right", frameon=False, fontsize=9, labelcolor=MUTED_COLOR)
     fig.suptitle(f"RT alignment of {name} to the reference ({int(kept.sum()):,} shared precursors)",
                  x=0.01, ha="left", color=TEXT_COLOR)
-    save_figure(os.path.join(lowess_dir, name.replace(", ", "_").replace(" ", "_") + ".png"), fig)
+    return fig
+
+
+def _add_page(pdf, fig):
+    # *fig* as the next page of *pdf*, then closed
+    pdf.savefig(fig, bbox_inches="tight")
+    plt.close(fig)
 
 
 def _figure_width(n_columns):

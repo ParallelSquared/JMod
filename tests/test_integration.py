@@ -42,7 +42,7 @@ def _find_run_folders(output_dir):
 
     Found by name -- <data file>_results, with a datestamp when the name was
     taken, and a run_failed_ prefix if the run failed -- since the output
-    folder also holds the experiment's own, such as first_pass/ and mbr_library/.
+    folder also holds the experiment's own, such as first_pass/.
     """
     stem = os.path.splitext(os.path.basename(TEST_MZML))[0]
     pattern = re.compile(rf"(run_failed_)?{re.escape(stem)}_results(_\d{{4}}(_\d\d){{5}})?")
@@ -346,7 +346,7 @@ def mbr_pipeline_results(request):
     yield {
         'output_dir': experiment_dir,
         'first_pass_dir': os.path.join(experiment_dir, 'first_pass'),
-        'mbr_dir': os.path.join(experiment_dir, 'mbr_library'),
+        'mbr_library': os.path.join(experiment_dir, 'mbr_library.parquet'),
     }
 
     shutil.rmtree(temp_dir, ignore_errors=True)
@@ -364,8 +364,8 @@ def _completed_run_folders(parent_dir):
 @pytest.mark.slow
 class TestMBRIntegration:
     """--mbr on the same data file twice: a first pass in first_pass/, an MBR
-    library of its IDs in mbr_library/, then the final pass under the normal
-    names.
+    library of its IDs, mbr_library.parquet, then the final pass under the
+    normal names.
 
     Both runs are the same file, which also tests determinism and run order:
     in each pass the two runs must give the same IDs, so nothing about a run
@@ -385,17 +385,17 @@ class TestMBRIntegration:
         assert n_ids[0] > 0, "The first pass identified nothing"
         assert n_ids[0] == n_ids[1], f"IDs differ between the two first-pass runs of the same file: {n_ids}"
 
-    def test_mbr_library_and_its_plots_are_written(self, mbr_pipeline_results):
-        mbr_dir = mbr_pipeline_results['mbr_dir']
-        for name in ('mbrlib.parquet', 'library_size_by_run.png'):
-            assert os.path.isfile(os.path.join(mbr_dir, name)), f"{name} not in mbr_library/"
-        assert os.listdir(os.path.join(mbr_dir, 'lowess')) == ['run_2.png']  # run 1 is the reference
+    def test_mbr_library_is_written_in_the_experiment_folder(self, mbr_pipeline_results):
+        assert os.path.isfile(mbr_pipeline_results['mbr_library'])
+        # its plots only with --debug, and no folder of its own
+        assert not os.path.exists(os.path.join(mbr_pipeline_results['output_dir'], 'mbr.pdf'))
+        assert not os.path.exists(os.path.join(mbr_pipeline_results['output_dir'], 'mbr_library'))
 
     @staticmethod
     def _mbr_library(mbr_pipeline_results):
-        """mbrlib.parquet with each row's untag_prec, and Decoy (0 throughout
+        """mbr_library.parquet with each row's untag_prec, and Decoy (0 throughout
         when the first pass identified no decoy)."""
-        library = pd.read_parquet(os.path.join(mbr_pipeline_results['mbr_dir'], 'mbrlib.parquet'))
+        library = pd.read_parquet(mbr_pipeline_results['mbr_library'])
         if 'Decoy' not in library:
             library = library.assign(Decoy=0)
         return library.assign(untag_prec=library['ModifiedPeptide'] + '_' + library['PrecursorCharge'].astype(str))

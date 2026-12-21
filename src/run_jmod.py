@@ -202,15 +202,13 @@ def _match_between_runs(combined_ids, first_pass_runs, run_files, experiment_dir
     """The final pass: search every file again, against a library of the first
     pass's IDs (*combined_ids*) with their RTs aligned across runs.
 
-    The library and its plots go in mbr_library/; the runs' results take the
-    normal names, as without MBR.
+    The library goes in the experiment folder (write_mbr_library); the runs'
+    results take the normal names, as without MBR.
     """
     logger.info("")
     logger.info("Match between runs: building the library from the first pass's IDs",
                 extra={"highlight": True})
-    mbr_dir = datestamped(os.path.join(experiment_dir, "mbr_library"))
-    os.makedirs(mbr_dir)
-    spectrumLibrary, mass_tag = build_mbr_library(combined_ids, first_pass_runs, mbr_dir, SILAC, mod_edits,
+    spectrumLibrary, mass_tag = build_mbr_library(combined_ids, first_pass_runs, experiment_dir, SILAC, mod_edits,
                                                   os.path.join(temp_folder, "mbr_library_mmap"))
     target_decoy_ratio = spectrumLibrary.target_decoy_ratio
 
@@ -234,8 +232,9 @@ def run_make_library(experiment_dir):
     any options typed on the command line, e.g. -l for a library that has
     moved.  The IDs are its combined_filtered_IDs.parquet (see _experiment_ids),
     which is made from the run folders first if the experiment has none.  The
-    library goes in <experiment_dir>/mbr_library/, as with --mbr; one run gives
-    a library of its own IDs at their RTs.
+    library goes in the experiment folder, as with --mbr (write_mbr_library);
+    one run gives a library of its own IDs at their RTs.  The log is a
+    JMod_log.log in *experiment_dir*, datestamped beside the experiment's own.
     """
     if not os.path.isdir(experiment_dir):
         raise JModError(f"Experiment folder not found: {experiment_dir}")
@@ -249,9 +248,7 @@ def run_make_library(experiment_dir):
                         f"{os.path.abspath(config.args.speclib)}), from {config.args.config_json}. "
                         f"If it has moved, pass its current path with -l")
 
-    mbr_dir = datestamped(os.path.join(experiment_dir, "mbr_library"))
-    os.makedirs(mbr_dir)
-    set_log_filepath(os.path.join(mbr_dir, "JMod_log.log"))
+    set_log_filepath(datestamped(os.path.join(experiment_dir, "JMod_log.log")))
     logger.info(f"Match between runs for {os.path.abspath(experiment_dir)}")
     logger.info(f"Settings from {config.args.config_json}")
     for warning in config.config_warnings:
@@ -264,9 +261,9 @@ def run_make_library(experiment_dir):
                                            config.args.add_variable_mod, config.args.max_variable_mods,
                                            config.args.define_mod)
     combined_ids = _experiment_ids(experiment_dir, run_folders)
-    write_mbr_library(combined_ids, run_folders, mbr_dir, mass_tag, SILAC, mod_edits)
+    mbr_lib_path = write_mbr_library(combined_ids, run_folders, experiment_dir, mass_tag, SILAC, mod_edits)
     logger.info("")
-    logger.info(f"Search with it: -l {os.path.abspath(os.path.join(mbr_dir, 'mbrlib.parquet'))} --use_emp_rt")
+    logger.info(f"Search with it: -l {os.path.abspath(mbr_lib_path)} --use_emp_rt")
 
 
 def run_inspect_library(lib_file):
@@ -466,7 +463,8 @@ def _start_experiment_log():
 
     Everything the experiment makes goes in one folder: the log, the
     configuration, the runs' results folders, the experiment's reports and, as
-    needed, first_pass/, mbr_library/ and a memory-mapped library.  Where, from
+    needed, first_pass/, the MBR library (and with --debug its plots) and a
+    memory-mapped library.  Where, from
     the output folder (-o, or the GUI's), or the first data file's folder when
     there is none: see experiment_folder.  Returns it.
     """
@@ -799,14 +797,13 @@ def build_library(lib_file, memmap_dir, mass_tag, SILAC, mod_edits):
     return prepare_library(targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel), mass_tag
 
 
-def build_mbr_library(combined_ids, first_pass_runs, mbr_dir, SILAC, mod_edits, memmap_dir):
+def build_mbr_library(combined_ids, first_pass_runs, experiment_dir, SILAC, mod_edits, memmap_dir):
     """The match-between-runs search library, from the first pass's IDs.
 
     The input library's entries for the precursors the first pass identified,
     with their RTs aligned across runs (multi_run.mbr_library_rts), go through
     the same decoys, tagging and isotopes as the first pass's library.  The
-    entries are also written to <mbr_dir>/mbrlib.parquet, next to the
-    alignment plots.
+    entries are also written to the experiment folder (write_mbr_library).
 
     Returns (the frozen library, the mass tag), as build_library does.  The
     library is read again here, so the tag is taken fresh from the settings:
@@ -816,7 +813,7 @@ def build_mbr_library(combined_ids, first_pass_runs, mbr_dir, SILAC, mod_edits, 
     tagged.
     """
     mass_tag = set_config_tag(available_tags, config.args.tag, config.args.channels)
-    mbr_lib_path = write_mbr_library(combined_ids, first_pass_runs, mbr_dir, mass_tag, SILAC, mod_edits)
+    mbr_lib_path = write_mbr_library(combined_ids, first_pass_runs, experiment_dir, mass_tag, SILAC, mod_edits)
     # The second pass searches the library as written, its first-pass decoys
     # kept; its modifications are already the edited ones
     targets, library_tag_bool, source_channel = load_library(mbr_lib_path, mass_tag, None, keep_decoys=True)
@@ -824,17 +821,23 @@ def build_mbr_library(combined_ids, first_pass_runs, mbr_dir, SILAC, mod_edits, 
     return prepare_library(targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel), mass_tag
 
 
-def write_mbr_library(combined_ids, first_pass_runs, mbr_dir, mass_tag, SILAC, mod_edits):
-    """Write the match-between-runs library to <mbr_dir>/mbrlib.parquet,
-    next to the alignment plots, and return its path: the input library's
+# The match-between-runs library, and with --debug its plots, in the experiment folder
+MBR_LIBRARY = "mbr_library.parquet"
+MBR_PLOTS = "mbr.pdf"
+
+
+def write_mbr_library(combined_ids, first_pass_runs, experiment_dir, mass_tag, SILAC, mod_edits):
+    """Write the match-between-runs library to <experiment_dir>/MBR_LIBRARY
+    (datestamped if one is there already) and return its path: the input library's
     entries for the precursors in *combined_ids*, and the decoys the first
     pass's runs (*first_pass_runs*, {run index: results folder}) identified
     as well (marked in its Decoy column), each with its RT aligned across
     runs (mbr_library_rts).  Searched, it gets decoys only for the targets
-    whose decoy is not among them (prepare_library).
+    whose decoy is not among them (prepare_library).  With --debug the
+    alignment's plots go in <experiment_dir>/MBR_PLOTS (_mbr_library_rts).
     """
-    library_rts = mbr_library_rts(combined_ids, config.args.fdr, mbr_dir,
-                                  decoy_ids=first_pass_decoy_ids(first_pass_runs, config.args.fdr))
+    library_rts = _mbr_library_rts(combined_ids, first_pass_decoy_ids(first_pass_runs, config.args.fdr),
+                                   experiment_dir)
     targets, library_tag_bool, source_channel = load_library(config.args.speclib, mass_tag, mod_edits)
     untag_prec = library_untag_prec(targets, mass_tag, SILAC)
     library = mbr_targets(targets, library_rts.filter(~pl.col("is_decoy")), mass_tag, SILAC, untag_prec)
@@ -844,10 +847,28 @@ def write_mbr_library(combined_ids, first_pass_runs, mbr_dir, mass_tag, SILAC, m
     if made is not None:
         library = library.with_decoys(made, np.full(len(made), -1, dtype=np.int64))
         logger.info(f"MBR library: {len(made):,} first-pass decoys")
-    mbr_lib_path = os.path.join(mbr_dir, "mbrlib.parquet")
+    mbr_lib_path = datestamped(os.path.join(experiment_dir, MBR_LIBRARY))
     library.to_diann_df().write_parquet(mbr_lib_path)
     logger.info(f"MBR library written to {os.path.abspath(mbr_lib_path)}")
     return mbr_lib_path
+
+
+def _mbr_library_rts(combined_ids, decoy_ids, experiment_dir):
+    """mbr_library_rts at the run's FDR.  With --debug its plots are pages of
+    <experiment_dir>/MBR_PLOTS (datestamped if one is there already); without,
+    they are not drawn."""
+    if not config.args.debug:
+        return mbr_library_rts(combined_ids, config.args.fdr, decoy_ids=decoy_ids)
+    out = datestamped(os.path.join(experiment_dir, MBR_PLOTS))
+    part = out + ".part"
+    try:
+        with run_report.pdf_pages()(part) as pdf:
+            library_rts = mbr_library_rts(combined_ids, config.args.fdr, pdf, decoy_ids=decoy_ids)
+        os.replace(part, out)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return library_rts
 
 
 def load_library(lib_file, mass_tag, mod_edits, keep_decoys=False):

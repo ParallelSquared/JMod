@@ -187,6 +187,17 @@ def _first_pass_ids(rows, is_decoy=False, qvalue=0.001):
                          "is_decoy": [is_decoy] * n})
 
 
+class _Pages:
+    """Stands in for an open PdfPages: each page's title."""
+
+    def __init__(self):
+        self.titles = []
+
+    def savefig(self, fig, **kwargs):
+        title = fig.get_suptitle() or fig.axes[0].get_title()
+        self.titles.append(title)
+
+
 class TestMbrLibraryRts:
     def test_runs_are_aligned_to_the_run_with_most_ids(self, tmp_path):
         # Run 2 has the most IDs; run 1 elutes everything 2 minutes later, and
@@ -194,15 +205,22 @@ class TestMbrLibraryRts:
         shared = [(f"P{i}_2", 10.0 + i) for i in range(40)]
         rows = ([(2, prec, rt, 0.9) for prec, rt in shared + [("REF_2", 60.0), ("REF2_2", 61.0)]]
                 + [(1, prec, rt + 2.0, 0.9) for prec, rt in shared] + [(1, "ONLY_2", 72.0, 0.9)])
-        rts = dict(mbr_library_rts(_first_pass_ids(rows), 0.01, str(tmp_path)).select("untag_prec", "rt").iter_rows())
+        pages = _Pages()
+        rts = dict(mbr_library_rts(_first_pass_ids(rows), 0.01, pages).select("untag_prec", "rt").iter_rows())
         assert rts["P5_2"] == pytest.approx(15.0)      # the reference run's own RT
         assert rts["ONLY_2"] == pytest.approx(70.0)    # aligned onto the reference's time scale
-        assert (tmp_path / "library_size_by_run.png").is_file()
-        assert (tmp_path / "lowess" / "run_1.png").is_file()
+        # The library's size, then run 1's alignment (run 2 is the reference)
+        assert pages.titles == ["MBR library size by run", "RT alignment of run 1 to the reference (40 shared precursors)"]
+
+    def test_no_plots_without_a_pdf(self, tmp_path):
+        rows = [(1, "AAA_2", 10.0, 0.9), (2, "AAA_2", 11.0, 0.9)]
+        with patch("src.multi_run.plot_rt_alignment") as rt, patch("src.multi_run.plot_library_size_by_run") as size:
+            mbr_library_rts(_first_pass_ids(rows), 0.01)
+        assert not rt.called and not size.called
 
     def test_best_scoring_channel_gives_the_rt(self, tmp_path):
         rows = [(1, "AAA_2", 10.0, 0.9), (1, "AAA_2", 12.0, 0.5)]  # e.g. two channels of one run
-        assert mbr_library_rts(_first_pass_ids(rows), 0.01, str(tmp_path)).rows() == [("AAA_2", False, 10.0)]
+        assert mbr_library_rts(_first_pass_ids(rows), 0.01).rows() == [("AAA_2", False, 10.0)]
 
     def test_decoys_go_through_the_targets_selection_and_alignment(self, tmp_path):
         # Run 1 elutes 2 minutes later than run 2, the reference; the alignment
@@ -213,7 +231,7 @@ class TestMbrLibraryRts:
         decoys = pl.concat([_first_pass_ids([(1, "DECOY_2", 32.0, 0.5), (2, "REFDECOY_2", 40.0, 0.5)],
                                             is_decoy=True),
                             _first_pass_ids([(1, "FAILS_2", 30.0, 0.1)], is_decoy=True, qvalue=0.5)])
-        rts = mbr_library_rts(targets, 0.01, str(tmp_path), decoy_ids=decoys)
+        rts = mbr_library_rts(targets, 0.01, decoy_ids=decoys)
         decoy_rts = dict(rts.filter(pl.col("is_decoy")).select("untag_prec", "rt").iter_rows())
         assert decoy_rts == pytest.approx({"DECOY_2": 30.0, "REFDECOY_2": 40.0})
         assert rts.filter(~pl.col("is_decoy")).height == 41
@@ -223,7 +241,7 @@ class TestMbrLibraryRts:
         targets = _first_pass_ids([(1, prec, rt, 0.9) for prec, rt in shared + [("ONE_2", 70.0)]]
                                   + [(2, prec, rt + 2.0, 0.9) for prec, rt in shared])
         decoys = _first_pass_ids([(2, f"D{i}_2", 20.0, 0.5) for i in range(10)], is_decoy=True)
-        rts = mbr_library_rts(targets, 0.01, str(tmp_path), decoy_ids=decoys)
+        rts = mbr_library_rts(targets, 0.01, decoy_ids=decoys)
         assert dict(rts.select("untag_prec", "rt").iter_rows())["P5_2"] == pytest.approx(15.0)  # run 1's
 
 

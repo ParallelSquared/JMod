@@ -393,7 +393,7 @@ JMod produces multiple output files. Each search writes them to a folder determi
 - ```filtered_precursors.parquet```: IDs filtered at the FDR threshold with every column
 - ```Summary.txt```: Summary of precursor & protein identifications
 
-With `--mbr`, the first search of each file is in `first_pass/` and the match between runs library is in `mbr_library/`.
+With `--mbr`, the first search of each file is in `first_pass/` and the match between runs library is `mbr_library.parquet`
 
 #### Channel-level FDR
 
