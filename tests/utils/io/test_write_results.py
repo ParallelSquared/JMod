@@ -126,6 +126,17 @@ def _counted(file_name, channels, silac_channels=None):
     return df
 
 
+def test_id_counts_follow_the_runs_fdr(monkeypatch):
+    # Two precursors at q 0.001, one at 0.03: one more ID at 5% than at 1%
+    df = _counted("run.mzML", [0, 0, 0]).assign(Qvalue=[0.001, 0.001, 0.03])
+    monkeypatch.setattr(write_results.config.args, "fdr", 0.05)
+    lines = id_table_lines(id_counts(df))
+    assert lines[0] == "IDs at 5% FDR, run.mzML"
+    assert lines[-1].split() == ["total", "3", "3"]
+    monkeypatch.setattr(write_results.config.args, "fdr", 0.001)
+    assert id_table_lines(id_counts(df.iloc[:0])) == ["IDs at 0.1% FDR: none"]
+
+
 def test_id_table_label_free_is_one_level():
     lines = id_table_lines(id_counts(_counted("C:/data/run.mzML", [0, 0, 0])))
     assert lines == ["IDs at 1% FDR, run.mzML",

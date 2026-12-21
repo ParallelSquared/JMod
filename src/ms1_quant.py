@@ -195,7 +195,7 @@ def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,timeplex=
 
     #only quantify confident precs
     if config.args.unfiltered_quant: #this will not execute if you specificy --unfiltered_quant (inherently stored as false)
-        fdc = fdc[fdc["Qvalue"] < 0.01].reset_index(drop=True)
+        fdc = fdc[fdc["Qvalue"] < config.args.fdr].reset_index(drop=True)
 
     if mass_tag:
         # The fit builds each set's channels from the tag, which carries the decoy
@@ -277,7 +277,7 @@ def quantify_ms1(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, 
     # below reads a subset of these.
     _quant_rows = fdx[~fdx["is_decoy"]]
     if config.args.unfiltered_quant:
-        _quant_rows = _quant_rows[_quant_rows["Qvalue"] < 0.01]
+        _quant_rows = _quant_rows[_quant_rows["Qvalue"] < config.args.fdr]
     dc = dc.frame_for(_quant_rows)
     del _quant_rows
 

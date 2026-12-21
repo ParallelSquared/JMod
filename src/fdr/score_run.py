@@ -35,7 +35,7 @@ def _plex_set_scores(fdx, spectra, dc, target_decoy_ratio, results_folder):
     # dc is a reader, not a frame: every scan of every scored precursor --
     # targets, decoys and the decoy channel, which the model compares
     scan_coeffs = dc.frame_for(fdx)
-    return run_plex_scoring(fdx, target_decoy_ratio, results_folder, config.fdr_threshold,
+    return run_plex_scoring(fdx, target_decoy_ratio, results_folder, config.args.fdr,
                             scan_coeffs=scan_coeffs, scan_cycles=scan_cycles)
 
 
@@ -54,7 +54,7 @@ def score_ids(fdc, spectra, dc, mass_tag, SILAC, target_decoy_ratio, results_fol
     else:
         logger.info("Scoring precursors (1 channel)")
         fdx = score_precursors(fdc.reset_index(drop=True), target_decoy_ratio, config.score_model,
-                               config.fdr_threshold, folder=results_folder)
+                               config.args.fdr, folder=results_folder)
         fdx['PredVal'] = fdx['PredVal'].fillna(0)
         fdx['Qvalue'] = fdx['Qvalue'].fillna(1)
     return fdx
@@ -73,7 +73,7 @@ def channel_fdr(fdx_quant, channel_ids, fdc_list_cols, dc, spectra, library, mas
     # apex scan's fragments straight from polars, and ms1_quant's outputs
     from src.fdr.fdr_channel import channel_qvalues, run_channel_fdr
     channel_features = run_channel_fdr(channel_ids, fdc_list_cols, dc, spectra, library, mass_tag,
-                                       results_folder, config.fdr_threshold)
+                                       results_folder, config.args.fdr)
     if channel_features is not None:
         fdx_quant["Channel_Qvalue"] = channel_qvalues(fdx_quant, channel_features)
         fdx_quant["ChannelScore"] = channel_qvalues(fdx_quant, channel_features, "ChannelScore")

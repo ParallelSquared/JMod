@@ -13,7 +13,7 @@
 #  limitations under the License.
 
 """What a run writes about its IDs: the ID counts (report_id_counts), one
-table per file of the IDs at ID_COUNT_FDR in each channel, into the log and
+table per file of the IDs at the run's FDR (--fdr) in each channel, into the log and
 Summary.txt; the ID plots (write_id_plots), into <run>/ids/; and the ID tables
 (write_results), every scored precursor, the filtered IDs (filtered_ids), and
 the narrower tables of both.  Writing only: every column is made before
@@ -29,13 +29,11 @@ from src.utils.figures import BLUE, CHANNEL_COLORS, MUTED_COLOR, ORANGE, panel, 
 from src.utils.logger import logger
 
 
-# The ID counts' FDR, in the log and Summary.txt
-ID_COUNT_FDR = 0.01
 _ID_COUNT_KEYS = ["file_name", "channel", "silac_channel"]
 
 
 def id_counts(df):
-    """The run's IDs at ID_COUNT_FDR, one row per (file, channel, SILAC
+    """The run's IDs at its FDR (--fdr), one row per (file, channel, SILAC
     channel), columns (kind, level), kind "Precursors" (untag_prec) or
     "Proteins" (protein groups, protein_group).  The real channels only: the
     decoy channel's IDs are none.
@@ -48,7 +46,7 @@ def id_counts(df):
     """
     real = ~df["is_decoy_channel"].astype(bool) if "is_decoy_channel" in df.columns else True
     targets = (df["is_decoy"] == False) & real
-    passes = lambda column: df[column] < ID_COUNT_FDR          # NaN passes nothing
+    passes = lambda column: df[column] < config.args.fdr       # NaN passes nothing
     levels = [("Q", passes("Qvalue"), passes("Qvalue"))]
     if {"Channel_Qvalue", "Protein_Channel_Qvalue"} <= set(df.columns) and df["Channel_Qvalue"].notna().any():
         levels.append(("chan Q", passes("Channel_Qvalue"), passes("Protein_Channel_Qvalue")))
@@ -94,7 +92,7 @@ def id_table_lines(table, timeplex=False, silac=False, gap=3):
     channels sorted as numbers, the totals last, and over each kind's columns
     the kind ("Precursors", "Proteins") when it has more than one."""
     if table.empty:
-        return [f"IDs at {ID_COUNT_FDR:.0%} FDR: none"]
+        return [f"IDs at {_percent(config.args.fdr)} FDR: none"]
     columns = list(table.columns)
     two_levels = any(sum(k == kind for k, _ in columns) > 1 for kind, _ in columns)
     lines = []
@@ -111,7 +109,7 @@ def id_table_lines(table, timeplex=False, silac=False, gap=3):
         def line(cells):
             return (" " * gap).join(cell.rjust(width) for cell, width in zip(cells, widths)).rstrip()
 
-        lines.append(f"IDs at {ID_COUNT_FDR:.0%} FDR, {os.path.basename(str(file_name))}")
+        lines.append(f"IDs at {_percent(config.args.fdr)} FDR, {os.path.basename(str(file_name))}")
         if two_levels:
             # each kind's name over its columns, from the first of them
             spans, at = [], len(key_names)
@@ -123,6 +121,11 @@ def id_table_lines(table, timeplex=False, silac=False, gap=3):
             lines.append((" " * lead + (" " * gap).join(kind.ljust(width) for kind, width in spans)).rstrip())
         lines += [line(header), *map(line, body), line(total), ""]
     return lines[:-1]
+
+def _percent(fraction):
+    # 0.01 as "1%", 0.001 as "0.1%"
+    return f"{100 * fraction:g}%"
+
 
 def report_id_counts(df, results_folder=None):
     """The run's ID table (id_counts): into the log, its run-level IDs alone
@@ -141,9 +144,9 @@ def report_id_counts(df, results_folder=None):
 
 def filtered_ids(df):
     """The rows of *df* (pandas) that are the run's filtered IDs: targets, in a
-    real channel, at Qvalue < config.fdr_threshold.  A boolean array."""
+    real channel, at Qvalue < config.args.fdr.  A boolean array."""
     return np.logical_and.reduce([~df["is_decoy"].astype(bool), ~df["is_decoy_channel"].astype(bool),
-                                  (df["Qvalue"] < config.fdr_threshold).to_numpy()])
+                                  (df["Qvalue"] < config.args.fdr).to_numpy()])
 
 
 def write_full_parquet(df, path):

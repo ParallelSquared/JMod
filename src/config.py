@@ -192,8 +192,6 @@ score_model = "xg"
 
 tree_max_depth = 20
 
-fdr_threshold = 0.01
-
 
 #############################################
 
@@ -382,6 +380,10 @@ def setup(GUI_config_json=None):
     if not args.speclib:
         raise JModError("No spectral library given: set speclib in the config JSON "
                         "or pass -l / --speclib")
+    args.fdr = float(args.fdr)
+    # A fraction: q-values below it pass (1 keeps every ID with q < 1)
+    if not 0 < args.fdr <= 1:
+        raise JModError(f"--fdr must be above 0 and at most 1 (0.01 is 1% FDR), not {args.fdr:g}")
 
     # One path (a JSON string) or several (a JSON list, or -i given repeatedly).
     # Left as given: each run's path is written into its results.

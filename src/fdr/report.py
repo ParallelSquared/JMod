@@ -70,30 +70,46 @@ def write_scoring_report(table, importance, folder, fdr_threshold, unit):
 
 
 def target_count(table, fdr_threshold):
-    """The targets of *table* at Qvalue <= *fdr_threshold*."""
-    return int((table.filter(~pl.col("is_decoy"))["Qvalue"] <= fdr_threshold).sum())
+    """The targets of *table* at Qvalue < *fdr_threshold*, as JMod's filters count them."""
+    return int((table.filter(~pl.col("is_decoy"))["Qvalue"] < fdr_threshold).sum())
 
 
-# The x axis of IDS_PLOT runs from 0 to this
-Q_RANGE = 0.1
+# The q-value axis of the IDs plots (IDS_PLOT, and report_channel's): log, from
+# this to 1, so the threshold's region and each curve's whole run both show,
+# whatever --fdr is
+Q_AXIS_MIN = 1e-4
 
 
-def plot_ids_vs_qvalue(table, folder, fdr_threshold=0.01, unit="plex set"):
+def qvalue_steps(ax, q, **style):
+    """The number of *q* at or below each q-value: a step at each, carried on
+    to 1, where any above 1 are drawn.  Returns the lowest, for log_q_axis
+    (None when *q* is empty)."""
+    shown = np.sort(np.minimum(np.asarray(q, dtype=float), 1.0))
+    ax.step(np.append(shown, 1.0), np.append(np.arange(1, shown.size + 1), shown.size), where="post", **style)
+    return shown[0] if shown.size else None
+
+
+def log_q_axis(ax, lowest):
+    """The q-value axis: log, from Q_AXIS_MIN (or *lowest*, the lowest q drawn,
+    when below it) to 1."""
+    ax.set_xscale("log")
+    ax.set_xlim(min(Q_AXIS_MIN, lowest) if lowest else Q_AXIS_MIN, 1.0)
+
+
+def plot_ids_vs_qvalue(table, folder, fdr_threshold, unit="plex set"):
     """Targets at or below each Qvalue, with the threshold marked.  Into
     *folder*/IDS_PLOT."""
     targets = table.filter(~pl.col("is_decoy"))
     fig, ax = plt.subplots(figsize=(7, 4.5))
     q = targets["Qvalue"].drop_nulls().drop_nans().to_numpy()
-    shown = np.sort(q[q <= Q_RANGE])
-    n_at = int((q <= fdr_threshold).sum())
-    ax.step(np.append(shown, Q_RANGE), np.append(np.arange(1, shown.size + 1), shown.size),
-            where="post", label=f"{n_at:,} at {fdr_threshold:g}")
+    n_at = int((q < fdr_threshold).sum())
+    lowest = qvalue_steps(ax, q, label=f"{n_at:,} below {fdr_threshold:g}")
     ax.axvline(fdr_threshold, color="grey", linestyle=":", linewidth=1)
-    ax.set_xlim(0, Q_RANGE)
+    log_q_axis(ax, lowest)
     ax.set_xlabel("Qvalue")
     ax.set_ylabel(f"Target {unit}s at or below it")
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=8, loc="lower right")
+    ax.legend(fontsize=8, loc="upper left")        # on the log axis the curve starts low and right
     ax.set_title(f"{unit.capitalize()}s vs Qvalue")
     fig.tight_layout()
     save_figure(os.path.join(folder, IDS_PLOT), fig)
@@ -125,7 +141,7 @@ def score_violin(ax, values, x, colour):
         ax.plot([x - 0.18, x + 0.18], [np.median(values)] * 2, color="white", linewidth=1.6, solid_capstyle="butt")
 
 
-def plot_score(table, folder, fdr_threshold=0.01, unit="plex set"):
+def plot_score(table, folder, fdr_threshold, unit="plex set"):
     """A violin of logit(PredVal) for the targets (blue) and the decoys (grey),
     each with its median (white), and the score the targets' Qvalue cuts at at
     *fdr_threshold* (black, across both); above the targets, those passing out
@@ -136,7 +152,7 @@ def plot_score(table, folder, fdr_threshold=0.01, unit="plex set"):
     q = (table["Qvalue"].cast(pl.Float64).fill_null(np.nan).to_numpy() if "Qvalue" in table.columns
          else np.full(score.shape, np.nan))
     scored = np.isfinite(score)
-    passing = ~is_decoy & scored & (q <= fdr_threshold)
+    passing = ~is_decoy & scored & (q < fdr_threshold)
     fig, ax = panel()
     for i, (rows, colour) in enumerate([(~is_decoy & scored, BLUE), (is_decoy & scored, DECOY_COLOR)]):
         score_violin(ax, clipped_logit(score[rows]), i, colour)
@@ -188,10 +204,10 @@ def _feature_panel(ax, title):
         ax.spines[spine].set_visible(False)
 
 
-def plot_feature_distributions(table, importance, folder, fdr_threshold=0.01, n=N_PLOTTED_FEATURES,
+def plot_feature_distributions(table, importance, folder, fdr_threshold, n=N_PLOTTED_FEATURES,
                                unit="plex set"):
     """How the *n* features with the most gain (*importance*) are distributed
-    in three groups: the IDs (targets at Qvalue <= *fdr_threshold*), the other
+    in three groups: the IDs (targets at Qvalue < *fdr_threshold*), the other
     targets (non-ID targets: above it, or with none), and the decoys -- the
     model's stand-in for false targets, so what separates the IDs from them is
     what it uses.  Into *folder*:
@@ -210,7 +226,7 @@ def plot_feature_distributions(table, importance, folder, fdr_threshold=0.01, n=
     if "Qvalue" not in table.columns:
         return
     targets = ~table["is_decoy"].cast(pl.Boolean)
-    ids = targets & (table["Qvalue"] <= fdr_threshold).fill_null(False)
+    ids = targets & (table["Qvalue"] < fdr_threshold).fill_null(False)
     groups = {"IDs": ids, "non-ID targets": targets & ~ids, "decoys": ~targets}
     sizes = {g: int(mask.sum()) for g, mask in groups.items()}
     share = importance[IMPORTANCE_COLUMN].sort_values(ascending=False)
@@ -219,7 +235,7 @@ def plot_feature_distributions(table, importance, folder, fdr_threshold=0.01, n=
     if not top:
         return
     labels = {g: f"{g} ({sizes[g]:,})" for g in groups}
-    ids_label = f"IDs = target {unit}s at Qvalue <= {fdr_threshold:g}"
+    ids_label = f"IDs = target {unit}s at Qvalue < {fdr_threshold:g}"
     clip = f"{_DISTRIBUTION_CLIP[0]:g}-{_DISTRIBUTION_CLIP[1]:g}th percentile"
     values = {f: {g: _feature_values(table, mask, f) for g, mask in groups.items()} for f in top}
 

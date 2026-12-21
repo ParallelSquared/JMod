@@ -235,6 +235,9 @@ Some commonly used search parameters are listed below. A more extensive list of 
   How IDs are rolled up to protein groups. Each group is scored by the probability that at least one of its peptides is right, 1 - the product of the peptides' PEPs.
   default = restricted (each Protein.Ids string, less the proteins parsimony leaves out: precursors of A, B and A;B make 3 groups)
   other options: parsimony (groups inferred by parsimony from the library's Protein.Ids), library (the library's protein groups as written, as DIA-NN's --no-prot-inf)
+--fdr
+  The FDR threshold for reporting IDs, selecting precursors for training/scoring by Channel FDR, and MS1 quantification
+  default = 0.01 (1% FDR)
 
 --free_apex
   Allow channels to be quantified in different scans. For example, useful for non-coeluting channels caused by deuterium.
@@ -380,14 +383,14 @@ uv run python path/to/run_jmod.py --inspect_library path/to/library.parquet --ta
 
 JMod produces multiple output files. Each search writes them to a folder determined by -o or 'Output Folder' in the GUI, with one results folder per searched file. Below is a brief description of the main outputs alongside an example directory structure. A more comprehensive description of each output file can be found [here.](/Help/outputs.pdf)
 
-- ```combined_filtered_IDs.parquet```: IDs from all searched files filtered at 1% FDR, with global q-values
+- ```combined_filtered_IDs.parquet```: IDs from all searched files filtered at the FDR threshold
 - ```combined_proteins.parquet```: Protein groups in every run and channel, with their MaxLFQ quantities and q-values
 - ```experiment_report.pdf```: Figures comparing the searched files: IDs, intensity and missed cleavages per run, and data completeness
 - ```experiment_qc_report.pdf```: Every searched run's QC page
 - ```JMod_config.json```: Configuration file for this current search
 - ```JMod_log.log```: Log of the search
-- ```filtered_IDs.parquet```: IDs filtered at 1% FDR with select columns
-- ```filtered_precursors.parquet```: IDs filtered at 1% FDR with every column
+- ```filtered_IDs.parquet```: IDs filtered at the FDR threshold with select columns
+- ```filtered_precursors.parquet```: IDs filtered at the FDR threshold with every column
 - ```Summary.txt```: Summary of precursor & protein identifications
 
 With `--mbr`, the first search of each file is in `first_pass/` and the match between runs library is in `mbr_library/`.

@@ -8,6 +8,14 @@ import src.config as config
 from src.utils.errors import JModError
 
 
+class TestFdrFlag:
+    def test_one_percent_by_default(self):
+        assert config.parser.parse_args([]).fdr == 0.01
+
+    def test_given_as_a_fraction(self):
+        assert config.parser.parse_args(["--fdr", "0.05"]).fdr == 0.05
+
+
 class TestDataFileFlag:
     def test_repeated_i_gives_a_list(self):
         args = config.parser.parse_args(["-i", "a.mzML", "-i", "b.mzML"])
@@ -110,6 +118,22 @@ class TestSetup:
         monkeypatch.setattr(config.args, "mzml", "a.mzML")
         config.setup()
         assert config.args.mzml == ["a.mzML"]
+
+    @pytest.mark.parametrize("fdr", [0, -0.01, 1.5, 5])
+    def test_an_fdr_outside_0_and_1_raises(self, inputs, monkeypatch, fdr):
+        monkeypatch.setattr(config.args, "fdr", fdr)
+        with pytest.raises(JModError, match="--fdr must be above 0 and at most 1"):
+            config.setup()
+
+    def test_an_fdr_of_1_is_allowed(self, inputs, monkeypatch):
+        monkeypatch.setattr(config.args, "fdr", 1)
+        config.setup()
+        assert config.args.fdr == 1.0
+
+    def test_fdr_from_a_json_is_a_number(self, inputs, monkeypatch):
+        monkeypatch.setattr(config.args, "fdr", "0.05")
+        config.setup()
+        assert config.args.fdr == 0.05
 
     def test_modifications_added_by_an_earlier_experiment_are_forgotten(self, inputs):
         config.diann_mods["Label"] = 8.0

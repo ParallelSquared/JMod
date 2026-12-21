@@ -207,6 +207,18 @@ default_dict = {
         'special_upload': False,
         'values': ['parsimony', 'restricted', 'library']
     },
+    'fdr': {  ## the FDR threshold: every q-value cut-off (run-level, channel, protein, global), the IDs
+              ## written as filtered, the ones MS1 quantifies and the match-between-runs library takes
+        'flags': ('--fdr',),
+        'default': 0.01,
+        'takes_value': True,
+        'in_GUI': False,
+        'type': 'float',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': '+<1'
+    },
     'free_apex': {
         'flags': ('--free_apex',),
         'default': False,

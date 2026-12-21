@@ -182,7 +182,7 @@ def _combine(completed_run_folders, parent_dir, target_decoy_ratio):
     the experiment folder).  Returns the combined table, or None when no run
     completed."""
     if len(completed_run_folders) >= 1:
-        return combine_runs(completed_run_folders, parent_dir, target_decoy_ratio, config.fdr_threshold,
+        return combine_runs(completed_run_folders, parent_dir, target_decoy_ratio, config.args.fdr,
                             protein_mode=config.args.protein_groups)
     return None
 
@@ -298,7 +298,7 @@ def run_combine_results(experiment_dir):
     set_log_filepath(datestamped(os.path.join(experiment_dir, "JMod_log.log")))
     logger.info(f"Combining the results of {os.path.abspath(experiment_dir)}", extra={"highlight": True})
     logger.info(f"{len(run_folders)} completed run(s)")
-    combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders), config.fdr_threshold,
+    combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders), config.args.fdr,
                  protein_mode=config.args.protein_groups)
     logger.info("")
     logger.info(f"Output at {os.path.abspath(experiment_dir)}", extra={"highlight": True})
@@ -362,7 +362,7 @@ def _experiment_ids(experiment_dir, run_folders):
         return pl.read_parquet(combined_path)
     logger.info("No combined IDs yet: combining the runs first")
     return combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders),
-                        config.fdr_threshold, protein_mode=config.args.protein_groups)
+                        config.args.fdr, protein_mode=config.args.protein_groups)
 
 
 def _library_target_decoy_ratio(run_folders):
@@ -833,8 +833,8 @@ def write_mbr_library(combined_ids, first_pass_runs, mbr_dir, mass_tag, SILAC, m
     runs (mbr_library_rts).  Searched, it gets decoys only for the targets
     whose decoy is not among them (prepare_library).
     """
-    library_rts = mbr_library_rts(combined_ids, config.fdr_threshold, mbr_dir,
-                                  decoy_ids=first_pass_decoy_ids(first_pass_runs, config.fdr_threshold))
+    library_rts = mbr_library_rts(combined_ids, config.args.fdr, mbr_dir,
+                                  decoy_ids=first_pass_decoy_ids(first_pass_runs, config.args.fdr))
     targets, library_tag_bool, source_channel = load_library(config.args.speclib, mass_tag, mod_edits)
     untag_prec = library_untag_prec(targets, mass_tag, SILAC)
     library = mbr_targets(targets, library_rts.filter(~pl.col("is_decoy")), mass_tag, SILAC, untag_prec)
@@ -1460,7 +1460,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
     del channel_ids
-    ids = protein_fdr(ids, config.fdr_threshold, mode=config.args.protein_groups, target_decoy_ratio=ratio)
+    ids = protein_fdr(ids, config.args.fdr, mode=config.args.protein_groups, target_decoy_ratio=ratio)
     ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
     write_id_plots(ids, results_folder)

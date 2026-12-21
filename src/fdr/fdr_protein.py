@@ -102,7 +102,7 @@ def protein_fdr(ids, fdr_threshold, mode="restricted", target_decoy_ratio=1.0):
     ids = assign_protein_groups(ids, fdr_threshold, mode)
     ids["Protein_Qvalue"] = protein_run_qvalues(ids, fdr_threshold, precursor_peps(ids, target_decoy_ratio))
     n = ids.loc[ids["Protein_Qvalue"] < fdr_threshold, "protein_group"].nunique()
-    logger.info(f"Protein groups at {fdr_threshold:.0%} FDR: {n}")
+    logger.info(f"Protein groups at {100 * fdr_threshold:g}% FDR: {n}")
     if "ChannelScore" in ids.columns:
         logger.info("Computing Protein Channel FDR")
         ids["Protein_Channel_Qvalue"] = protein_channel_qvalues(ids)
@@ -186,7 +186,7 @@ def experiment_protein_fdr(ids, fdr_threshold, mode="restricted", target_decoy_r
         new["Protein_Channel_Qvalue"] = channel_q
     ids = ids.assign(**new)
     n = ids.loc[ids["Protein_Global_Qvalue"] < fdr_threshold, "protein_group"].nunique()
-    logger.info(f"Protein groups at {fdr_threshold:.0%} global FDR: {n}")
+    logger.info(f"Protein groups at {100 * fdr_threshold:g}% global FDR: {n}")
     return ids, maps
 
 

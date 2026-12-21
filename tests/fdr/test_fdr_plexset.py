@@ -378,17 +378,17 @@ class TestPlotFeatureDistributions:
                             index=pd.Index(list(features), name="feature"))
 
     def test_both_plots_written(self, tmp_path):
-        plot_feature_distributions(self._features(), self._importance("good", "sparse"), str(tmp_path))
+        plot_feature_distributions(self._features(), self._importance("good", "sparse"), str(tmp_path), 0.01)
         assert os.path.exists(tmp_path / ECDF_PLOT) and os.path.exists(tmp_path / HIST_PLOT)
 
     def test_features_not_in_the_table_or_never_valued_are_left_out(self, tmp_path):
         features = self._features().with_columns(empty=pl.lit(None, dtype=pl.Float64))
-        plot_feature_distributions(features, self._importance("not_there", "empty"), str(tmp_path))
+        plot_feature_distributions(features, self._importance("not_there", "empty"), str(tmp_path), 0.01)
         assert not os.listdir(tmp_path)
 
     def test_nothing_without_a_qvalue(self, tmp_path):
         plot_feature_distributions(self._features().drop("Qvalue"), self._importance("good"),
-                                   str(tmp_path))
+                                   str(tmp_path), 0.01)
         assert not os.listdir(tmp_path)
 
 

@@ -12,7 +12,8 @@ from matplotlib.colors import to_rgb
 import numpy as np
 import polars as pl
 
-from src.fdr.report import DECOY_COLOR, clipped_logit, plot_feature_importance, score_violin
+from src.fdr.report import (DECOY_COLOR, clipped_logit, log_q_axis, plot_feature_importance, qvalue_steps,
+                            score_violin)
 from src.utils.figures import channel_colors, channel_linestyles, panel, save_figure
 from src.utils.logger import logger
 
@@ -50,11 +51,9 @@ def _styles(groups):
 
 IDS_PLOT = "ids_vs_channel_qvalue.png"
 RETAINED_PLOT = "ids_retained_at_channel_qvalue.png"
-# The x axis of IDS_PLOT runs from 0 to this
-Q_RANGE = 0.1
 
 
-def plot_ids_vs_channel_qvalue(features, folder, fdr_threshold=0.01):
+def plot_ids_vs_channel_qvalue(features, folder, fdr_threshold):
     """Each real channel's number of precursors at Channel_Qvalue <= q, against
     q, with the run's threshold marked.  Into *folder*/IDS_PLOT; nothing if
     there are no channel q-values."""
@@ -63,19 +62,17 @@ def plot_ids_vs_channel_qvalue(features, folder, fdr_threshold=0.01):
         return
     fig, ax = panel()
     groups = _by_channel(features, "Channel_Qvalue")
+    lowest = []
     for (channel, decoy, q, _), style in zip(groups, _styles(groups)):
         if decoy or q.size == 0:            # the decoy channel has no q-values
             continue
-        n_at = int((q <= fdr_threshold).sum())
-        # a step at each q-value on the axis, carried on to its edge
-        shown = np.sort(q[q <= Q_RANGE])
-        ax.step(np.append(shown, Q_RANGE), np.append(np.arange(1, shown.size + 1), shown.size),
-                where="post", label=f"{channel:g}: {n_at} at {fdr_threshold:g}", **style)
+        n_at = int((q < fdr_threshold).sum())
+        lowest.append(qvalue_steps(ax, q, label=f"{channel:g}: {n_at} below {fdr_threshold:g}", **style))
     ax.axvline(fdr_threshold, color="grey", linestyle=":", linewidth=1)
-    ax.set_xlim(0, Q_RANGE)
+    log_q_axis(ax, min(lowest) if lowest else None)
     ax.set_xlabel("Channel_Qvalue")
     ax.set_ylabel("Precursors at or below it")
-    ax.legend(fontsize=8, loc="lower right")       # the curves start high: that corner is empty
+    ax.legend(fontsize=8, loc="upper left")        # on the log axis the curves start low and right: that corner is empty
     fig.suptitle("IDs vs Channel_Qvalue")
     save_figure(os.path.join(folder, IDS_PLOT), fig)
 
@@ -85,9 +82,9 @@ def _has_channel_qvalues(features):
 
 
 def retained_counts(features, fdr_threshold):
-    """{real channel: (its rows at Channel_Qvalue <= *fdr_threshold*, all its
+    """{real channel: (its rows at Channel_Qvalue < *fdr_threshold*, all its
     rows)}, in channel order.  The rows are the IDs the channel FDR scored."""
-    return {channel: (int((q <= fdr_threshold).sum()), q.size + n_null)
+    return {channel: (int((q < fdr_threshold).sum()), q.size + n_null)
             for channel, decoy, q, n_null in _by_channel(features, "Channel_Qvalue") if not decoy}
 
 
@@ -102,9 +99,9 @@ def _is_dark(colour):
     return 0.299 * r + 0.587 * g + 0.114 * b < 0.6
 
 
-def plot_ids_retained(features, folder, fdr_threshold=0.01):
+def plot_ids_retained(features, folder, fdr_threshold):
     """A stacked bar per real channel: of its IDs, those retained at
-    Channel_Qvalue <= *fdr_threshold* (the channel's colour, with the share
+    Channel_Qvalue < *fdr_threshold* (the channel's colour, with the share
     retained) and those removed (a lighter shade of it).  Into
     *folder*/RETAINED_PLOT; nothing if there are no channel q-values."""
     if not _has_channel_qvalues(features):
@@ -124,7 +121,7 @@ def plot_ids_retained(features, folder, fdr_threshold=0.01):
     ax.set_ylabel("IDs")
     ax.set_ylim(0, ax.get_ylim()[1] * 1.12)       # room for the legend above the bars
     ax.legend(fontsize=8, loc="upper right", ncol=2)
-    fig.suptitle(f"IDs retained at Channel_Qvalue <= {fdr_threshold:g}")
+    fig.suptitle(f"IDs retained at Channel_Qvalue < {fdr_threshold:g}")
     save_figure(os.path.join(folder, RETAINED_PLOT), fig)
 
 
@@ -135,23 +132,23 @@ MAX_COUNTED_VIOLINS = 7
 
 
 def score_cutoffs(features, fdr_threshold):
-    """{real channel: its lowest ChannelScore at Channel_Qvalue <=
+    """{real channel: its lowest ChannelScore at Channel_Qvalue <
     *fdr_threshold*, None if no row gets there}, in channel order: the score
     the channel's q-values cut at."""
     rows = features.filter(~pl.col("is_decoy_channel"))
-    passed = (rows.filter(pl.col("Channel_Qvalue") <= fdr_threshold)
+    passed = (rows.filter(pl.col("Channel_Qvalue") < fdr_threshold)
               .group_by("channel").agg(pl.col("ChannelScore").min()))
     lowest = dict(passed.iter_rows())
     return {channel: lowest.get(channel) for channel in sorted(rows["channel"].unique().to_list())}
 
 
 def _passing(rows, channel, fdr_threshold):
-    """(rows of *channel* at Channel_Qvalue <= *fdr_threshold*, its rows with a score)."""
+    """(rows of *channel* at Channel_Qvalue < *fdr_threshold*, its rows with a score)."""
     rows = rows.filter((pl.col("channel") == channel) & pl.col("ChannelScore").is_not_null())
-    return int((rows["Channel_Qvalue"] <= fdr_threshold).sum()), rows.height
+    return int((rows["Channel_Qvalue"] < fdr_threshold).sum()), rows.height
 
 
-def plot_channel_scores(features, folder, fdr_threshold=0.01):
+def plot_channel_scores(features, folder, fdr_threshold):
     """A violin per channel of logit(ChannelScore), the decoy channel in grey,
     with each channel's median (white) and, for a real channel, the score its
     Channel_Qvalue cuts at at *fdr_threshold* (black; score_cutoffs), and its
@@ -191,7 +188,7 @@ def plot_channel_scores(features, folder, fdr_threshold=0.01):
     save_figure(os.path.join(folder, SCORE_PLOT), fig)
 
 
-def plot_channel_fdr(features, folder, importance=None, fdr_threshold=0.01):
+def plot_channel_fdr(features, folder, fdr_threshold, importance=None):
     """The channel-FDR plots of a run into *folder*: IDs vs Channel_Qvalue, the
     IDs it retains at *fdr_threshold*, and the feature importance if there is
     one."""

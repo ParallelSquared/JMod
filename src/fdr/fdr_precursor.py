@@ -20,6 +20,7 @@ import os
 import numpy as np
 import polars as pl
 
+from src import config
 from src.fdr.model import CV_FOLDS, MIN_DECOYS, fit_semi_supervised
 from src.utils.logger import logger
 from src.utils.errors import JModError
@@ -62,7 +63,7 @@ XGB_MAX_DEPTH = 10
 XGB_ROUNDS = 500
 
 
-def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder=None):
+def score_precursors(fdc, target_decoy_ratio, model_type="rf", fdr_t=None, folder=None):
     """
     Parameters
     ----------
@@ -71,8 +72,8 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
     model_type : string [autogluon]
                  Type of ML model used to discriminate targets and decoys.
                  Only 'autogluon' is supported in this implementation.
-    fdr_t : float
-        False discovery rate threshold.
+    fdr_t : float, optional
+        The FDR threshold for the scoring report; by default the run's, --fdr.
     folder : str, optional
         The run's results folder: the scoring report goes into its scoring/
         (report.write_scoring_report), as the plex-set scoring's does.
@@ -86,6 +87,8 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf",fdr_t=0.01, folder
     or more real ones: mass_tags.resolve_decoy_channel), so every row is
     trained on and counted.
     """
+    if fdr_t is None:
+        fdr_t = config.args.fdr
 
     assert model_type in ["lda", "rf", "xg"], 'model_type must be one of ["lda", "rf", "xg"]'
 

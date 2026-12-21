@@ -31,13 +31,13 @@ class TestChannelFdrPlots:
         assert retained_counts(self._scored(), 0.5) == {0.0: (2, 2), 4.0: (2, 2)}
 
     def test_every_channel_fdr_plot(self, tmp_path):
-        plot_channel_fdr(self._scored(), str(tmp_path), importance=self._importance())
+        plot_channel_fdr(self._scored(), str(tmp_path), 0.01, importance=self._importance())
         for name in (IDS_PLOT, RETAINED_PLOT, IMPORTANCE_PLOT):
             assert (tmp_path / name).exists()
         assert not (tmp_path / "ECDF").exists()
 
     def test_no_ids_plot_without_channel_qvalues(self, tmp_path):
-        plot_channel_fdr(self._scored().drop("Channel_Qvalue"), str(tmp_path))
+        plot_channel_fdr(self._scored().drop("Channel_Qvalue"), str(tmp_path), 0.01)
         assert not list(tmp_path.iterdir())
 
     @staticmethod
@@ -64,7 +64,7 @@ class TestChannelStyles:
 class TestChannelScores:
     @staticmethod
     def _scored(n=30):
-        # channels 0 and 4 real, 20 the decoy; channel 4 has no row at q <= 0.01
+        # channels 0 and 4 real, 20 the decoy; channel 4 has no row at q < 0.01
         rng = np.random.default_rng(0)
         channel = np.repeat([0.0, 4.0, 20.0], n)
         score = rng.uniform(0, 1, channel.size)
@@ -76,18 +76,19 @@ class TestChannelScores:
 
     def test_the_cutoff_is_the_lowest_passing_score(self):
         f = self._scored()
-        passing = f.filter((pl.col("channel") == 0) & (pl.col("Channel_Qvalue") <= 0.01))
+        passing = f.filter((pl.col("channel") == 0) & (pl.col("Channel_Qvalue") < 0.01))
         assert score_cutoffs(f, 0.01) == {0.0: passing["ChannelScore"].min(), 4.0: None}
 
     def test_written(self, tmp_path):
-        plot_channel_scores(self._scored(), str(tmp_path))
+        plot_channel_scores(self._scored(), str(tmp_path), 0.01)
         assert [p.name for p in tmp_path.iterdir()] == [SCORE_PLOT]
 
     def test_a_channel_too_small_for_a_violin(self, tmp_path):
-        plot_channel_scores(self._scored(n=3), str(tmp_path))
+        plot_channel_scores(self._scored(n=3), str(tmp_path), 0.01)
         assert (tmp_path / SCORE_PLOT).exists()
 
     def test_nothing_without_scores(self, tmp_path):
-        plot_channel_scores(self._scored().with_columns(pl.lit(None, pl.Float64).alias("ChannelScore")), str(tmp_path))
-        plot_channel_scores(self._scored().drop("ChannelScore"), str(tmp_path))
+        plot_channel_scores(self._scored().with_columns(pl.lit(None, pl.Float64).alias("ChannelScore")), str(tmp_path),
+                            0.01)
+        plot_channel_scores(self._scored().drop("ChannelScore"), str(tmp_path), 0.01)
         assert not list(tmp_path.iterdir())
