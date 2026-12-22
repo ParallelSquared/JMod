@@ -162,6 +162,12 @@ class TestDetectProtease:
     def test_peptides_ending_only_in_k_are_lys_cs(self):
         assert _detect_protease(["PEPTIDEK", "ELVISK", "LIVESK", "AAAAK"]) == "Lys-C"
 
+    def test_a_few_r_ends_among_mostly_k_are_still_lys_cs(self):
+        # 80 end in K and 2 in R: trypsin fits 82%, Lys-C 80%, within 2 points
+        # of it, and Lys-C cuts at fewer residues.  The other 18 end in neither
+        peptides = ["PEPTIDEK"] * 80 + ["PEPTIDER"] * 2 + ["PEPTIDEA"] * 18
+        assert _detect_protease(peptides) == "Lys-C"
+
     def test_an_n_terminal_cutter_is_told_by_the_first_residue(self):
         assert _detect_protease(["DPEPTIDE", "DELVIS", "DLIVES"]) == "Asp-N"
 
