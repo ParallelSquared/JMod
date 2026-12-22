@@ -15,9 +15,9 @@ from tests.models.spec_lib.test_spec_lib import _entry
 
 
 def _write_run(tmp_path, run_name, rows, proteins=None, channels=None, decoy_channels=None, extra=None,
-               old_layout=False):
-    """A run's results folder, with an all_IDs.parquet of *rows* (an older
-    run's outputs/all_IDs_filtered.parquet with *old_layout*).
+               ids_file="all_precursors.parquet"):
+    """A run's results folder, with *ids_file* (its all_precursors.parquet, or
+    an older run's name for it) of *rows*.
 
     Each row is (sequence, is_decoy, PredVal, Qvalue); every
     precursor is charge 2, of protein P1 unless *proteins* names one per row,
@@ -27,7 +27,7 @@ def _write_run(tmp_path, run_name, rows, proteins=None, channels=None, decoy_cha
     decoy channels existed have no such column.  *extra* adds columns.
     """
     folder = tmp_path / run_name
-    path = folder / ("outputs/all_IDs_filtered.parquet" if old_layout else "all_IDs.parquet")
+    path = folder / ids_file
     path.parent.mkdir(parents=True)
     seqs = [seq for seq, *_ in rows]
     n = len(rows)
@@ -337,7 +337,7 @@ class TestGroupedResults:
         assert {"coeff", "prec_im"} <= set(grouped.columns)
 
         without = _write_run(tmp_path, "b", [("AAA", False, 0.9, 0.001)])
-        parquet = os.path.join(without, "all_IDs.parquet")
+        parquet = os.path.join(without, "all_precursors.parquet")
         pl.read_parquet(parquet).drop("coeff", "prec_im").write_parquet(parquet)
         grouped, _, _ = collect_results({1: without}, target_decoy_ratio=1.0, fdr_threshold=0.01)
         assert not {"coeff", "prec_im"} & set(grouped.columns)
@@ -348,8 +348,9 @@ class TestGroupedResults:
         grouped, _, _ = collect_results({1: run}, target_decoy_ratio=1.0, fdr_threshold=0.01)
         assert set(extra) <= set(grouped.columns)
 
-    def test_a_run_written_before_all_IDs_parquet_is_read(self, tmp_path):
-        old = _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001)], old_layout=True)
+    def test_a_run_written_before_all_precursors_parquet_is_read(self, tmp_path):
+        old = _write_run(tmp_path, "a", [("AAA", False, 0.9, 0.001)],
+                         ids_file="outputs/all_IDs_filtered.parquet")
         new = _write_run(tmp_path, "b", [("AAA", False, 0.9, 0.001)])
         grouped, _, _ = collect_results({1: old, 2: new}, target_decoy_ratio=1.0, fdr_threshold=0.01)
         assert grouped["run_idx"].to_list() == [1, 2]
@@ -362,7 +363,7 @@ class TestGroupedResults:
         assert "Channel_Qvalue" not in grouped.columns
 
         with_it = _write_run(tmp_path, "b", [("AAA", False, 0.9, 0.001)])
-        parquet = os.path.join(with_it, "all_IDs.parquet")
+        parquet = os.path.join(with_it, "all_precursors.parquet")
         pl.read_parquet(parquet).with_columns(Channel_Qvalue=pl.lit(0.004)).write_parquet(parquet)
         grouped, _, _ = collect_results({1: with_it}, target_decoy_ratio=1.0, fdr_threshold=0.01)
         assert grouped["Channel_Qvalue"].to_list() == [pytest.approx(0.004)]

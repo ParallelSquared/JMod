@@ -58,10 +58,10 @@ def test_full_parquet_keeps_types_and_stringifies_mixed_columns(tmp_path):
 
 @pytest.mark.parametrize("level", [2, 3])
 def test_the_id_tables(tmp_path, monkeypatch, level):
-    """write_results: every row into all_IDs.parquet, and with --output_level 2
+    """write_results: every row into all_precursors.parquet, and with --output_level 2
     or 3, with every column, its list columns joined back, into
-    all_IDs_full.parquet; only the target IDs passing the run's FDR into
-    filtered_IDs.parquet, with all_IDs' columns."""
+    all_precursors_full.parquet; only the target IDs passing the run's FDR into
+    filtered_IDs.parquet, with all_precursors' columns."""
     import numpy as np
     import pandas as pd
     import polars as pl
@@ -78,12 +78,12 @@ def test_the_id_tables(tmp_path, monkeypatch, level):
     write_results(ids, list_cols, str(tmp_path))
 
     # Straight into the run folder, no subfolders
-    assert sorted(os.listdir(tmp_path)) == ["all_IDs.parquet", "all_IDs_full.parquet", "filtered_IDs.parquet"]
-    full = pd.read_parquet(tmp_path / "all_IDs_full.parquet")
+    assert sorted(os.listdir(tmp_path)) == ["all_precursors.parquet", "all_precursors_full.parquet", "filtered_IDs.parquet"]
+    full = pd.read_parquet(tmp_path / "all_precursors_full.parquet")
     assert full["seq"].tolist() == ["AK", "BK", "CK"] and "__fdc_idx" not in full.columns
     assert list(full["frag_names"].iloc[0]) == codes                          # still packed
     assert "plexfitMS1_p" in full.columns
-    every_row = pd.read_parquet(tmp_path / "all_IDs.parquet")
+    every_row = pd.read_parquet(tmp_path / "all_precursors.parquet")
     filtered = pd.read_parquet(tmp_path / "filtered_IDs.parquet")
     assert every_row["seq"].tolist() == ["AK", "BK", "CK"]
     assert filtered["seq"].tolist() == ["AK"]                                # not the decoy, nor q 0.5
@@ -98,7 +98,7 @@ def test_at_output_level_1_only_the_two_id_tables(tmp_path, monkeypatch):
     ids = pd.DataFrame({"__fdc_idx": [0], "seq": ["AK"], "untag_prec": ["AK_2"], "is_decoy": [False],
                         "is_decoy_channel": [False], "Qvalue": [0.001]})
     write_results(ids, None, str(tmp_path))       # its list columns are not needed, nor read
-    assert sorted(os.listdir(tmp_path)) == ["all_IDs.parquet", "filtered_IDs.parquet"]
+    assert sorted(os.listdir(tmp_path)) == ["all_precursors.parquet", "filtered_IDs.parquet"]
 
 
 def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):

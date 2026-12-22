@@ -204,7 +204,7 @@ Some commonly used search parameters are listed below. A more extensive list of 
   when the run ends. Keep it on local disk, not a network share
   default = the system temporary folder
 --output_level
-  How much each run writes. 1: its ID tables, QC report, ID summary, config and params. 2: also all_IDs_full.parquet (every scored precursor with every column) and search_candidates.parquet (every candidate the main search fitted). 3: also the debug files and diagnostic figures, into debug/ (and with --mbr, mbr.pdf)
+  How much each run writes. 1: its ID tables, QC report, ID summary, config and params. 2: also all_precursors_full.parquet (every scored precursor with every column) and search_candidates.parquet (every candidate the main search fitted). 3: also debug files and diagnostic figures, into debug/
   default = 1
 -l, --speclib
   Spectrum library in DIANN output format (must be .tsv or .parquet)
@@ -390,8 +390,8 @@ JMod produces multiple output files. Each search writes them to a folder determi
 - ```JMod_config.json```: Configuration file for this current search
 - ```JMod_log.log```: Log of the search
 - ```filtered_IDs.parquet```: IDs filtered at the FDR threshold with select columns
-- ```all_IDs.parquet```: Every scored precursor (targets and decoys, not FDR controlled) with the same columns
-- ```all_IDs_full.parquet```: Every scored precursor with every column (with `--output_level` 2 or 3)
+- ```all_precursors.parquet```: Every scored precursor (targets and decoys, not FDR controlled) with the same columns
+- ```all_precursors_full.parquet```: Every scored precursor with every column (with `--output_level` 2 or 3)
 - ```search_candidates.parquet```: Every candidate the main search fitted, per scan (with `--output_level` 2 or 3)
 - ```id_summary.txt```: Summary of precursor & protein identifications
 - ```config.json```: The run's configuration
@@ -540,14 +540,14 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
 ├── experiment_qc_report.pdf
 └── [file]_results/
     ├── filtered_IDs.parquet
-    ├── all_IDs.parquet
+    ├── all_precursors.parquet
     ├── search_qc_report.pdf  (the run's figures, one page)
     ├── id_summary.txt
     ├── config.json
     ├── params.txt
-    ├── all_IDs_full.parquet       (--output_level 2 or 3)
-    ├── search_candidates.parquet  (--output_level 2 or 3)
-    └── debug/                     (--output_level 3)
+    ├── all_precursors_full.parquet  (--output_level 2 or 3)
+    ├── search_candidates.parquet    (--output_level 2 or 3)
+    └── debug/                       (--output_level 3)
         ├── firstSearch.parquet
         ├── rt_spl, mz_func, im_spl, im_model.pt   (the RT, m/z and IM calibrations)
         ├── plex_set_features.parquet   (two or more channels)

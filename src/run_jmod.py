@@ -42,7 +42,7 @@ from src.utils import run_report, temp_dir
 import polars as pl
 import pyarrow.parquet as pq
 from src.utils.io.read_output import apex_prior_scales, get_large_prec, get_parquet_schema
-from src.utils.io.write_results import all_ids_path, report_id_counts, write_id_plots, write_results
+from src.utils.io.write_results import all_precursors_path, report_id_counts, write_id_plots, write_results
 from src import iso_functions as iso_f
 from src.mass_tags import tag_library, available_tags, set_config_tag, resolve_decoy_channel
 from src.utils.parse_peptides import tag_site_residues
@@ -305,16 +305,16 @@ def _completed_run_folders(experiment_dir):
     """The experiment's completed runs, {run index: results folder}.
 
     The folders directly in *experiment_dir* holding a run's results (its
-    all_IDs.parquet, or an older run's outputs/all_IDs_filtered.parquet),
+    all_precursors.parquet, or an older run's outputs/all_IDs_filtered.parquet),
     leaving out failed runs, numbered in
     the order of the experiment's data files (JMod_config.json's mzml), and
     otherwise by folder name.
     """
     folders = [os.path.join(experiment_dir, name) for name in sorted(os.listdir(experiment_dir))
                if not name.startswith("run_failed_")
-               and all_ids_path(os.path.join(experiment_dir, name)) is not None]
+               and all_precursors_path(os.path.join(experiment_dir, name)) is not None]
     if not folders:
-        raise JModError(f"No completed runs in {experiment_dir}: no folder in it has all_IDs.parquet "
+        raise JModError(f"No completed runs in {experiment_dir}: no folder in it has all_precursors.parquet "
                         f"(or, written by an older JMod, outputs/all_IDs_filtered.parquet)")
 
     data_files = []

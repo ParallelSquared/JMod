@@ -303,7 +303,7 @@ default_dict = {
         'values': 'any'
     },
     # How much each run writes.  1: its ID tables, report, summary, config and
-    # params.  2: also every scored row with every column (all_IDs_full.parquet)
+    # params.  2: also every scored row with every column (all_precursors_full.parquet)
     # and every candidate the main search fitted (search_candidates.parquet).
     # 3: also the debug files and diagnostic figures, into <run>/debug/
     # (figures.debug_files_folder, figures.debug_folder): the first search's

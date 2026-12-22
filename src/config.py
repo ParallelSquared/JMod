@@ -408,7 +408,7 @@ def setup(GUI_config_json=None):
 
 
 def full_output():
-    """Whether each run writes its full tables too (all_IDs_full.parquet,
+    """Whether each run writes its full tables too (all_precursors_full.parquet,
     search_candidates.parquet): --output_level 2 or 3."""
     return int(args.output_level) >= 2
 

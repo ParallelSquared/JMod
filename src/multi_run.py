@@ -35,7 +35,7 @@ from src.utils.parse_peptides import change_seq, tag_site_residues, untag_sequen
 from src.utils.errors import JModError
 from src.utils.figures import (BLUE, BLUE_RAMP, DARK_BLUE, GRID_COLOR, LIGHT_BLUE, MUTED_COLOR, ORANGE,
                                SURFACE_COLOR, TEXT_COLOR)
-from src.utils.io.write_results import all_ids_path
+from src.utils.io.write_results import all_precursors_path
 from src.utils.misc_functions import datestamped
 from src.utils.run_report import pdf_pages, write_experiment_report as write_experiment_qc_report
 
@@ -129,7 +129,7 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein
     the protein groups' maps).
     """
     df = pl.concat([
-        pl.scan_parquet(all_ids_path(folder_path))
+        pl.scan_parquet(all_precursors_path(folder_path))
         .with_columns(pl.lit(run_idx).alias("run_idx"))
         for run_idx, folder_path in folder_path_dict.items()
     ], how="vertical_relaxed")  # a column's type can differ between runs (e.g. channel int vs float)
@@ -362,7 +362,7 @@ def _first_upper(text):
 
 def first_pass_decoy_ids(completed_run_folders, fdr_threshold, qvalue_column=None):
     """The first pass's decoy IDs below *fdr_threshold* on *qvalue_column*
-    (Qvalue), from each run's all_IDs.parquet (write_results.all_ids_path), the file its target
+    (Qvalue), from each run's all_precursors.parquet (write_results.all_precursors_path), the file its target
     IDs come from (the combined IDs keep no decoys).  The decoy channel is
     left out, as it is of the targets.  Rows as the combined IDs'
     (run_idx, untag_prec, rt, PredVal, the q-value, is_decoy, and
@@ -370,7 +370,7 @@ def first_pass_decoy_ids(completed_run_folders, fdr_threshold, qvalue_column=Non
     qvalue_column = qvalue_column or "Qvalue"
     frames = []
     for run_idx, folder in sorted(completed_run_folders.items()):
-        lf = pl.scan_parquet(all_ids_path(folder))
+        lf = pl.scan_parquet(all_precursors_path(folder))
         available = lf.collect_schema().names()
         keep = pl.col("is_decoy") & (pl.col(qvalue_column) < fdr_threshold)
         if "is_decoy_channel" in available:

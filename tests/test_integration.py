@@ -155,7 +155,7 @@ class TestJModIntegration:
 
         # the defaults: no --full_output nor --debug
         expected_files = [
-            'all_IDs.parquet',
+            'all_precursors.parquet',
             'filtered_IDs.parquet',
             'id_summary.txt',
             'config.json',
@@ -167,7 +167,7 @@ class TestJModIntegration:
             assert os.path.exists(filepath), f"Expected output file not found: {filename}"
         # and nothing else: no subfolders, nor the --full_output tables
         assert not [f for f in os.listdir(results_folder) if os.path.isdir(os.path.join(results_folder, f))]
-        for name in ('all_IDs_full.parquet', 'search_candidates.parquet'):
+        for name in ('all_precursors_full.parquet', 'search_candidates.parquet'):
             assert not os.path.exists(os.path.join(results_folder, name))
 
     def test_output_files_have_content(self, pipeline_results):
@@ -175,35 +175,35 @@ class TestJModIntegration:
         results_folder = pipeline_results['results_folder']
         assert results_folder is not None, "No results folder"
 
-        # Check all_IDs.parquet has expected columns
-        all_ids_path = os.path.join(results_folder, 'all_IDs.parquet')
-        assert os.path.exists(all_ids_path), "all_IDs.parquet not found"
+        # Check all_precursors.parquet has expected columns
+        all_precursors_path = os.path.join(results_folder, 'all_precursors.parquet')
+        assert os.path.exists(all_precursors_path), "all_precursors.parquet not found"
 
-        df = pd.read_parquet(all_ids_path)
-        assert len(df) > 0, "all_IDs.parquet is empty"
+        df = pd.read_parquet(all_precursors_path)
+        assert len(df) > 0, "all_precursors.parquet is empty"
 
         # Check for key columns
         expected_columns = ['seq', 'z', 'coeff']
         for col in expected_columns:
-            assert col in df.columns, f"Expected column '{col}' not in all_IDs.parquet"
+            assert col in df.columns, f"Expected column '{col}' not in all_precursors.parquet"
 
     def test_filtered_ids_subset_of_all_ids(self, pipeline_results):
-        """Test that filtered_IDs is a subset of all_IDs."""
+        """Test that filtered_IDs is a subset of all_precursors."""
         results_folder = pipeline_results['results_folder']
         assert results_folder is not None, "No results folder"
 
-        all_ids_path = os.path.join(results_folder, 'all_IDs.parquet')
+        all_precursors_path = os.path.join(results_folder, 'all_precursors.parquet')
         filtered_ids_path = os.path.join(results_folder, 'filtered_IDs.parquet')
 
-        assert os.path.exists(all_ids_path), "all_IDs.parquet not found"
+        assert os.path.exists(all_precursors_path), "all_precursors.parquet not found"
         assert os.path.exists(filtered_ids_path), "filtered_IDs.parquet not found"
 
-        all_ids = pd.read_parquet(all_ids_path)
+        all_ids = pd.read_parquet(all_precursors_path)
         filtered_ids = pd.read_parquet(filtered_ids_path)
 
         # Filtered should have fewer or equal rows
         assert len(filtered_ids) <= len(all_ids), \
-            "filtered_IDs has more rows than all_IDs"
+            "filtered_IDs has more rows than all_precursors"
 
     def test_no_decoys_in_filtered_ids(self, pipeline_results):
         """Test that filtered_IDs contains no decoy peptides."""
@@ -316,7 +316,7 @@ class TestSILACIntegration:
 
         # the defaults: no --full_output nor --debug
         expected_files = [
-            'all_IDs.parquet',
+            'all_precursors.parquet',
             'filtered_IDs.parquet',
             'id_summary.txt',
             'config.json',
@@ -418,7 +418,7 @@ class TestMBRIntegration:
         library = self._mbr_library(mbr_pipeline_results)
         passing = []
         for folder in _completed_run_folders(mbr_pipeline_results['first_pass_dir']):
-            ids = pd.read_parquet(os.path.join(folder, 'all_IDs.parquet'))
+            ids = pd.read_parquet(os.path.join(folder, 'all_precursors.parquet'))
             keep = ids['is_decoy'] & (ids['Qvalue'] < 0.01)
             if 'is_decoy_channel' in ids:
                 keep &= ~ids['is_decoy_channel'].fillna(False).astype(bool)
