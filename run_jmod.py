@@ -20,10 +20,6 @@ This allows you to keep the main script in src/ while still running from root.
 
 import sys
 import os
-import warnings
-
-# TODO: remove once we figure out what imports psims at startup on Windows (jmod never writes mzMLb)
-warnings.filterwarnings("ignore", message="hdf5plugin is missing")
 
 
 # Add src directory to Python path

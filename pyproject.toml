@@ -36,7 +36,6 @@ deps = [
   "numba",
   "pymzml",
   "mzmlpy",
-  "psims",
   "lxml",
   "regex",
   "tqdm",
