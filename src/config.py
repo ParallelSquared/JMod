@@ -16,6 +16,7 @@ import argparse
 import datetime
 import json
 import os
+from src import constants
 from src.default_dict import default_dict
 import sys
 
@@ -84,201 +85,19 @@ else:
 # args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositPepsNCE51.msp.tsv"
 # logger.info(args)
 
-RANDOM_SEED = 42
+# Set while JMod runs.  These move onto the Experiment object next; the fixed
+# values are in src/constants.py.
 
 ran_from_GUI = False
 
-
-ms1_ppm = 20
-ms1_tol = ms1_ppm*10**(-6)
-
-# TODO: unit-bound default; check whether anything still reads it.  It reaches
-# fit_to_lib in rt_alignment.fit_with_features with rt_filter=False.
-rt_tol = 9
-# Ion mobility, two distinct quantities (both half-widths; gates are |d| <= tol):
-#   im_precision -- spread of a precursor's fragments about their own median.
-#                   Gates fragment/MS1/quant peak matching, and sets band width.
-#   im_accuracy  -- error of the library's predicted IM after alignment.
-#                   Gates candidate admission only.
-# Both are defaults only; MZRTfit refits them from the data.
-# Fragment spread: how far a fragment's 1/K0 may sit from its precursor's and
-# still count as co-mobile.  Refitted in MZRTfit as the 99% coverage of the
-# Laplace core.  Consumers: _match_mz_im, the 2D (m/z, IM) binner, the MS1
-# m/z-error gate, MS1 quant, and the MS2 band width (4 x this).
-im_precision = 0.01
-im_accuracy = 0.5
-im_merge_tol = 0.005
-rt_width = 1.5
-
-
-top_n_pasef = 10
-atleast_m_pasef = 3
-
-max_window_offset = None
-
-
-chunksize = 10
-batch_size = 1000
-
-
-# rt_filtering = False
-# feature_filtering = False
-
-# How many spectra to fit RT alignment
-n_most_intense = 400
+# rt_alignment sets it before each search that reads it
 n_most_intense_features = 10000
 
-rt_percentile = .95
-
-# The values fitted per run from these defaults (opt_rt_tol, opt_ms1_tol,
-# opt_im_precision, opt_im_accuracy) live on RunState (src/models/run_state.py), not
-# here, so one run's fit can never leak into the next.
-
-max_num_prelim_search = 1e5
-
-
-# Each ID's protein: the library's Protein.Ids (UniprotID: from ProteinID,
-# UniprotID, Protein.Ids or ProteinId), every accession the precursor matches.
-# JMod always infers its own protein groups from it (fdr.fdr_protein.protein_groups);
-# a library's protein groups (ProteinGroup/Protein.Group) may already be
-# inferred, as a DIA-NN empirical library's are, and are only a fallback
-# (spectral_fitting.protein_column), or what --protein_groups library takes as they are.
-protein_column = 'UniprotID'
-
-
-### minimum ms1 tolerance; set to 0 to ignore
-min_ms1_tol = 0#3e-6
-
-min_iso_intensity = 1e-3 ## derived empirically
-
-## how many isotope pearsonR corr to collect
-num_iso_r = 2
-
-## how many isotope traces to collect
-num_iso_ms1 = 6
-
-## how much to offset the decoy prec mz
-decoy_mz_offset = 0
-
-
-### moving average window MS1 trace
-smoothing_window = 3
-
-## min number of scans???
-
-
-### test
-test_var = "test_1"
-
-### filters for picking spectra to fit
-top_n = 10
-"""
-3 fit_types:
-    a: All summed unmatched intensities are fit to a single zero intensity "obs peak"
-    b: Summed unmatched intensities of each precursor are fit to their own zero intensity "obs peak"
-    c: Each unmatched peak is fit to its own zero intensity "obs peak"
-
-"""
-
-
-score_model = "xg"
-"""
-3 options:
-    rf: Random Forest
-    lda: Linear Discriminant Analyisis
-    xg: XgBoost
-"""
-
-tree_max_depth = 20
-
-
-#############################################
-
-
-diann_mods = {
-"UniMod:4" : 57.021464 ,
-"Carbamidomethyl (C)" : 57.021464 ,
-"Carbamidomethyl" : 57.021464 ,
-"CAM" : 57.021464 ,
-"+57" : 57.021464 ,
-"+57.0" : 57.021464 ,
-"UniMod:26" : 39.994915 ,
-"PCm" : 39.994915 ,
-"UniMod:5" : 43.005814 ,
-"Carbamylation (KR)" : 43.005814 ,
-"+43" : 43.005814 ,
-"+43.0" : 43.005814 ,
-"CRM" : 43.005814 ,
-"UniMod:7" : 0.984016 ,
-"Deamidation (NQ)" : 0.984016 ,
-"Deamidation" : 0.984016 ,
-"Dea" : 0.984016 ,
-"+1" : 0.984016 ,
-"+1.0" : 0.984016 ,
-"UniMod:35" : 15.994915 ,
-"Oxidation (M)" : 15.994915 ,
-"Oxidation" : 15.994915 ,
-"Oxi" : 15.994915 ,
-"+16" : 15.994915 ,
-"+16.0" : 15.994915 ,
-"Oxi" : 15.994915 ,
-"UniMod:1" : 42.010565 ,
-"Acetyl (Protein N-term)" : 42.010565 ,
-"+42" : 42.010565 ,
-"+42.0" : 42.010565 ,
-"UniMod:255" : 28.0313 ,
-"AAR" : 28.0313 ,
-"UniMod:254" : 26.01565 ,
-"AAS" : 26.01565 ,
-"UniMod:122" : 27.994915 ,
-"Frm" : 27.994915 ,
-"UniMod:1301" : 128.094963 ,
-"+1K" : 128.094963 ,
-"UniMod:1288" : 156.101111 ,
-"+1R" : 156.101111 ,
-"UniMod:27" : -18.010565 ,
-"PGE" : -18.010565 ,
-"UniMod:28" : -17.026549 ,
-"PGQ" : -17.026549 ,
-"UniMod:526" : -48.003371 ,
-"DTM" : -48.003371 ,
-"UniMod:325" : 31.989829 ,
-"2Ox" : 31.989829 ,
-"UniMod:342" : 15.010899 ,
-"Amn" : 15.010899 ,
-"UniMod:1290" : 114.042927 ,
-"2CM" : 114.042927 ,
-"UniMod:359" : 13.979265 ,
-"PGP" : 13.979265 ,
-"UniMod:30" : 21.981943 ,
-"NaX" : 21.981943 ,
-"UniMod:401" : -2.015650 ,
-"-2H" : -2.015650 ,
-"UniMod:528" : 14.999666 ,
-"MDe" : 14.999666 ,
-"UniMod:385" : -17.026549 ,
-"dAm" : -17.026549 ,
-"UniMod:23" : -18.010565 ,
-"Dhy" : -18.010565 ,
-"UniMod:129" : 125.896648 ,
-"Iod" : 125.896648 ,
-"Phosphorylation (ST)" : 79.966331 ,
-"UniMod:21" : 79.966331 ,
-"+80" : 79.966331 ,
-"+80.0" : 79.966331 ,
-"UniMod:259" : 8.014199, 
-"Lys8" : 8.014199, 
-"UniMod:267" : 10.008269, 
-"Arg10" : 10.008269, 
-"UniMod:268" : 6.013809, 
-"UniMod:269" : 10.027228,
-"C13-6":6.0201290268
-};
-
-# diann_mods as shipped.  --add_fixed_mod / --strip_mod add their masses to
-# diann_mods for one experiment; setup() restores it first.  Modules import
-# the dict itself, so it is changed in place, never rebound
-_BUILTIN_DIANN_MODS = dict(diann_mods)
+# The modification masses this experiment knows: constants.diann_mods, plus
+# what --add_fixed_mod / --define_mod add (spec_lib.resolve_mod_edits).
+# setup() restores it first.  Modules import the dict itself, so it is changed
+# in place, never rebound
+diann_mods = dict(constants.diann_mods)
 
 
 # Function to load configuration from JSON
@@ -370,7 +189,7 @@ def setup(GUI_config_json=None):
 
     # A previous experiment in this process may have added modifications
     diann_mods.clear()
-    diann_mods.update(_BUILTIN_DIANN_MODS)
+    diann_mods.update(constants.diann_mods)
 
     # TODO: validate all args values against default_dict['values'] lists here,
     # then drop the one-off --protein_groups check in run_jmod.check_library_proteins

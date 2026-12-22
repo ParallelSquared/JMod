@@ -22,6 +22,7 @@ from itertools import product
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import src.config as config 
+from src import constants
 
 import tqdm
 from collections import defaultdict
@@ -107,7 +108,7 @@ def walk_to_local_max(fitted, start_pos, apex_jitter=None, area_radius=1):
 # the outputs; None where the ID has no MS1 quant)
 MS1_LIST_COLUMNS = (["plexfittrace", "plexfit_ps", "plexfittrace_spec_all", "plexfittrace_all",
                      "plexfittrace_ps_all", "all_ms1_specs"]
-                    + [f"all_ms1_iso{i}vals" for i in range(config.num_iso_ms1)])
+                    + [f"all_ms1_iso{i}vals" for i in range(constants.num_iso_ms1)])
 # Its scalar outputs, in the order they are added to the IDs
 MS1_SCALAR_COLUMNS = ["plexfitMS1", "plexfitMS1_p", "plex_Area", "plex_bg", "plex_snr", "ms1_apex_scan",
                       "ms1_cor", "traceproduct", "iso_cor", "MS1_Int", "MS1_Area"]
@@ -635,7 +636,7 @@ def _quant_frame(per_row, index):
     return frame[["plexfitMS1", "plexfitMS1_p", "plexfittrace", "plexfit_ps", "plexfittrace_spec_all",
                   "plexfittrace_all", "plexfittrace_ps_all", "plex_Area", "plex_bg", "plex_snr",
                   "ms1_apex_scan", "ms1_cor", "traceproduct", "iso_cor", "MS1_Int", "all_ms1_specs",
-                  "MS1_Area"] + [f"all_ms1_iso{i}vals" for i in range(config.num_iso_ms1)]]
+                  "MS1_Area"] + [f"all_ms1_iso{i}vals" for i in range(constants.num_iso_ms1)]]
 
 
 def compute_ms1_ms2_cors(ms2, traces, num_iso_r, theoretical):

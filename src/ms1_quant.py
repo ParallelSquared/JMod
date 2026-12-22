@@ -22,6 +22,7 @@ import polars as pl
 
 import src.ms1_cor_channels as ms1_mod
 from src import config
+from src import constants
 from src.utils.logger import logger
 from src.mass_tags import massTag
 from src.ms1_cor_channels import MS1_LIST_COLUMNS, MS1_SCALAR_COLUMNS
@@ -219,8 +220,8 @@ def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,timeplex=
                                      tag=tag_to_use,
                                      SILAC=SILAC,
                                      timeplex=timeplex,
-                                     num_iso=config.num_iso_ms1,
-                                     num_iso_r=config.num_iso_r,
+                                     num_iso=constants.num_iso_ms1,
+                                     num_iso_r=constants.num_iso_r,
                                      additional_scans=config.args.additional_scans,
                                      vote_sigma=vote_sigma,
                                      # Gate MS1 peaks to those co-mobile with the

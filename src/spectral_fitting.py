@@ -38,6 +38,7 @@ from scipy import sparse
 import re
 from src.utils.io.read_output import names
 import src.config as config
+from src import constants
 import math
 
 from src.utils.misc_functions import createTolWindows, window_width, feature_list_mz, feature_list_rt, \
@@ -2715,7 +2716,7 @@ def hits_to_arrow(hits, pa_schema):
 # re-judged by each caller from the first entry alone.  fit_to_lib2's "NA"
 # branch is then dead (the check raises first) and goes.
 def protein_column(library):
-    """Each library entry's protein: config.protein_column (the library's
+    """Each library entry's protein: constants.protein_column (the library's
     Protein.Ids, which protein inference needs), or, in a library without it,
     its protein groups; with --protein_groups library the other way round,
     its protein groups, or its Protein.Ids when it has none.  None when
@@ -2724,8 +2725,8 @@ def protein_column(library):
     first = library.key_to_idx[next(iter(library.key_to_idx))]
     columns = {'protein_group': library.protein_group, 'protein_name': library.protein_name,
                'genes': library.genes, 'UniprotID': library.uniprot_id}
-    names = (('protein_group', config.protein_column) if config.args.protein_groups == 'library'
-             else (config.protein_column, 'protein_group'))
+    names = (('protein_group', constants.protein_column) if config.args.protein_groups == 'library'
+             else (constants.protein_column, 'protein_group'))
     for name in names:
         column = columns.get(name)
         if column is not None and column[first] not in (None, ''):
@@ -2760,7 +2761,7 @@ def fit_to_lib2(dia_spec,
     
     spec_idx=dia_spec.scan_num
 
-    top_n=config.top_n
+    top_n=constants.top_n
     atleast_m=config.args.atleast_m
     spec = dia_spec
     dia_spectrum = np.stack(spec.peak_list(),1)
@@ -3133,9 +3134,9 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
     spec_idx=dia_spec.scan_num
     
     # mz_tol = config.mz_tol
-    # rt_tol = min(config.rt_tol,config.opt_rt_tol)
-    # ms1_tol = min(config.ms1_tol,config.opt_ms1_tol)
-    top_n=config.top_n
+    # rt_tol = min(constants.rt_tol,config.opt_rt_tol)
+    # ms1_tol = min(constants.ms1_tol,config.opt_ms1_tol)
+    top_n=constants.top_n
     atleast_m=config.args.atleast_m
     spec = dia_spec#spectra.ms2scans[spec_idx]
     dia_spectrum = np.stack(spec.peak_list(),1)
@@ -3478,7 +3479,7 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
                                                                         lib_frag_int,
                                                                         obs_frag_int)]
         
-        return_prot = config.protein_column in library[next(iter(library))]
+        return_prot = constants.protein_column in library[next(iter(library))]
         output = [[non_zero_coeffs[i],
                    spec_idx,
                    ms1_spec.scan_num,
@@ -3489,7 +3490,7 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
                    *all_features[j],
                    *all_ms2_frags[j],
                    file_name,
-                   library[(re.sub("Decoy_","",all_spec_ids[i][0]),all_spec_ids[i][1])][config.protein_column] if return_prot else "NA" ]
+                   library[(re.sub("Decoy_","",all_spec_ids[i][0]),all_spec_ids[i][1])][constants.protein_column] if return_prot else "NA" ]
                    for i,j in zip(range(len(non_zero_coeffs)),non_zero_coeffs_idxs)]
         
         # output = [[non_zero_coeffs[i],
@@ -3508,16 +3509,16 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
 
 # def fit_to_lib_decoy(dia_spec,library,rt_mz,all_keys,dino_features=None,rt_filter=False,ms1_mz=None,mz_func = np.array, # mz_func is calibration function - default is just keeping values the same,
 #                ms1_spectra = None,
-#                rt_tol = config.rt_tol,
-#                ms1_tol = config.ms1_tol,
+#                rt_tol = constants.rt_tol,
+#                ms1_tol = constants.ms1_tol,
 #                mz_tol = config.mz_tol):
 #     #print("AAAAAAAAA")
 #     spec_idx=dia_spec.scan_num
     
 #     # mz_tol = config.mz_tol
-#     # rt_tol = min(config.rt_tol,config.opt_rt_tol)
-#     # ms1_tol = min(config.ms1_tol,config.opt_ms1_tol)
-#     top_n=config.top_n
+#     # rt_tol = min(constants.rt_tol,config.opt_rt_tol)
+#     # ms1_tol = min(constants.ms1_tol,config.opt_ms1_tol)
+#     top_n=constants.top_n
 #     atleast_m=config.args.atleast_m
 
 #     spec = dia_spec#spectra.ms2scans[spec_idx]

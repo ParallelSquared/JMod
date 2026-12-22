@@ -18,6 +18,7 @@ channel_fdr (Channel_Qvalue and ChannelScore) after, as the channel FDR reads
 the quant.  The protein q-values follow it (fdr_protein.protein_fdr)."""
 
 from src import config
+from src import constants
 from src.fdr.fdr_precursor import score_precursors
 from src.utils.logger import logger
 from src.mass_tags import plex_channels
@@ -53,7 +54,7 @@ def score_ids(fdc, spectra, dc, mass_tag, SILAC, target_decoy_ratio, results_fol
             fdx, spectra, dc, target_decoy_ratio, results_folder)
     else:
         logger.info("Scoring precursors (1 channel)")
-        fdx = score_precursors(fdc.reset_index(drop=True), target_decoy_ratio, config.score_model,
+        fdx = score_precursors(fdc.reset_index(drop=True), target_decoy_ratio, constants.score_model,
                                config.args.fdr, folder=results_folder)
         fdx['PredVal'] = fdx['PredVal'].fillna(0)
         fdx['Qvalue'] = fdx['Qvalue'].fillna(1)

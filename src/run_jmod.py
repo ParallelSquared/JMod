@@ -15,6 +15,7 @@
 
 # Update imports to relative imports
 import src.config as config
+from src import constants
 from collections import deque
 import numpy as np
 import os
@@ -104,7 +105,7 @@ def _run_experiment_files(experiment_dir, temp_folder):
     run_files = config.args.mzml
 
     bruker_sdk_path = _prepare_readers(run_files)
-    set_seeds(config.RANDOM_SEED)
+    set_seeds(constants.RANDOM_SEED)
     mass_tag, SILAC = resolve_tags()
     mod_edits = spec_lib.resolve_mod_edits(config.args.add_fixed_mod, config.args.strip_mod,
                                            config.args.add_variable_mod, config.args.max_variable_mods,
@@ -635,7 +636,7 @@ def process_run(runState, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, res
     """
     # Every run starts from the same seed, so its results do not depend on its
     # position in the list
-    set_seeds(config.RANDOM_SEED)
+    set_seeds(constants.RANDOM_SEED)
     mzml_file = runState.file_name.replace("\\","/")
     if not os.path.exists(mzml_file):
         raise JModError(f"Data file not found: {runState.file_name}")
@@ -935,7 +936,7 @@ def check_library_proteins(spectrumLibrary):
         return
     if proteins is None:
         raise JModError("The library has no Protein.Ids or protein groups: protein inference needs one")
-    if proteins is spectrumLibrary.protein_group and config.protein_column != "protein_group":
+    if proteins is spectrumLibrary.protein_group and constants.protein_column != "protein_group":
         logger.warning("No Protein.Ids in the library: using its protein groups, which look already inferred")
 
 
@@ -1010,7 +1011,7 @@ def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bo
         # churning the memory compressor
         spectrumLibrary.finalize_spectra(memmap_dir=memmap_dir)
 
-    spectrumLibrary.bulk_set_top_n(config.top_n)
+    spectrumLibrary.bulk_set_top_n(constants.top_n)
     spectrumLibrary.freeze()
     logger.info("Finished Library Setup")
 
@@ -1167,7 +1168,7 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal
         # take their parent's).  All-NaN only on data without ion mobility.
         rt_mz = np.column_stack([rt_mz, aligned_library_im(spectrumLibrary, im_cal)])
         # Apply decoy m/z offset to decoy entries
-        rt_mz[n_targets:, 1] -= config.decoy_mz_offset
+        rt_mz[n_targets:, 1] -= constants.decoy_mz_offset
         # This run's RT order for the fragment data, so the entries a
         # spectrum's RT window selects sit together in memory
         if spectrumLibrary.sort_spectra_by_rt(rt_mz[:, 0]):

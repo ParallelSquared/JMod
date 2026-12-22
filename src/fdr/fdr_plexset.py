@@ -47,6 +47,7 @@ import pandas as pd
 import polars as pl
 
 from src import config
+from src import constants
 from src.utils.figures import debug_files_folder
 from src.utils.logger import logger
 
@@ -482,7 +483,7 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None):
         logger.warning(f"Plex-set scoring: only {n_decoys} decoy plex sets; Qvalue is coarse")
     groups = features[GROUP_COLUMN].to_numpy()
     X = model_matrix(features, columns)
-    model_type = model_type or config.score_model
+    model_type = model_type or constants.score_model
     if model_type not in _NAN_MODELS:
         logger.warning(f"Plex-set scoring: the {model_type!r} model cannot take missing features; using 'xg'")
         model_type = "xg"

@@ -18,7 +18,7 @@ import numpy as np
 from typing import List, Tuple, Optional
 import os
 
-import src.config as config
+from src import constants
 import src.quality_pca as quality_pca
 from src.utils.logger import logger
 
@@ -536,7 +536,7 @@ def get_large_prec(files,
     margin = span_max + 1e-3
 
     loadings = quality_pca.fit_main_apex_pc1(
-        ms.scan_all().drop(LIST_COLS), apex_group_cols, seed=config.RANDOM_SEED)
+        ms.scan_all().drop(LIST_COLS), apex_group_cols, seed=constants.RANDOM_SEED)
 
     def _chunk_lf(lo, hi):
         wlo, whi = lo - margin, hi + margin

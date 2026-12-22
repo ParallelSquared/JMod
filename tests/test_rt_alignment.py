@@ -34,6 +34,7 @@ from tests.fixtures.data import SAMPLE_LIBRARY_ENTRY, SAMPLE_MS2_SPECTRUM, SAMPL
 from src.rt_alignment import fit_im_alignment, fit_im_tolerance, fit_zero_mean_laplace_uniform_1d
 from src.rt_alignment import plot_rt_residuals_mixture
 from src import config
+from src import constants
 
 
 
@@ -411,7 +412,7 @@ def test_empirical_fit_uses_the_cleanest_percentile_when_none_converges(monkeypa
     # Skip straight to the top percentiles (the sweep skips any that keep more
     # than this many IDs), so the test stays fast.
     from src import config
-    monkeypatch.setattr(config, "max_num_prelim_search", 12_000)
+    monkeypatch.setattr(constants, "max_num_prelim_search", 12_000)
 
     cor_filter, _ = empirical_fit(df, results_folder=None)
 

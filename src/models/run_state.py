@@ -19,8 +19,8 @@ class RunState:
     ``file_name`` is the run's data file, set when the run starts, and
     ``results_folder`` is where its output goes, set once that exists.  The
     ``opt_`` fields are fitted from the run's data by the first search,
-    starting from the defaults in config (e.g. ``opt_rt_tol`` from
-    ``config.rt_tol``).  ``target_decoy_ratio`` is counted when the library is
+    starting from the defaults in constants (e.g. ``opt_rt_tol`` from
+    ``constants.rt_tol``).  ``target_decoy_ratio`` is counted when the library is
     calibrated to the run.
 
     Every field starts unset.  Reading one before it has been set raises, and

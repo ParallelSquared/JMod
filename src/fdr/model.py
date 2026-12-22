@@ -28,7 +28,7 @@ from sklearn.isotonic import IsotonicRegression
 from sklearn.model_selection import GroupKFold, KFold
 from sklearn.neural_network import MLPClassifier
 
-from src import config
+from src import constants
 from src.fdr.report import IMPORTANCE_COLUMN, IMPORTANCE_SPREAD_COLUMN
 from src.utils.logger import logger
 from src.utils.errors import JModError
@@ -95,7 +95,7 @@ PEP_CUT = 0.90          # a target this decoy-like is relabelled a decoy for it
 class score_model():
     """A cross-validated classifier of *model_type* ("xg", "rf", "lda" or
     "nn").  *max_depth* and *rounds* are the XGBoost model's tree depth and
-    boosting rounds; the random forest's depth is config.tree_max_depth."""
+    boosting rounds; the random forest's depth is constants.tree_max_depth."""
 
     def __init__(self, model_type, max_depth=10, rounds=500, n_splits=CV_FOLDS):
         self.model_type = model_type
@@ -107,8 +107,8 @@ class score_model():
         """One model, fitted on (*X*, *y*)."""
         m = model_instance(model_type=self.model_type)
         if self.model_type == "rf":
-            m.model = RandomForestClassifier(n_estimators=200, max_depth=config.tree_max_depth, n_jobs=-1,
-                                             random_state=config.RANDOM_SEED)
+            m.model = RandomForestClassifier(n_estimators=200, max_depth=constants.tree_max_depth, n_jobs=-1,
+                                             random_state=constants.RANDOM_SEED)
             m.model.fit(X, y, sample_weight=sample_weight)
             m.__predict_fn__ = m.model.predict_proba
         elif self.model_type == "lda":
@@ -124,7 +124,7 @@ class score_model():
                      'colsample_bytree': 0.8,
                      'tree_method': 'hist',
                      'nthread': -1,
-                     'seed': config.RANDOM_SEED,
+                     'seed': constants.RANDOM_SEED,
                      'min_child_weight': .5}
             dtrain = xgb.DMatrix(X, y, weight=sample_weight, feature_names=list(X.columns))
             m.model = xgb.train(param, dtrain=dtrain, num_boost_round=self.rounds)
@@ -155,10 +155,10 @@ class score_model():
                     f"Negative: {int(trained.sum()) - n_positive}")
 
         if groups is None:
-            folds = KFold(n_splits=self.n_splits, shuffle=True, random_state=config.RANDOM_SEED)
+            folds = KFold(n_splits=self.n_splits, shuffle=True, random_state=constants.RANDOM_SEED)
         elif len(np.unique(groups)) < 5:
             logger.warning(f"Warning: Only {len(np.unique(groups))} unique groups for 5-fold CV. Using KFold instead.")
-            folds = KFold(n_splits=5, shuffle=True, random_state=config.RANDOM_SEED)
+            folds = KFold(n_splits=5, shuffle=True, random_state=constants.RANDOM_SEED)
         else:
             folds = GroupKFold(n_splits=5)
         k_orders = list(folds.split(X, y, groups=groups))

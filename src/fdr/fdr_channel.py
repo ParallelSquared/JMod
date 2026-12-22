@@ -41,6 +41,7 @@ import pandas as pd
 import polars as pl
 
 from src import config
+from src import constants
 from src.fdr.fdr_plexset import set_keys
 from src.utils.figures import debug_files_folder
 from src.utils.logger import logger
@@ -746,7 +747,7 @@ def fit_channel_fdr(features, columns, model_type=None, train_mask=None):
         raise ValueError(f"Channel FDR: null {GROUP_COLUMN} in the channel features")
 
     X = model_matrix(features, columns)
-    model_type = model_type or config.score_model
+    model_type = model_type or constants.score_model
     if model_type not in _NAN_MODELS:
         logger.warning(f"Channel FDR: the {model_type!r} model cannot take missing features; using 'xg'")
         model_type = "xg"

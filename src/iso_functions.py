@@ -22,7 +22,6 @@ from src.utils.chem.isotope_distribution import isotopic_variants
 import re
 from src.utils.chem import mass
 from src.utils.chem.unimod import Unimod
-import src.config as config
 import tqdm
 import os
 import copy

@@ -371,6 +371,9 @@ default_dict = {
     # ModelScore.png, since removed).  The unmatched-fragment handling is fixed at type "c" (a
     # zero-intensity penalty row per unmatched library fragment, in
     # spectral_fitting._assemble_coo_jit); "a" and "b" no longer exist.  Remove it.
+    # How unmatched library fragment intensity is fit: a: all summed into a single
+    # zero-intensity "obs peak"; b: each precursor's summed into its own;
+    # c: each unmatched peak to its own
     'unmatched': {
         'flags': ('--unmatched',),
         'default': 'c',

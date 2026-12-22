@@ -21,6 +21,7 @@ import re
 import matplotlib.pyplot as plt
 import tqdm
 import src.config as config
+from src import constants
 from src.spectral_fitting import fit_to_lib
 
 from scipy.interpolate import LSQUnivariateSpline as spline
@@ -520,8 +521,8 @@ def fit_with_features(dia_spectra, librarySpectra, dino_features, file_name):
                                     ms1_mz=lf_mz[idx],
                                     ms1_spectra = dia_spectra.ms1scans,
                                     frac_matched=.8, ## NB: this may be selcting for smaller peptides
-                                    rt_tol = config.rt_tol,
-                                    ms1_tol = config.ms1_tol,
+                                    rt_tol = constants.rt_tol,
+                                    ms1_tol = constants.ms1_tol,
                                     mz_tol = (config.args.ppm * 1e-6),
                                     file_name = file_name
                                     )
@@ -697,7 +698,7 @@ def empirical_fit(output_df, results_folder=None):
         cor_filter = pc1 > np.percentile(pc1, feature_percentile)
 
         ## Only fit when fewer than this many peaks
-        if sum(cor_filter)>config.max_num_prelim_search:
+        if sum(cor_filter)>constants.max_num_prelim_search:
             continue
         
         f = fast_modal_lowess(output_df.lib_rt[cor_filter],
@@ -1852,7 +1853,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     """
     
     ## for testing
-    # mz_tol,ms1,results_folder,ms2 = (config.ms1_tol,False,None,False) 
+    # mz_tol,ms1,results_folder,ms2 = (constants.ms1_tol,False,None,False) 
 
     
     config.n_most_intense_features = int(1e5) 
@@ -1865,7 +1866,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
 
     logger.info("")
     logger.info("Starting Initial Search")
-    # print(f"Fitting the {config.n_most_intense} most intense spectra")
+    # print(f"Fitting the {constants.n_most_intense} most intense spectra")
     
     ms1spectra = dia_spectra.ms1scans
     # ms2spectra = dia_spectra.ms2scans
@@ -1960,7 +1961,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     
     
     
-    percentile = config.rt_percentile
+    percentile = constants.rt_percentile
     #percentile = 0.99
     
     ###############################################################
@@ -2237,10 +2238,10 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     if config.args.ms1_ppm!=0:
         logger.info(f"Using MS1 Tolerance provided: {config.args.ms1_ppm}ppm")
         new_ms1_tol=np.abs(config.args.ms1_ppm*1e-6)
-    elif config.min_ms1_tol!=0 and config.min_ms1_tol>new_ms1_tol:
-        logger.info(f"Exceeded minimum MS1 tolerance: {np.abs(config.min_ms1_tol)}")
-        logger.info(f"Setting new MS1 tolerance: {np.abs(config.min_ms1_tol)}")
-        new_ms1_tol=np.abs(config.min_ms1_tol)
+    elif constants.min_ms1_tol!=0 and constants.min_ms1_tol>new_ms1_tol:
+        logger.info(f"Exceeded minimum MS1 tolerance: {np.abs(constants.min_ms1_tol)}")
+        logger.info(f"Setting new MS1 tolerance: {np.abs(constants.min_ms1_tol)}")
+        new_ms1_tol=np.abs(constants.min_ms1_tol)
 
     runState.opt_ms1_tol  = new_ms1_tol
 
@@ -2251,8 +2252,8 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
 
     # Defaults, only ever used on data without ion mobility: with IM, both are
     # fitted below or the run stops.
-    runState.opt_im_precision = config.im_precision
-    runState.opt_im_accuracy = config.im_accuracy
+    runState.opt_im_precision = constants.im_precision
+    runState.opt_im_accuracy = constants.im_accuracy
     im_cal = None
 
     def _median_skipnull(vals):
@@ -2925,14 +2926,14 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
 
     """
     ## for testing
-    # mz_tol,ms1,results_folder,ms2 = (config.ms1_tol,False,None,False)
+    # mz_tol,ms1,results_folder,ms2 = (constants.ms1_tol,False,None,False)
     # here spectra are both ms1 and ms2 
     
     config.n_most_intense_features = int(1e8) # larger than possible, essentually all
     
     scans_per_cycle = round(len(dia_spectra.ms2scans)/len(dia_spectra.ms1scans))
     logger.info("Initial search")
-    # print(f"Fitting the {config.n_most_intense} most intense spectra")
+    # print(f"Fitting the {constants.n_most_intense} most intense spectra")
     
     ms1spectra = dia_spectra.ms1scans
     ms2spectra = dia_spectra.ms2scans
@@ -2942,7 +2943,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
     
     totalIC = np.array([np.sum(i.intens) for i in ms2spectra])
     
-    top_n = np.argsort(-totalIC)[:config.n_most_intense]
+    top_n = np.argsort(-totalIC)[:constants.n_most_intense]
     top_n_ms1 = top_n//scans_per_cycle
     all_keys = list(librarySpectra)
     rt_mz = np.array([[i["iRT"], i["prec_mz"]] for i in librarySpectra.values()])
@@ -3098,7 +3099,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
     #     plt.scatter(t0_rts[test_bool],rt_spls[idx](t0_rts)[test_bool],c=colours[idx],s=1,alpha=.2) 
     
     
-    percentile = config.rt_percentile
+    percentile = constants.rt_percentile
     # TODO: assumes RT in minutes (3 s on .d data), and drives both the fine-tuned vs
     # empirical comparison and fit_errors, which sets the RT tolerance.  MZRTfit no
     # longer has a limit.  See the offset_tolerance TODO above.
@@ -3370,8 +3371,8 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
     runState.opt_ms1_tol  = new_ms1_tol
 
     # Timeplex does not fit ion mobility; keep the defaults
-    runState.opt_im_precision = config.im_precision
-    runState.opt_im_accuracy = config.im_accuracy
+    runState.opt_im_precision = constants.im_precision
+    runState.opt_im_accuracy = constants.im_accuracy
     
     # if ms2:
     #     new_ms2_tol = 4*ms2_stddev
