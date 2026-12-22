@@ -88,6 +88,14 @@ class TestLoadConfigFromJson:
         assert not hasattr(config.args, "no_ms1_req")
         assert "no_ms1_req" in config.config_warnings[0]
 
+    def test_additional_config_is_ignored_with_a_warning(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(config, "rt_width", 1.5)
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps({"additional_config": {"rt_width": 9}}))
+        config.load_config_from_json(str(path))
+        assert config.rt_width == 1.5
+        assert "additional_config (rt_width)" in config.config_warnings[0]
+
     @pytest.mark.parametrize("saved, warnings", [(datetime.datetime(2026, 8, 1), 1),
                                                  (datetime.datetime(2026, 10, 27), 2)])
     def test_old_no_ms1_req_saved_since_c395306_is_flagged(self, tmp_path, monkeypatch, saved, warnings):

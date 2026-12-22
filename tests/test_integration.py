@@ -61,7 +61,7 @@ def _run_experiment(config, temp_dir):
 
     config.args and config's module settings outlive an experiment, so they
     are reset to the defaults first and restored afterwards: no fixture's
-    settings (SILAC, --mbr, additional_config) carry over into the next
+    settings (SILAC, --mbr) carry over into the next
     fixture, or into the unit tests that run after these.  Returns (the config
     JSON's path, the exit code or None).
     """

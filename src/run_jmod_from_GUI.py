@@ -1688,7 +1688,7 @@ class JModGUI(ThemedTk):
     def start_next_experiment(self):
         """
         Run the next pending experiment in a new process of its own, so nothing one
-        experiment sets (config.args, additional_config's module globals) reaches the next
+        experiment sets (config.args, config's module values) reaches the next
         """
         experiment_idx, tmp_filename = self._pending_experiments.pop(0)
         self.proc = multiprocessing.Process(

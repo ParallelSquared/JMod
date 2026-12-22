@@ -294,8 +294,12 @@ def translate_old_keys(config_data, json_path):
     no_ms1_req is now require_ms1.  Until commit c395306 (Oct 26 2026)
     no_ms1_req was true unless --no_ms1_req was passed, and true required an MS1
     peak: it is read with that meaning, which a JSON saved since then reverses.
+    additional_config, which set config.py's module values, is no longer read.
     """
     warnings = []
+    if "additional_config" in config_data:
+        ignored = ", ".join(config_data.pop("additional_config") or {})
+        warnings.append(f"Config loaded has additional_config ({ignored}). It is no longer read and is ignored")
     if "no_ms1_req" in config_data:
         value = bool(config_data.pop("no_ms1_req"))
         config_data.setdefault("require_ms1", value)
@@ -340,12 +344,6 @@ def load_config_from_json(json_path):
     for key, value in config_data.items():
         if hasattr(args, key) and key not in NOT_LOADED_FROM_JSON:
             setattr(args, key, value)
-
-    # Set additional config variables if present
-    if 'additional_config' in config_data:
-        for key, value in config_data['additional_config'].items():
-            if key in globals() and not key.startswith('__'):
-                globals()[key] = value
 
     # Options typed on the command line win over the JSON.  The data files count
     # as one setting: -i or --mzml_folder typed replace the JSON's files and folder

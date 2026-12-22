@@ -19,16 +19,6 @@
     "num_iso": 5,
     "lib_frac": 0.5,
     "test_mode": true,
-    "additional_config": {
-      "mz_tol": 0.00001,
-      "rt_tol": 5,
-      "im_tol": 0.5,
-      "rt_width": 1.5,
-      "numProc": 10,
-      "top_n": 10,
-      "atleast_m": 3,
-      "FT_minimum": 1000
-    },
     "mzml_folder": null,
     "add_fixed_mod": null,
     "add_variable_mod": null,
