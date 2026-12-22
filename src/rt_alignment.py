@@ -1812,6 +1812,24 @@ def cdf_plots(emp_data,emp_p,percentile,boundary,pred_data=None,pred_p=None,resu
         
         plt.close("all")
 
+def ms2_tolerance(file_name, ms1_tol, mz_tol):
+    """The run's MS2 m/z tolerance (RunState.opt_ms2_tol), for everything after
+    the first search: the fragment index, the fits and the scoring-time fragment
+    correlations.  *mz_tol* (--ppm), or on a .d (*file_name*) the fitted MS1
+    tolerance *ms1_tol*, rounded in ppm."""
+    # TODO: calculate the MS2 tolerance from the first-search fragment errors
+    # instead of borrowing the MS1 one, for every input type, and drop this gate.
+    # TODO: on .d input a user-set MS2 tolerance (--ppm 15) is silently ignored;
+    # only --ms1_ppm reaches MS2, and it sets MS1 too.  Let an explicit --ppm win
+    # here (config.cli_args holds the typed options), or at least warn that it is
+    # ignored.
+    if file_name.rstrip("/\\").lower().endswith(".d"):
+        ms2_ppm = round(float(ms1_tol) * 1e6, 5)
+        logger.info(f"MS2 tolerance set to the MS1 tolerance: {ms2_ppm} ppm")
+        return ms2_ppm * 1e-6
+    return mz_tol
+
+
 def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,results_folder=None,ms2=False, mass_tag=None, SILAC=None, return_rt_models=False):
     """
     Perform a preliminary search of the specrta to align the library mz and RT values
@@ -1825,7 +1843,9 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     dino_features : pd.DataFrame
         Dataframe of features identified using Biosaur2.
     mz_tol : float
-        MS1 mz tolerance.
+        MS2 m/z tolerance (--ppm, as a fraction): the run's MS2 tolerance
+        except on a .d (ms2_tolerance).  The first search itself uses fixed
+        tolerances.
     ms1 : bool, optional
         DESCRIPTION. The default is False.
     results_folder : String, optional
@@ -1847,7 +1867,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         im_cal: The run's IMCalibration, or None when the data has no ion mobility
 
     The fitted tolerances are set on *runState* (opt_rt_tol, opt_ms1_tol,
-    opt_im_precision, opt_im_accuracy).
+    opt_ms2_tol, opt_im_precision, opt_im_accuracy).
         
 
     """
@@ -2244,6 +2264,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         new_ms1_tol=np.abs(constants.min_ms1_tol)
 
     runState.opt_ms1_tol  = new_ms1_tol
+    runState.opt_ms2_tol = ms2_tolerance(runState.file_name, new_ms1_tol, mz_tol)
 
 
     ################################################
@@ -2903,7 +2924,9 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
     dino_features : pd.DataFrame
         Dataframe of features identified using Biosaur2.
     mz_tol : float
-        MS1 mz tolerance.
+        MS2 m/z tolerance (--ppm, as a fraction): the run's MS2 tolerance
+        except on a .d (ms2_tolerance).  The first search itself uses fixed
+        tolerances.
     ms1 : bool, optional
         DESCRIPTION. The default is False.
     results_folder : String, optional
@@ -3369,6 +3392,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
     logger.info(f"Optimized MS1 tolerance: {new_ms1_tol * 1e6:.5f} ppm")
 
     runState.opt_ms1_tol  = new_ms1_tol
+    runState.opt_ms2_tol = ms2_tolerance(runState.file_name, new_ms1_tol, mz_tol)
 
     # Timeplex does not fit ion mobility; keep the defaults
     runState.opt_im_precision = constants.im_precision

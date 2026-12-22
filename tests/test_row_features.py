@@ -67,7 +67,7 @@ def test_a_tagged_timeplex_channel_is_time_and_tag_channel(no_fragment_correlati
     from src.mass_tags import available_tags
     tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"]).with_decoy_channel()
     fdc, list_cols = _kept_rows([f"(PSMtag_5plex-{c})AAAAK" for c in (0, 8, 0, 4)], [0.0, 0.0, 1.0, 1.0])
-    out = add_row_features(fdc, list_cols, None, None, tag, None, True, None, 0.01)
+    out = add_row_features(fdc, list_cols, None, None, tag, None, True, None, 0.01, 1e-5)
     assert out["channel"].tolist() == ["0_0", "0_8", "1_0", "1_4"]
     assert out["is_decoy_channel"].tolist() == [False, True, False, False]   # the tag's decoy channel, in any time channel
     assert out["untag_prec"].tolist() == ["AAAAK_2"] * 4
@@ -76,7 +76,7 @@ def test_a_tagged_timeplex_channel_is_time_and_tag_channel(no_fragment_correlati
 
 def test_a_label_free_timeplex_channel_is_the_time_channel(no_fragment_correlations):
     fdc, list_cols = _kept_rows(["AAAAK", "AAAAK"], [0.0, 1.0])
-    out = add_row_features(fdc, list_cols, None, None, None, None, True, None, 0.01)
+    out = add_row_features(fdc, list_cols, None, None, None, None, True, None, 0.01, 1e-5)
     assert out["channel"].tolist() == [0.0, 1.0]
     assert not out["is_decoy_channel"].any() and out["silac_channel"].isna().all()
 
@@ -88,19 +88,19 @@ def test_a_single_channel_run_has_no_channel_comparisons(no_fragment_correlation
     from src.mass_tags import available_tags
     compared = {"median_gof_stats", "diff_gof_stats_from_median", "frac_shared_intensity"}
     fdc, list_cols = _kept_rows(["AAAAK", "CCCCK"])
-    out = add_row_features(fdc, list_cols, None, None, None, None, False, None, 0.01)
+    out = add_row_features(fdc, list_cols, None, None, None, None, False, None, 0.01, 1e-5)
     assert not compared & set(out.columns)
     fdc, list_cols = _kept_rows(["AAAAK", "AAAAK"], [0.0, 1.0])
-    assert compared <= set(add_row_features(fdc, list_cols, None, None, None, None, True, None, 0.01).columns)
+    assert compared <= set(add_row_features(fdc, list_cols, None, None, None, None, True, None, 0.01, 1e-5).columns)
     tag = available_tags["PSMtag_5plex"].select_channels(["0", "4"])
     fdc, list_cols = _kept_rows([f"(PSMtag_5plex-{c})AAAAK" for c in (0, 4)])
-    assert compared <= set(add_row_features(fdc, list_cols, None, None, tag, None, False, None, 0.01).columns)
+    assert compared <= set(add_row_features(fdc, list_cols, None, None, tag, None, False, None, 0.01, 1e-5).columns)
 
 
 def test_the_silac_channel_is_read_off_the_label(no_fragment_correlations):
     from src.mass_tags import available_tags
     fdc, list_cols = _kept_rows(["AAAAK(K_6C13-0)", "AAAAK(K_6C13-6)"])
-    out = add_row_features(fdc, list_cols, None, None, None, available_tags["K_6C13"], False, None, 0.01)
+    out = add_row_features(fdc, list_cols, None, None, None, available_tags["K_6C13"], False, None, 0.01, 1e-5)
     assert out["silac_channel"].tolist() == [0, 6]
     assert out["channel"].tolist() == [0, 0]                                  # no tag: label free
     assert out["untag_prec"].tolist() == ["AAAAK_2"] * 2

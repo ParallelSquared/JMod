@@ -25,7 +25,6 @@ import pandas as pd
 import polars as pl
 from numba import njit
 
-from src import config
 from src.mass_tags import plex_channels
 from src.utils.parse_peptides import untag_sequences
 
@@ -158,11 +157,12 @@ def add_median_based_features(df, metric_columns, group_col="untag_prec", count_
     return result_df
 
 
-def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, timeplex, elution_fwhm, im_tol):
+def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, timeplex, elution_fwhm, im_tol,
+                     ms2_tol):
     """*fdc* (get_large_prec's kept rows) with every per-row column added;
     *fdc_list_cols* are its list columns, by __fdc_idx.  last_aa and seq_len
     are annotations, never features (fdr_precursor.NOT_FEATURES); the channel
-    FDR reads last_aa."""
+    FDR reads last_aa.  *ms2_tol* is the run's MS2 m/z tolerance (RunState.opt_ms2_tol)."""
     # Add standard features
     fdc["stripped_seq"] = np.array([re.sub("Decoy_","",re.sub(r"\(.*?\)","",i)) for i in fdc["seq"]])
     fdc["pep_len"] = [len(re.findall(r"([A-Z](?:\(.*?\))?)",re.sub("Decoy","",i))) for i in fdc["stripped_seq"]]
@@ -190,7 +190,7 @@ def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, time
         metrics_to_process = ["gof_stats", "scribe_scores", "max_matched_residuals", "manhattan_distances"]
         fdc = add_median_based_features(fdc, metrics_to_process)
         fdc["frac_shared_intensity"] = _compute_frac_shared_intensity_from_polars(
-            fdc, fdc_list_cols, mz_tol=(config.args.ppm * 1e-6)
+            fdc, fdc_list_cols, mz_tol=ms2_tol
         )
 
     if timeplex:
@@ -243,7 +243,7 @@ def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, time
         library=library,
         fdc=fdc,
         fwhm=elution_fwhm,
-        mz_tol=(config.args.ppm * 1e-6),
+        mz_tol=ms2_tol,
         im_tol=im_tol,
         prec_im=(fdc["prec_im"].to_numpy() if "prec_im" in fdc.columns else None),
     )

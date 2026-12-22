@@ -675,7 +675,7 @@ def _score_and_report(monkeypatch, search_file, spectra, library, mass_tag=None,
     monkeypatch.setattr(run_jmod, "merge_main_search", lambda *args: merged.append(args))
     monkeypatch.setattr(config.args, "output_level", 2 if full_output else 1)
     run_state = types.SimpleNamespace(results_folder=os.path.dirname(os.path.dirname(str(search_file))),
-                                      opt_ms1_tol=20e-6, opt_rt_tol=1.0, opt_im_precision=0.01,
+                                      opt_ms1_tol=20e-6, opt_ms2_tol=10e-6, opt_rt_tol=1.0, opt_im_precision=0.01,
                                       opt_im_accuracy=None, target_decoy_ratio=1.0)
     run_jmod.score_and_report([str(search_file)], spectra, library, mass_tag, None, None, 1.0, run_state)
     return merged

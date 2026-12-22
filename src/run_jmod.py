@@ -1025,7 +1025,7 @@ def first_search(DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder_pa
     IM alignments and each target's aligned iRT, then re-bands the MS2 spectra
     on the fitted IM precision.  Reads the library but does not change it;
     calibrate_library applies the result.  Sets the fitted tolerances on *runState*
-    (opt_rt_tol, opt_ms1_tol, opt_im_precision, opt_im_accuracy).
+    (opt_rt_tol, opt_ms1_tol, opt_ms2_tol, opt_im_precision, opt_im_accuracy).
 
     Returns (funcs, target_iRT, rt_models_data, im_cal, elution_fwhm, vote_sigma).
     ``funcs`` starts with the RT spline (one per time channel on timeplex) and
@@ -1238,19 +1238,6 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     logger.info("")
     logger.info("Starting Main Search")
 
-    # On a .d, the MS2 tolerance is the fitted MS1 tolerance for everything after
-    # the first search (fragment index, fits, scoring-time fragment correlations
-    # all read config.args.ppm).  Other inputs keep --ppm.
-    # TODO: calculate the MS2 tolerance from the first-search fragment errors
-    # instead of borrowing the MS1 one, for every input type, and drop this gate.
-    # TODO: this overwrites --ppm unconditionally, so on .d input a user-set MS2
-    # tolerance (--ppm 15) is silently ignored; only --ms1_ppm reaches MS2, and it
-    # sets MS1 too.  Let an explicit --ppm win here (config.cli_args holds the
-    # typed options), or at least warn that it is ignored.
-    if runState.file_name.rstrip("/\\").lower().endswith(".d"):
-        config.args.ppm = round(float(runState.opt_ms1_tol) * 1e6, 5)
-        logger.info(f"MS2 tolerance set to the MS1 tolerance: {config.args.ppm} ppm")
-
     spectra_to_fit = DIAspectra.ms2scans
     # Timeplex's per-channel library keys hold the time channel, which no
     # library array does; otherwise fit_to_lib2 names each row from the
@@ -1263,7 +1250,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
         from src.fragment_index import FragmentIndex
         logger.info("Building fragment ion index")
         # Entries outside this run's isolation windows are left out
-        frag_index = FragmentIndex.build(spectrumLibrary, rt_mz, config.args.ppm, include=in_window,
+        frag_index = FragmentIndex.build(spectrumLibrary, rt_mz, runState.opt_ms2_tol * 1e6, include=in_window,
                                          n_threads=max(1, int(config.args.threads)))
         logger.info("Fragment index built")
     else:
@@ -1352,7 +1339,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
                        im_tol=runState.opt_im_precision,
                        im_accuracy=_im_accuracy,
                        file_name=runState.file_name,
-                       mz_tol=(config.args.ppm * 1e-6),
+                       mz_tol=runState.opt_ms2_tol,
                        ms1_spectra=DIAspectra.ms1scans,
                        decoy=True,
                        output_folder=results_folder_path,
@@ -1448,7 +1435,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     large_prec, ids, scans, list_cols = get_large_prec(decoylib_search_path, rt_tol, timeplex=timeplex,
                                                        rt_sigma=rt_sigma, im_scale=im_scale)
     ids = add_row_features(ids, list_cols, DIAspectra, spectrumLibrary, mass_tag, SILAC, timeplex,
-                           elution_fwhm, im_tol)
+                           elution_fwhm, im_tol, runState.opt_ms2_tol)
     ids = score_ids(ids, DIAspectra, scans, mass_tag, SILAC, ratio, results_folder)
     ids, scans, channel_ids = quantify_ms1(ids, large_prec, scans, mass_tag, SILAC, DIAspectra,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)

@@ -33,6 +33,7 @@ from src.rt_alignment import (
 from tests.fixtures.data import SAMPLE_LIBRARY_ENTRY, SAMPLE_MS2_SPECTRUM, SAMPLE_FEATURE
 from src.rt_alignment import fit_im_alignment, fit_im_tolerance, fit_zero_mean_laplace_uniform_1d
 from src.rt_alignment import plot_rt_residuals_mixture
+from src.rt_alignment import ms2_tolerance
 from src import config
 from src import constants
 
@@ -829,3 +830,13 @@ class TestPartialPosterior:
         res = np.random.default_rng(0).normal(0, 0.1, 500)
         assert plot_rt_residuals_mixture(res, "x", weights, sigmas) == pytest.approx(
             partial_posterior(weights, sigmas))
+
+
+class TestMs2Tolerance:
+    def test_ppm_everywhere_but_a_d(self):
+        assert ms2_tolerance("data/a.mzML", 4.75988e-06, 20e-6) == 20e-6
+        assert ms2_tolerance("data/a.raw", 4.75988e-06, 20e-6) == 20e-6
+
+    def test_a_d_takes_the_fitted_ms1_tolerance(self):
+        assert ms2_tolerance("data/a.d/", 4.75988e-06, 20e-6) == pytest.approx(4.75988e-06, rel=1e-12)
+        assert ms2_tolerance("data\\A.D", 4.759884e-06, 20e-6) == pytest.approx(4.75988e-06, rel=1e-12)  # ppm, 5 decimals

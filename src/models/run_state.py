@@ -20,8 +20,9 @@ class RunState:
     ``results_folder`` is where its output goes, set once that exists.  The
     ``opt_`` fields are fitted from the run's data by the first search,
     starting from the defaults in constants (e.g. ``opt_rt_tol`` from
-    ``constants.rt_tol``).  ``target_decoy_ratio`` is counted when the library is
-    calibrated to the run.
+    ``constants.rt_tol``).  ``opt_ms2_tol`` is not fitted yet: it is --ppm, or
+    on a .d the fitted MS1 tolerance (rt_alignment.ms2_tolerance).
+    ``target_decoy_ratio`` is counted when the library is calibrated to the run.
 
     Every field starts unset.  Reading one before it has been set raises, and
     so does assigning a name that is not a field, so a path that forgets to set
@@ -34,6 +35,7 @@ class RunState:
         "results_folder",
         "opt_rt_tol",
         "opt_ms1_tol",
+        "opt_ms2_tol",
         "opt_im_precision",
         "opt_im_accuracy",
         "target_decoy_ratio",
