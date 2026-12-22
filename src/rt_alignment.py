@@ -947,22 +947,24 @@ def _im_error_model(im_error):
 
 
 def fit_im_tolerance(im_error):
-    """ #TODO what is this function even for?
-    Derive an ion-mobility (1/K0) tolerance from per-PSM IM errors.
+    """
+    The run's IM fragment spread (opt_im_precision): how far a fragment's 1/K0
+    may sit from its precursor's and still count as co-mobile.
 
-    Follows the RT/MS1 tolerance pattern: Gaussian 4-sigma outlier removal, then a
-    zero-centered Laplace + uniform mixture on the cleaned core, returning
-    4*SD of the Laplace core (SD = b*sqrt(2)) as the tolerance.
+    Gaussian 4-sigma outlier removal, then a zero-centered Laplace + uniform
+    mixture on the cleaned core; the tolerance is the core's 99% coverage
+    (b*ln(100)), see _im_error_model.
 
     Parameters
     ----------
     im_error : array
-        Per-PSM IM error (median matched-fragment 1/K0 minus precursor 1/K0).
+        Each matched fragment's 1/K0 minus the median 1/K0 of its PSM's matched
+        fragments (_frag_deviations in MZRTfit).
 
     Returns
     -------
     float or None
-        The optimized IM tolerance, or ``None`` when there is insufficient IM data.
+        The fitted tolerance, or ``None`` when there is insufficient IM data.
     """
     model = _im_error_model(im_error)
     if model is None:
@@ -1062,8 +1064,8 @@ class IMCalibration:
     ``jrif`` predicts observed 1/K0 from (sequence, charge) and is always
     present.  ``spline`` maps the library's own IM onto observed 1/K0 and is
     None when the library has no IM.  ``winner`` ("JRIF" or "library") is the
-    one that scored better on held-out anchors; the other fills the winner's
-    gaps in :func:`aligned_library_im`.
+    one that scored better on held-out anchors, and the only one
+    :func:`aligned_library_im` predicts the library with.
     """
 
     def __init__(self, winner, jrif, spline=None):
@@ -1149,14 +1151,17 @@ def calibrate_im(mod_seqs, charges, obs_im, lib_im, *, tag=None,
 def aligned_library_im(library, im_cal):
     """Every library entry's 1/K0 in this run's observed units.
 
-    Uses the chosen model of *im_cal*, filling its gaps from the other model
-    (an entry with no library IM, or a peptide JRIF cannot represent).  Decoys
-    take their parent's value -- unlike m/z there is no decoy offset, since
-    shifting it would reject decoys systematically and break FDR; decoys with
-    no parent are predicted from their own sequence.
+    Uses the chosen model of *im_cal* only; the two models are never mixed.
+    An entry it cannot predict (no library IM, or a peptide JRIF cannot
+    represent) is an error.  Decoys take their parent's value -- unlike m/z
+    there is no decoy offset, since shifting it would reject decoys
+    systematically and break FDR; decoys with no parent are predicted from
+    their own sequence.
 
     All-NaN only when *im_cal* is None, i.e. the data has no ion mobility.
     """
+    from src.utils.errors import JModError
+
     n = len(library)
     if im_cal is None:
         return np.full(n, np.nan, dtype=np.float64)
@@ -1164,38 +1169,27 @@ def aligned_library_im(library, im_cal):
     parents = np.asarray(library.parent_idx)
     own = np.flatnonzero(parents < 0)  # targets, and decoys with no parent
 
-    from_library = np.full(own.size, np.nan)
-    if im_cal.spline is not None:
+    if im_cal.winner == "library":
         lib_im = np.asarray(library.ion_mob, dtype=np.float64)[own]
+        values = np.full(own.size, np.nan)
         ok = np.isfinite(lib_im)
-        from_library[ok] = im_cal.spline(lib_im[ok])
+        values[ok] = im_cal.spline(lib_im[ok])
+    else:
+        values = np.asarray(im_cal.jrif.predict([library.mod_seq[i] for i in own],
+                                                np.asarray(library.prec_z)[own]),
+                            dtype=np.float64)
 
-    # JRIF only where it is needed: everywhere when it won, else the gaps.
-    need = np.ones(own.size, dtype=bool) if im_cal.winner == "JRIF" else ~np.isfinite(from_library)
-    from_jrif = np.full(own.size, np.nan)
-    if need.any():
-        idx = own[need]
-        from_jrif[need] = im_cal.jrif.predict([library.mod_seq[i] for i in idx],
-                                              np.asarray(library.prec_z)[idx])
-
-    first, second = ((from_jrif, from_library) if im_cal.winner == "JRIF"
-                     else (from_library, from_jrif))
-    values = np.where(np.isfinite(first), first, second)
+    missing = ~np.isfinite(values)
+    if missing.any():
+        raise JModError(
+            f"{im_cal.winner} has no IM prediction for {int(missing.sum())} of "
+            f"{own.size} library entries (first: {library.mod_seq[own[missing][0]]}); "
+            f"cannot gate IM")
 
     aligned = np.full(n, np.nan, dtype=np.float64)
     aligned[own] = values
     has_parent = parents >= 0
     aligned[has_parent] = aligned[parents[has_parent]]
-
-    n_filled = int((~np.isfinite(first) & np.isfinite(second)).sum())
-    n_missing = int((~np.isfinite(aligned)).sum())
-    # TODO: keep this log line?  RT has no counterpart.
-    logger.info(f"Library IM from {im_cal.winner} for {n} entries"
-                + (f" ({n_filled} filled from the other model)" if n_filled else "")
-                + f", range {np.nanmin(aligned):.4f}-{np.nanmax(aligned):.4f}")
-    if n_missing:
-        logger.warning(f"{n_missing} of {n} library entries have no IM prediction "
-                       f"and pass the IM candidate gate unchecked")
     return aligned
 
 

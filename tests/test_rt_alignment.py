@@ -667,21 +667,27 @@ def test_jrif_winner_predicts_and_decoys_copy_their_parent(library):
     assert "KAAA" not in jrif.calls[0] and "KDDD" not in jrif.calls[0]
 
 
-def test_library_winner_is_filled_from_jrif_where_the_library_has_no_im(library):
-    jrif = _Lookup({"CCCK": 1.0})
+def test_library_winner_uses_only_the_library(library):
+    library.ion_mob[1] = 1.00
+    jrif = _Lookup({"AAAK": 0.9, "CCCK": 1.0, "DDDK": 1.2, "EEEK": 0.7})
     out = aligned_library_im(
         library, IMCalibration("library", jrif, spline=lambda x: x + 0.01))
 
-    np.testing.assert_allclose(out, [0.81, 1.0, 1.11, 0.81, 1.11, 0.96], rtol=1e-6)
-    assert jrif.calls == [["CCCK"]]   # JRIF only for the gap
+    np.testing.assert_allclose(out, [0.81, 1.01, 1.11, 0.81, 1.11, 0.96], rtol=1e-6)
+    assert jrif.calls == []
 
 
-def test_jrif_winner_is_filled_from_the_library_where_jrif_cannot_predict(library):
+def test_library_winner_without_library_im_for_an_entry_is_an_error(library):
+    jrif = _Lookup({"CCCK": 1.0})   # CCCK has no library IM; JRIF must not fill it
+    with pytest.raises(JModError, match="library has no IM prediction for 1 of 4"):
+        aligned_library_im(library, IMCalibration("library", jrif, spline=lambda x: x + 0.01))
+    assert jrif.calls == []
+
+
+def test_jrif_winner_that_cannot_predict_an_entry_is_an_error(library):
     jrif = _Lookup({"AAAK": 0.9, "CCCK": 1.0, "EEEK": 0.7})   # DDDK unrepresentable
-    out = aligned_library_im(
-        library, IMCalibration("JRIF", jrif, spline=lambda x: x + 0.01))
-
-    np.testing.assert_allclose(out, [0.9, 1.0, 1.11, 0.9, 1.11, 0.7], rtol=1e-6)
+    with pytest.raises(JModError, match="JRIF has no IM prediction for 1 of 4.*DDDK"):
+        aligned_library_im(library, IMCalibration("JRIF", jrif, spline=lambda x: x + 0.01))
 
 
 def test_library_cannot_win_without_an_alignment():
