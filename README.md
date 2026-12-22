@@ -203,11 +203,11 @@ Some commonly used search parameters are listed below. A more extensive list of 
   inside it, clears leftovers there at startup, and deletes each run's files
   when the run ends. Keep it on local disk, not a network share
   default = the system temporary folder
+--full_output
+  Also write each run's all_IDs_full.parquet and search_candidates.parquet
+  default = False
 --debug
   Create additional diagnostic figures and outputs (and --full_output's)
-  default = False
---full_output
-  Also write each run's all_IDs_full.parquet (every scored precursor with every column) and search_candidates.parquet (every candidate the main search fitted)
   default = False
 -l, --speclib
   Spectrum library in DIANN output format (must be .tsv or .parquet)
