@@ -175,7 +175,6 @@ class TestCdfPlots:
     def test_cdf_plots_runs_without_error(self, sample_cdf_data, monkeypatch, tmp_path):
         """Test that cdf_plots runs and generates a valid matplotlib figure."""
         emp_data, emp_p, pred_data, pred_p = sample_cdf_data
-        (tmp_path / "first_search").mkdir(exist_ok=True)
 
         monkeypatch.setitem(globals(), "colours", ["blue", "orange"])
 
@@ -234,7 +233,6 @@ class TestAlignmentPlots:
 
     def test_alignment_plots_creates_files(self, sample_filtered_output, dummy_splines, tmp_path):
         orig_spl, rt_spl, f_rt_mz, mz_spl = dummy_splines
-        (tmp_path / "first_search").mkdir(exist_ok=True)
 
         alignment_plots(
             filtered_output=sample_filtered_output,
@@ -249,21 +247,21 @@ class TestAlignmentPlots:
         )
 
         expected_files = [
-            "first_search/OriginalRTfit.png",
-            "first_search/RTfit.png",
-            "first_search/RtResidual.png",
-            "first_search/RTdiff.png",
-            "first_search/MZrtfit.png",
-            "first_search/MZfit.png",
-            "first_search/MZdiff.png"
+            "OriginalRTfit.png",
+            "RTfit.png",
+            "RtResidual.png",
+            "RTdiff.png",
+            "MZrtfit.png",
+            "MZfit.png",
+            "MZdiff.png"
         ]
 
         for fname in expected_files:
             out_file = tmp_path / fname
             assert out_file.exists(), f"Expected plot file {fname} to be created."
 
-        # Optional: assert all files exist
-        assert len(list((tmp_path / 'first_search').iterdir())) == len(expected_files)
+        # straight into the run folder, and nothing else
+        assert sorted(os.listdir(tmp_path)) == sorted(expected_files)
 
     def test_each_figure_has_its_title(self, sample_filtered_output, dummy_splines, tmp_path, monkeypatch):
         import matplotlib.pyplot as plt
@@ -360,7 +358,6 @@ class TestEmpiricalFit:
     @pytest.mark.parametrize("debug", [False, True])
     def test_percentile_plots_only_with_debug(self, tmp_path, monkeypatch, debug):
         monkeypatch.setattr(config.args, "debug", debug)
-        (tmp_path / "first_search").mkdir()
         try:
             empirical_fit(self.output_df, str(tmp_path))
         except RuntimeError as e:
@@ -368,14 +365,13 @@ class TestEmpiricalFit:
                 pytest.skip("")
             raise
         # into debug/plots, apart from the figures every run makes
-        assert not os.listdir(tmp_path / "first_search")
+        assert not [n for n in os.listdir(tmp_path) if n.endswith(".png")]
         debug_dir = tmp_path / "debug" / "plots"
         written = os.listdir(debug_dir) if debug_dir.exists() else []
         assert bool(written) == debug
         assert all(n.startswith(("Percentile_", "rt_residuals_p")) for n in written)
 
     def test_empirical_fit_runs_without_error(self):
-        os.makedirs(os.path.join(self.test_results_dir, "first_search"), exist_ok=True)
 
         try:
             cor_filter, emp_rt_spl = empirical_fit(

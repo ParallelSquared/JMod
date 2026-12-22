@@ -204,7 +204,10 @@ Some commonly used search parameters are listed below. A more extensive list of 
   when the run ends. Keep it on local disk, not a network share
   default = the system temporary folder
 --debug
-  Create additional diagnostic figures and outputs
+  Create additional diagnostic figures and outputs (and --full_output's)
+  default = False
+--full_output
+  Also write each run's all_IDs_full.parquet (every scored precursor with every column) and search_candidates.parquet (every candidate the main search fitted)
   default = False
 -l, --speclib
   Spectrum library in DIANN output format (must be .tsv or .parquet)
@@ -390,8 +393,12 @@ JMod produces multiple output files. Each search writes them to a folder determi
 - ```JMod_config.json```: Configuration file for this current search
 - ```JMod_log.log```: Log of the search
 - ```filtered_IDs.parquet```: IDs filtered at the FDR threshold with select columns
-- ```filtered_precursors.parquet```: IDs filtered at the FDR threshold with every column
-- ```Summary.txt```: Summary of precursor & protein identifications
+- ```all_IDs.parquet```: Every scored precursor (targets and decoys, not FDR controlled) with the same columns
+- ```all_IDs_full.parquet```: Every scored precursor with every column (with `--full_output` or `--debug`)
+- ```search_candidates.parquet```: Every candidate the main search fitted, per scan (with `--full_output` or `--debug`)
+- ```id_summary.txt```: Summary of precursor & protein identifications
+- ```config.json```: The run's configuration
+- ```params.txt```: JMod fitted tolerances and target/decoy ratio
 
 With `--mbr`, the first search of each file is in `first_pass/` and the match between runs library is `mbr_library.parquet`
 
@@ -536,22 +543,18 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
 ├── experiment_qc_report.pdf
 └── [file]_results/
     ├── filtered_IDs.parquet
-    ├── filtered_precursors.parquet
-    ├── Summary.txt
+    ├── all_IDs.parquet
     ├── search_qc_report.pdf  (the run's figures, one page)
-    ├── first_search/
-    │   └── firstSearch.tsv
-    ├── channel_fdr/          (with a decoy channel)
-    │   └── channel_features.parquet
-    ├── outputs/
-    │   ├── all_IDs_filtered.parquet
-    │   ├── all_precursors.parquet
-    │   ├── config.json
-    │   ├── decoylibsearch_coeffs.parquet
-    │   └── params.txt
-    ├── scoring/
-    │   └── plex_set_features.parquet   (two or more channels)
-    └── debug/                (with --debug)
+    ├── id_summary.txt
+    ├── config.json
+    ├── params.txt
+    ├── all_IDs_full.parquet       (with --full_output or --debug)
+    ├── search_candidates.parquet  (with --full_output or --debug)
+    └── debug/                     (with --debug)
+        ├── firstSearch.tsv
+        ├── rt_spl, mz_func, im_spl, im_model.pt   (the RT, m/z and IM calibrations)
+        ├── plex_set_features.parquet   (two or more channels)
+        ├── channel_features.parquet    (with a decoy channel)
         └── plots/
             └── [debug_plots].png
 

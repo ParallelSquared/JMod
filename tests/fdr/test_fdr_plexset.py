@@ -10,7 +10,8 @@ from src.fdr.fdr_plexset import (FEATURE_FILE, FIRST_MODEL_OUTPUTS, fit_plex_sco
                               run_plex_scoring, set_features)
 from src.fdr.model import MIN_DECOYS
 from src import config
-from src.fdr.report import (ECDF_PLOT, FOLDER, HIST_PLOT, IDS_PLOT, IMPORTANCE_PLOT,
+from src.utils.figures import DEBUG_FILES
+from src.fdr.report import (ECDF_PLOT, HIST_PLOT, IDS_PLOT, IMPORTANCE_PLOT,
                             SCORE_PLOT, plot_feature_distributions, write_scoring_report)
 
 
@@ -341,22 +342,30 @@ class TestRunPlexScoring:
                 {"share_of_total_gain": [1.0], "share_of_total_gain_sd": [0.0]}, index=pd.Index(["x"], name="feature"))
 
         monkeypatch.setattr(fdr_plexset, "fit_plex_scoring", fitted)
+        monkeypatch.setattr(config.args, "debug", True)
         score, q = run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
         # A's decoy channel row gets A's values; C, seen only in the decoy channel, has none
         assert score.tolist()[:3] == [0.0, 0.0, 1.0]
         assert np.isnan(score.iloc[3]) and np.isnan(q.iloc[3])
         assert q.tolist()[:3] == [0.5, 0.5, 0.5]
-        written = pl.read_parquet(os.path.join(tmp_path, FOLDER, FEATURE_FILE))
-        # the shared scoring report, beside the table in the run's one scoring folder
+        # the table in the run's debug files; the shared scoring report in the run folder, for its report
+        written = pl.read_parquet(os.path.join(tmp_path, DEBUG_FILES, FEATURE_FILE))
         for name in (IMPORTANCE_PLOT, SCORE_PLOT):
-            assert os.path.exists(os.path.join(tmp_path, FOLDER, name))
+            assert os.path.exists(os.path.join(tmp_path, name))
         assert written["Qvalue"].to_list() == [0.5, 0.5] and written["PredVal"].to_list() == [0.0, 1.0]
 
-    def test_nothing_fitted_leaves_nan_and_still_writes_the_table(self, tmp_path):
+    def test_nothing_fitted_leaves_nan_and_still_writes_the_table(self, tmp_path, monkeypatch):
         rows = _rows(untag_prec=["A_2", "B_2"], is_decoy=[False, True], PredVal=[0.9, 0.5])
+        monkeypatch.setattr(config.args, "debug", True)
         score, q = run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
         assert score.isna().all() and q.isna().all()
-        assert os.path.exists(os.path.join(tmp_path, FOLDER, FEATURE_FILE))
+        assert os.path.exists(os.path.join(tmp_path, DEBUG_FILES, FEATURE_FILE))
+
+    def test_the_table_only_with_debug(self, tmp_path, monkeypatch):
+        rows = _rows(untag_prec=["A_2", "B_2"], is_decoy=[False, True], PredVal=[0.9, 0.5])
+        monkeypatch.setattr(config.args, "debug", False)
+        run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
+        assert not os.listdir(tmp_path)
 
 
 class TestPlotFeatureDistributions:
@@ -443,14 +452,13 @@ class TestScoringReportFigures:
         features = TestPlotFeatureDistributions._features().with_columns(
             PredVal=pl.Series(np.linspace(0, 1, 40)))
         write_scoring_report(features, TestPlotFeatureDistributions._importance("good", "sparse"),
-                             str(tmp_path / FOLDER), 0.01, unit="plex set")
+                             str(tmp_path), 0.01, unit="plex set")
 
     def test_without_debug(self, tmp_path, monkeypatch):
         self._write(tmp_path, False, monkeypatch)
-        assert set(os.listdir(tmp_path / FOLDER)) == {IMPORTANCE_PLOT, SCORE_PLOT}
-        assert not (tmp_path / "debug").exists()
+        assert set(os.listdir(tmp_path)) == {IMPORTANCE_PLOT, SCORE_PLOT}
 
     def test_with_debug(self, tmp_path, monkeypatch):
         self._write(tmp_path, True, monkeypatch)
-        assert set(os.listdir(tmp_path / FOLDER)) == {IMPORTANCE_PLOT, SCORE_PLOT}
+        assert set(os.listdir(tmp_path)) == {IMPORTANCE_PLOT, SCORE_PLOT, "debug"}
         assert set(os.listdir(tmp_path / "debug" / "plots")) == {IDS_PLOT, ECDF_PLOT, HIST_PLOT}

@@ -302,13 +302,27 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
-    # Also make the diagnostic figures, into <run>/debug/plots (figures.debug_folder):
+    # Also make the diagnostic figures, into <run>/debug/plots (figures.debug_folder),
+    # write the debug files into <run>/debug/ (figures.debug_files_folder), and the
+    # --full_output tables:
     # the first search's per-percentile RT fits and residuals, final RT residual
     # fit, RT elbows, RT fine-tuning check, timePlex's RT errors, IM residuals and
     # IM error vs fragment intensity, and the scoring's IDs vs Qvalue and
     # top-feature distributions
     'debug': {
         'flags': ('--debug',),
+        'default': False,
+        'takes_value': False,
+        'in_GUI': False,
+        'type': '',
+        'widget': '',
+        'tk_handle': None,
+        'special_upload': False,
+        'values': 'any'
+    },
+    'full_output': {  ## also write each run's every scored row with every column (all_IDs_full.parquet)
+                      ## and every candidate the main search fitted (search_candidates.parquet); --debug does too
+        'flags': ('--full_output',),
         'default': False,
         'takes_value': False,
         'in_GUI': False,

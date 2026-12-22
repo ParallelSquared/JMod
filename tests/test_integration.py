@@ -153,45 +153,50 @@ class TestJModIntegration:
         results_folder = pipeline_results['results_folder']
         assert results_folder is not None, "No results folder"
 
+        # the defaults: no --full_output nor --debug
         expected_files = [
-            # 'ms2scans.csv',
-            'outputs/decoylibsearch_coeffs.parquet',  # main search output, merged after scoring
-            'outputs/all_precursors.parquet',
-            'filtered_precursors.parquet',
-            'outputs/params.txt'
+            'all_IDs.parquet',
+            'filtered_IDs.parquet',
+            'id_summary.txt',
+            'config.json',
+            'params.txt',
         ]
 
         for filename in expected_files:
             filepath = os.path.join(results_folder, filename)
             assert os.path.exists(filepath), f"Expected output file not found: {filename}"
+        # and nothing else: no subfolders, nor the --full_output tables
+        assert not [f for f in os.listdir(results_folder) if os.path.isdir(os.path.join(results_folder, f))]
+        for name in ('all_IDs_full.parquet', 'search_candidates.parquet'):
+            assert not os.path.exists(os.path.join(results_folder, name))
 
     def test_output_files_have_content(self, pipeline_results):
         """Test that output files are non-empty and have expected structure."""
         results_folder = pipeline_results['results_folder']
         assert results_folder is not None, "No results folder"
 
-        # Check all_precursors.parquet has expected columns
-        all_ids_path = os.path.join(results_folder, 'outputs/all_precursors.parquet')
-        assert os.path.exists(all_ids_path), "all_precursors.parquet not found"
+        # Check all_IDs.parquet has expected columns
+        all_ids_path = os.path.join(results_folder, 'all_IDs.parquet')
+        assert os.path.exists(all_ids_path), "all_IDs.parquet not found"
 
         df = pd.read_parquet(all_ids_path)
-        assert len(df) > 0, "outputs/all_precursors.parquet is empty"
+        assert len(df) > 0, "all_IDs.parquet is empty"
 
         # Check for key columns
         expected_columns = ['seq', 'z', 'coeff']
         for col in expected_columns:
-            assert col in df.columns, f"Expected column '{col}' not in all_precursors.parquet"
+            assert col in df.columns, f"Expected column '{col}' not in all_IDs.parquet"
 
     def test_filtered_ids_subset_of_all_ids(self, pipeline_results):
         """Test that filtered_IDs is a subset of all_IDs."""
         results_folder = pipeline_results['results_folder']
         assert results_folder is not None, "No results folder"
 
-        all_ids_path = os.path.join(results_folder, 'outputs/all_precursors.parquet')
-        filtered_ids_path = os.path.join(results_folder, 'filtered_precursors.parquet')
+        all_ids_path = os.path.join(results_folder, 'all_IDs.parquet')
+        filtered_ids_path = os.path.join(results_folder, 'filtered_IDs.parquet')
 
-        assert os.path.exists(all_ids_path), "outputs/all_precursors.parquet not found"
-        assert os.path.exists(filtered_ids_path), "filtered_precursors.parquet not found"
+        assert os.path.exists(all_ids_path), "all_IDs.parquet not found"
+        assert os.path.exists(filtered_ids_path), "filtered_IDs.parquet not found"
 
         all_ids = pd.read_parquet(all_ids_path)
         filtered_ids = pd.read_parquet(filtered_ids_path)
@@ -205,8 +210,8 @@ class TestJModIntegration:
         results_folder = pipeline_results['results_folder']
         assert results_folder is not None, "No results folder"
 
-        filtered_ids_path = os.path.join(results_folder, 'filtered_precursors.parquet')
-        assert os.path.exists(filtered_ids_path), "filtered_precursors.parquet not found"
+        filtered_ids_path = os.path.join(results_folder, 'filtered_IDs.parquet')
+        assert os.path.exists(filtered_ids_path), "filtered_IDs.parquet not found"
 
         filtered_ids = pd.read_parquet(filtered_ids_path)
 
@@ -309,12 +314,13 @@ class TestSILACIntegration:
         results_folder = silac_pipeline_results['results_folder']
         assert results_folder is not None, "No results folder"
 
+        # the defaults: no --full_output nor --debug
         expected_files = [
-           # 'ms2scans.csv',
-            'outputs/decoylibsearch_coeffs.parquet',  # main search output, merged after scoring
-            'outputs/all_precursors.parquet',
-            'filtered_precursors.parquet',
-            'outputs/params.txt'
+            'all_IDs.parquet',
+            'filtered_IDs.parquet',
+            'id_summary.txt',
+            'config.json',
+            'params.txt',
         ]
 
         for filename in expected_files:
@@ -412,7 +418,7 @@ class TestMBRIntegration:
         library = self._mbr_library(mbr_pipeline_results)
         passing = []
         for folder in _completed_run_folders(mbr_pipeline_results['first_pass_dir']):
-            ids = pd.read_parquet(os.path.join(folder, 'outputs', 'all_IDs_filtered.parquet'))
+            ids = pd.read_parquet(os.path.join(folder, 'all_IDs.parquet'))
             keep = ids['is_decoy'] & (ids['Qvalue'] < 0.01)
             if 'is_decoy_channel' in ids:
                 keep &= ~ids['is_decoy_channel'].fillna(False).astype(bool)

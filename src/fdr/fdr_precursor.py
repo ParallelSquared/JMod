@@ -15,8 +15,6 @@
 """Label-free scoring: each precursor scored on its own, from its row's
 features (score_precursors), with the shared model (model)."""
 
-import os
-
 import numpy as np
 import polars as pl
 
@@ -148,9 +146,9 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf", fdr_t=None, folde
 
     if folder:
         # The report of the last iteration's model, as the plex-set scoring's
-        from src.fdr.report import FOLDER, write_scoring_report
+        from src.fdr.report import write_scoring_report
         table = pl.from_pandas(X.rename(columns=str).reset_index(drop=True)).with_columns(
             pl.Series("is_decoy", is_decoy), pl.Series("PredVal", output), pl.Series("Qvalue", qvalues))
-        write_scoring_report(table, importance, os.path.join(folder, FOLDER), fdr_t, unit="precursor")
+        write_scoring_report(table, importance, folder, fdr_t, unit="precursor")
 
     return fdc

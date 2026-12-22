@@ -42,7 +42,7 @@ from src.utils import run_report, temp_dir
 import polars as pl
 import pyarrow.parquet as pq
 from src.utils.io.read_output import apex_prior_scales, get_large_prec, get_parquet_schema
-from src.utils.io.write_results import report_id_counts, write_id_plots, write_results
+from src.utils.io.write_results import all_ids_path, report_id_counts, write_id_plots, write_results
 from src import iso_functions as iso_f
 from src.mass_tags import tag_library, available_tags, set_config_tag, resolve_decoy_channel
 from src.utils.parse_peptides import tag_site_residues
@@ -228,7 +228,7 @@ def run_make_library(experiment_dir):
     that has already run, without searching anything.
 
     The settings are the experiment's (its JMod_config.json, or a run's
-    outputs/config.json for experiments from before that was written), under
+    config.json for experiments from before that was written), under
     any options typed on the command line, e.g. -l for a library that has
     moved.  The IDs are its combined_filtered_IDs.parquet (see _experiment_ids),
     which is made from the run folders first if the experiment has none.  The
@@ -304,17 +304,18 @@ def run_combine_results(experiment_dir):
 def _completed_run_folders(experiment_dir):
     """The experiment's completed runs, {run index: results folder}.
 
-    The folders directly in *experiment_dir* holding a run's results
-    (outputs/all_IDs_filtered.parquet), leaving out failed runs, numbered in
+    The folders directly in *experiment_dir* holding a run's results (its
+    all_IDs.parquet, or an older run's outputs/all_IDs_filtered.parquet),
+    leaving out failed runs, numbered in
     the order of the experiment's data files (JMod_config.json's mzml), and
     otherwise by folder name.
     """
     folders = [os.path.join(experiment_dir, name) for name in sorted(os.listdir(experiment_dir))
                if not name.startswith("run_failed_")
-               and os.path.isfile(os.path.join(experiment_dir, name, "outputs", "all_IDs_filtered.parquet"))]
+               and all_ids_path(os.path.join(experiment_dir, name)) is not None]
     if not folders:
-        raise JModError(f"No completed runs in {experiment_dir}: no folder in it has "
-                        f"outputs/all_IDs_filtered.parquet")
+        raise JModError(f"No completed runs in {experiment_dir}: no folder in it has all_IDs.parquet "
+                        f"(or, written by an older JMod, outputs/all_IDs_filtered.parquet)")
 
     data_files = []
     experiment_json = os.path.join(experiment_dir, "JMod_config.json")
@@ -326,9 +327,9 @@ def _completed_run_folders(experiment_dir):
 
     def position(folder):
         # A run's own config.json names its data file
-        run_json = os.path.join(folder, "outputs", "config.json")
+        run_json = _run_file(folder, RUN_CONFIG)
         data_file = None
-        if os.path.isfile(run_json):
+        if run_json:
             with open(run_json) as f:
                 data_file = json.load(f).get("mzml")
         return data_files.index(data_file) if data_file in data_files else len(data_files)
@@ -338,16 +339,32 @@ def _completed_run_folders(experiment_dir):
 
 def _experiment_settings_json(experiment_dir, run_folders):
     """The JSON holding the experiment's settings: its JMod_config.json, or, for
-    experiments from before that was written, its first run's outputs/config.json
+    experiments from before that was written, its first run's config.json
     (the same settings, naming that run's data file)."""
     experiment_json = os.path.join(experiment_dir, "JMod_config.json")
     if os.path.isfile(experiment_json):
         return experiment_json
-    run_json = os.path.join(run_folders[min(run_folders)], "outputs", "config.json")
-    if os.path.isfile(run_json):
+    first_run = run_folders[min(run_folders)]
+    run_json = _run_file(first_run, RUN_CONFIG)
+    if run_json:
         return run_json
     raise JModError(f"No settings found for {experiment_dir}: neither JMod_config.json nor "
-                    f"{run_json} exists")
+                    f"{os.path.join(first_run, RUN_CONFIG)} exists")
+
+
+# A run's record of its settings, and the values JMod worked out for it, at the
+# top of its results folder; runs written before had them in outputs/
+RUN_CONFIG = "config.json"
+RUN_PARAMS = "params.txt"
+
+
+def _run_file(results_folder, name):
+    """A run's file *name* (RUN_CONFIG, RUN_PARAMS), or an older run's
+    outputs/<name>; None when it has neither."""
+    for path in (os.path.join(results_folder, name), os.path.join(results_folder, "outputs", name)):
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 def _experiment_ids(experiment_dir, run_folders):
@@ -364,16 +381,17 @@ def _experiment_ids(experiment_dir, run_folders):
 
 def _library_target_decoy_ratio(run_folders):
     """The library's target/decoy ratio, for the global q-value, from the runs'
-    outputs/params.txt.
+    params.txt.
 
     Runs from before the multi-run changes recorded the whole library's under
-    Config; later runs record their own under Run, counted over the entries
-    that run can select, and their mean stands in for the library's.
+    Config; later runs record their own (under Run, in older params.txt),
+    counted over the entries that run can select, and their mean stands in for
+    the library's.
     """
     library_ratio, run_ratios = None, []
     for folder in run_folders.values():
-        params_path = os.path.join(folder, "outputs", "params.txt")
-        if not os.path.isfile(params_path):
+        params_path = _run_file(folder, RUN_PARAMS)
+        if params_path is None:
             continue
         section = None
         with open(params_path) as f:
@@ -385,7 +403,7 @@ def _library_target_decoy_ratio(run_folders):
                     value = float(line.split(":", 1)[1])
                     if section == "Config" and library_ratio is None:
                         library_ratio = value
-                    elif section == "Run":
+                    elif section in ("Run", None):
                         run_ratios.append(value)
     if library_ratio is not None:
         logger.info(f"Library target/decoy ratio {library_ratio:.4f}, from the runs' params.txt")
@@ -395,7 +413,7 @@ def _library_target_decoy_ratio(run_folders):
         logger.warning(f"The runs' params.txt have no library target/decoy ratio; using the mean of "
                        f"the runs' own, {ratio:.4f}, for the global q-value")
         return ratio
-    raise JModError("No target/decoy ratio in the runs' outputs/params.txt, which the global "
+    raise JModError("No target/decoy ratio in the runs' params.txt, which the global "
                     "q-value needs to combine the runs")
 
 
@@ -683,7 +701,7 @@ def _load_features(mzml_file):
 
 
 def _create_results_folder(mzml_file, results_parent):
-    """Create the run's results folder and its subfolders; return its path.
+    """Create the run's results folder; return its path.
 
     <data file>_results, in *results_parent* (the experiment folder, or an
     MBR experiment's first_pass/), with a datestamp added if the name is taken.
@@ -696,9 +714,6 @@ def _create_results_folder(mzml_file, results_parent):
     if not os.path.exists(results_folder_path):
         try:
             os.mkdir(results_folder_path)
-            os.mkdir(os.path.join(results_folder_path, "first_search"))
-            os.mkdir(os.path.join(results_folder_path, "scoring"))
-            os.mkdir(os.path.join(results_folder_path, "outputs"))
         except FileNotFoundError as e:
             if not os.path.exists(os.path.dirname(results_folder_path)):
                 raise JModError(f"Error Creating Results Folder. Parent path does not exist.\nPath: {os.path.dirname(results_folder_path)}") from e
@@ -727,7 +742,7 @@ def _create_results_folder(mzml_file, results_parent):
 def _write_run_config(runState):
     # This run's record of the configuration, naming only its own data file
     # (and no --mzml_folder, whose files mzml already lists)
-    json_path = os.path.join(runState.results_folder, "outputs/config.json")
+    json_path = os.path.join(runState.results_folder, RUN_CONFIG)
     with open(json_path, "w") as f:
         json.dump(_config_record(mzml=runState.file_name), f, indent=4)
 
@@ -1285,23 +1300,12 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     else:
         frag_index = None
 
-    ######################################################
-    ### Write search params to file
-    param_file = results_folder_path + "/outputs/params.txt"
-    with open(param_file,"w+") as write_file:
-        write_file.writelines("Args\n")
-        for key,item in vars(config.args).items():
-            write_file.writelines(f"{key}: {item}\n")
-        
-        config_exclude = ["diann_mods","argparse", "parser","args"]
-        write_file.writelines("\nConfig\n")
-        for key,item in config.__dict__.items():
-            if key[:2] != "__" and key not in config_exclude:
-                write_file.writelines(f"{key}: {item}\n")
-
-        write_file.writelines("\nRun\n")
-        for key,item in runState.as_dict().items():
-            write_file.writelines(f"{key}: {item}\n")
+    # The values JMod worked out for this run (its settings are in config.json):
+    # its data file, the tolerances it fitted, and its target/decoy ratio
+    with open(os.path.join(results_folder_path, RUN_PARAMS), "w") as write_file:
+        for key, item in runState.as_dict().items():
+            if key != "results_folder":
+                write_file.write(f"{key}: {item}\n")
     
     # with open(results_folder_path+"/dlib","wb") as dill_file:
     #     dlib = dill.dump(decoy_lib,dill_file)   
@@ -1486,14 +1490,18 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     report_id_counts(ids, results_folder)
     write_id_plots(ids, results_folder)
     write_results(ids, list_cols, results_folder)
-    merge_main_search(decoylib_search_path,
-                      os.path.join(runState.results_folder, "outputs", "decoylibsearch_coeffs.parquet"))
+    if config.full_output():
+        merge_main_search(decoylib_search_path, os.path.join(runState.results_folder, SEARCH_CANDIDATES))
 
 
-# TODO: this rewrites the whole main search output once more at the end of every
-# run, and copies it to the output folder (10-20 GB on a 10 ng 9plex, slow on an
-# SMB share), only to give one file that nothing in JMod reads.  Find a layout
-# that is one file without the rewrite, or drop the file.
+# Every candidate the main search fitted, with full output (--full_output or --debug)
+SEARCH_CANDIDATES = "search_candidates.parquet"
+
+
+# Only with full output: it rewrites the whole main search output once more and
+# copies it to the results folder (10-20 GB on a 10 ng 9plex, slow on an SMB
+# share), a file nothing in JMod reads.  Without it the batches go with the
+# run's temp folder
 def merge_main_search(batch_files, merged_path):
     """Stream the main search's batch parquets, in order, into one file, then
     copy it to ``merged_path`` in the results folder.

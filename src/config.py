@@ -404,6 +404,12 @@ def setup(GUI_config_json=None):
     args.speclib = args.speclib.replace("\\", "/")
 
 
+def full_output():
+    """Whether each run writes its full tables too (all_IDs_full.parquet,
+    search_candidates.parquet): with --full_output, and with --debug."""
+    return bool(args.full_output or args.debug)
+
+
 def _data_files_in(folder):
     """The mass spec data files directly in *folder*, sorted by name.
 

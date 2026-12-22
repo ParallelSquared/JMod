@@ -55,10 +55,10 @@ def test_score_precursors_minimal_fixed(tmp_path, monkeypatch):
 
     assert isinstance(out, pd.DataFrame)
     assert len(out) == len(fdc)
-    # the same report as the plex-set scoring's, of the last iteration's model, in scoring/;
+    # the same report as the plex-set scoring's, of the last iteration's model, in the run folder;
     # IDs vs Qvalue and the feature distributions only with --debug
-    from src.fdr.report import ECDF_PLOT, FOLDER, HIST_PLOT, IDS_PLOT, IMPORTANCE_PLOT, SCORE_PLOT
-    written = {p.name for p in (tmp_path / FOLDER).iterdir()}
+    from src.fdr.report import ECDF_PLOT, HIST_PLOT, IDS_PLOT, IMPORTANCE_PLOT, SCORE_PLOT
+    written = {p.name for p in tmp_path.iterdir()}
     assert {IMPORTANCE_PLOT, SCORE_PLOT} <= written
     assert not [name for name in written if "XGBoost" in name]           # no per-fold plots
     assert not {IDS_PLOT, ECDF_PLOT, HIST_PLOT} & written

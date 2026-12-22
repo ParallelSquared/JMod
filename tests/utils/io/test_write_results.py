@@ -23,8 +23,9 @@ from PIL import Image
 
 from src.utils.figures import FIGURE_DPI, PANEL_SIZE
 from src.utils.io import write_results
+from src.utils.io import write_results as write_results_module
 from src.utils.io.write_results import (IDS_BY_CHARGE_PLOT, IDS_BY_LAST_AA_PLOT, IDS_OVER_MZ_PLOT, IDS_OVER_RT_PLOT,
-                                        ID_PLOT_FOLDER, id_counts, id_table_lines, identified_precursors,
+                                        id_counts, id_table_lines, identified_precursors,
                                         report_id_counts, write_id_plots)
 
 
@@ -55,16 +56,17 @@ def test_full_parquet_keeps_types_and_stringifies_mixed_columns(tmp_path):
     assert t.column("frag_errors").to_pylist() == [[1.0, 2.0], None, [3.0]]
 
 
-def test_the_outputs_filter_the_ids_and_decode_their_fragment_names(tmp_path):
-    """write_results: every row into all_precursors.parquet, its list
-    columns joined back; only the target IDs passing the run's FDR, with their
-    fragment names decoded, into the filtered tables."""
+@pytest.mark.parametrize("flag", ["full_output", "debug"])
+def test_the_id_tables(tmp_path, monkeypatch, flag):
+    """write_results: every row into all_IDs.parquet, and with full output
+    (--full_output, or --debug), with every column, its list columns joined
+    back, into all_IDs_full.parquet; only the target IDs passing the run's FDR
+    into filtered_IDs.parquet, with all_IDs' columns."""
     import numpy as np
     import pandas as pd
     import polars as pl
     from src.utils.io.write_results import write_results
     from src.utils.frag_encoding import encode_frag_names
-    (tmp_path / "outputs").mkdir()
     ids = pd.DataFrame({"__fdc_idx": [0, 1, 2], "seq": ["AK", "BK", "CK"], "z": 2.0,
                         "untag_prec": ["AK_2", "BK_2", "CK_2"], "file_name": "f", "channel": 0,
                         "is_decoy": [False, True, False], "is_decoy_channel": False,
@@ -72,16 +74,33 @@ def test_the_outputs_filter_the_ids_and_decode_their_fragment_names(tmp_path):
                         "plex_Area": [10.0, 5.0, 0.0], "plexfitMS1_p": [0.9, 0.9, 0.1], "plex_snr": [5.0, 5.0, 0.0]})
     codes = encode_frag_names(["y5_1", "b3_1"]).tolist()
     list_cols = pl.DataFrame({"__fdc_idx": [0, 1, 2], "frag_names": [codes] * 3})
+    monkeypatch.setattr(write_results_module.config.args, "full_output", flag == "full_output")
+    monkeypatch.setattr(write_results_module.config.args, "debug", flag == "debug")
     write_results(ids, list_cols, str(tmp_path))
 
-    every_row = pd.read_parquet(tmp_path / "outputs" / "all_precursors.parquet")
-    assert every_row["seq"].tolist() == ["AK", "BK", "CK"] and "__fdc_idx" not in every_row.columns
-    assert list(every_row["frag_names"].iloc[0]) == codes                    # still packed
-    filtered = pd.read_parquet(tmp_path / "filtered_precursors.parquet")
+    # Straight into the run folder, no subfolders
+    assert sorted(os.listdir(tmp_path)) == ["all_IDs.parquet", "all_IDs_full.parquet", "filtered_IDs.parquet"]
+    full = pd.read_parquet(tmp_path / "all_IDs_full.parquet")
+    assert full["seq"].tolist() == ["AK", "BK", "CK"] and "__fdc_idx" not in full.columns
+    assert list(full["frag_names"].iloc[0]) == codes                          # still packed
+    assert "plexfitMS1_p" in full.columns
+    every_row = pd.read_parquet(tmp_path / "all_IDs.parquet")
+    filtered = pd.read_parquet(tmp_path / "filtered_IDs.parquet")
+    assert every_row["seq"].tolist() == ["AK", "BK", "CK"]
     assert filtered["seq"].tolist() == ["AK"]                                # not the decoy, nor q 0.5
-    assert list(filtered["frag_names"].iloc[0]) == ["y5_1", "b3_1"]
-    assert pd.read_parquet(tmp_path / "filtered_IDs.parquet")["seq"].tolist() == ["AK"]
-    assert len(pd.read_parquet(tmp_path / "outputs" / "all_IDs_filtered.parquet")) == 3
+    # the same columns, the ID columns only
+    assert list(every_row.columns) == list(filtered.columns)
+    assert "plex_snr" in filtered.columns and "plexfitMS1_p" not in filtered.columns
+
+
+def test_without_full_output_only_the_two_id_tables(tmp_path, monkeypatch):
+    from src.utils.io.write_results import write_results
+    monkeypatch.setattr(write_results_module.config.args, "full_output", False)
+    monkeypatch.setattr(write_results_module.config.args, "debug", False)
+    ids = pd.DataFrame({"__fdc_idx": [0], "seq": ["AK"], "untag_prec": ["AK_2"], "is_decoy": [False],
+                        "is_decoy_channel": [False], "Qvalue": [0.001]})
+    write_results(ids, None, str(tmp_path))       # its list columns are not needed, nor read
+    assert sorted(os.listdir(tmp_path)) == ["all_IDs.parquet", "filtered_IDs.parquet"]
 
 
 def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
@@ -94,7 +113,7 @@ def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
     })
     report_id_counts(protein_fdr(df, fdr_threshold=0.01), str(tmp_path))
     # the precursors at Qvalue; too few proteins for a protein FDR
-    assert [line.split() for line in (tmp_path / "Summary.txt").read_text().splitlines()] == [
+    assert [line.split() for line in (tmp_path / "id_summary.txt").read_text().splitlines()] == [
         ["IDs", "at", "1%", "FDR,", "A"],
         ["channel", "Precursors", "Proteins"],
         ["0", "2", "0"],
@@ -110,7 +129,7 @@ def test_the_log_has_the_run_level_ids_and_summary_the_channel_ones_too(tmp_path
     logged = [r.getMessage().split() for r in app_log if r.getMessage().strip()]
     assert ["channel", "Precursors", "Proteins"] in logged and ["total", "2", "2"] in logged
     assert not any("chan" in line for line in logged)
-    summary = [line.split() for line in (tmp_path / "Summary.txt").read_text().splitlines()]
+    summary = [line.split() for line in (tmp_path / "id_summary.txt").read_text().splitlines()]
     assert summary[2] == ["channel", "Q", "chan", "Q", "Q", "chan", "Q"]
     assert summary[-1] == ["total", "2", "1", "2", "1"]
 
@@ -214,10 +233,10 @@ class TestIdentifiedPrecursors:
 class TestWriteIdPlots:
     def test_the_four_plots_at_the_panel_size(self, tmp_path):
         write_id_plots(_scored_ids(), str(tmp_path))
-        written = set(os.listdir(tmp_path / ID_PLOT_FOLDER))
+        written = set(os.listdir(tmp_path))                  # into the run folder itself
         assert written == {IDS_OVER_RT_PLOT, IDS_OVER_MZ_PLOT, IDS_BY_LAST_AA_PLOT, IDS_BY_CHARGE_PLOT}
         for name in written:
-            with Image.open(tmp_path / ID_PLOT_FOLDER / name) as png:
+            with Image.open(tmp_path / name) as png:
                 # cropped to what is drawn: about the panel, never bigger
                 assert png.width <= PANEL_SIZE[0] * FIGURE_DPI + 1
                 assert png.height <= PANEL_SIZE[1] * FIGURE_DPI + 1
@@ -225,7 +244,7 @@ class TestWriteIdPlots:
 
     def test_nothing_without_passing_precursors(self, tmp_path):
         write_id_plots(_scored_ids().assign(Qvalue=0.5), str(tmp_path))
-        assert not os.path.exists(tmp_path / ID_PLOT_FOLDER)
+        assert not os.listdir(tmp_path)
 
     def test_last_aa_plot_a_line_per_frequent_amino_acid_and_the_rest(self, tmp_path, monkeypatch):
         labels = []

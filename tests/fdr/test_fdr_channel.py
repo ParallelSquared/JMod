@@ -6,7 +6,8 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from src.fdr.fdr_channel import (FEATURE_FILE, FEATURE_FOLDER,
+from src.utils.figures import DEBUG_FILES
+from src.fdr.fdr_channel import (FEATURE_FILE,
                              add_set_comparisons, build_channel_features, _FROM_EXTREME, channel_qvalues, channel_specific_mask, fit_channel_fdr,
                              model_columns, per_channel_pep, per_channel_qvalues,
                              first_of_each, frag_error_features, longest_consecutive_scans, ms1_features, ms2_cycles, null_placeholders,
@@ -635,25 +636,30 @@ class TestRepeatedFragmentIdentities:
 
 
 class TestWriteChannelFeatures:
-    def test_written_to_the_channel_fdr_folder(self, tmp_path):
+    @pytest.fixture
+    def debug(self, monkeypatch):
+        from src import config
+        monkeypatch.setattr(config.args, "debug", True)
+
+    def test_written_to_the_runs_debug_files(self, tmp_path, debug):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
         _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
-        written = pl.read_parquet(tmp_path / FEATURE_FOLDER / FEATURE_FILE)
+        written = pl.read_parquet(tmp_path / DEBUG_FILES / FEATURE_FILE)
         assert written["n_chan_frags"].to_list() == [1]
 
     def test_nothing_without_a_decoy_channel(self, tmp_path):
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
         assert _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(),
                                       available_tags["PSMtag_5plex"], str(tmp_path), 0.01) is None
-        assert not (tmp_path / FEATURE_FOLDER).exists()
+        assert not os.listdir(tmp_path)
 
-    def test_too_few_decoys_for_a_fit_leaves_the_scores_null(self, tmp_path):
+    def test_too_few_decoys_for_a_fit_leaves_the_scores_null(self, tmp_path, debug):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001),
                     ("(PSMtag_5plex-20)PEPTIDER", 20, False, True, 0.001)])
         _write(ids, _list_cols([(["b2_1"], [1.0])] * 2), _store(), tag, str(tmp_path), 0.01)
-        written = pl.read_parquet(tmp_path / FEATURE_FOLDER / FEATURE_FILE)
+        written = pl.read_parquet(tmp_path / DEBUG_FILES / FEATURE_FILE)
         assert written["ChannelScore"].to_list() == [None, None]
         assert written["Channel_Qvalue"].to_list() == [None, None]
 
@@ -674,14 +680,23 @@ class TestWriteChannelFeatures:
                     "traceproduct_from_max", "traceproduct_from_min"]
         assert model_columns(pl.DataFrame({c: [1.0] for c in kept + left_out})) == kept
 
-    def test_only_the_table_without_a_fit(self, tmp_path):
+    def test_the_table_only_with_debug(self, tmp_path, monkeypatch):
+        from src import config
+        monkeypatch.setattr(config.args, "debug", False)
+        tag = available_tags["PSMtag_5plex"].with_decoy_channel()
+        ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
+        assert _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01) is not None
+        assert not os.listdir(tmp_path)
+
+    def test_only_the_table_without_a_fit(self, tmp_path, debug):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
         _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
-        # no fit, so no importance, IDs vs q-value or scores to plot
-        assert [p.name for p in (tmp_path / FEATURE_FOLDER).iterdir()] == [FEATURE_FILE]
+        # no fit, so no importance, IDs vs q-value or scores to plot: only the table, in debug/
+        assert os.listdir(tmp_path) == [DEBUG_FILES]
+        assert os.listdir(tmp_path / DEBUG_FILES) == [FEATURE_FILE]
 
-    def test_written_beside_the_table(self, tmp_path, monkeypatch):
+    def test_its_plots_go_in_the_run_folder(self, tmp_path, monkeypatch):
         import src.fdr.report_channel
         calls = []
         monkeypatch.setattr(src.fdr.report_channel, "plot_channel_fdr",
@@ -691,7 +706,7 @@ class TestWriteChannelFeatures:
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
         _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
         # too few decoys to fit: no importance
-        assert calls == [(1, os.path.join(str(tmp_path), FEATURE_FOLDER), None, 0.01)]
+        assert calls == [(1, str(tmp_path), None, 0.01)]
 
     def test_the_score_plot(self, tmp_path, monkeypatch):
         import src.fdr.report_channel
@@ -701,7 +716,7 @@ class TestWriteChannelFeatures:
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
         _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
-        assert calls == [(os.path.join(str(tmp_path), FEATURE_FOLDER), 0.01)]
+        assert calls == [(str(tmp_path), 0.01)]
 
 
 class TestPerChannelQvalues:

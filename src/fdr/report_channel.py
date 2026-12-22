@@ -50,6 +50,8 @@ def _styles(groups):
 
 
 IDS_PLOT = "ids_vs_channel_qvalue.png"
+# Beside the plex-set scoring's feature_importance.png, in the run folder
+IMPORTANCE_PLOT = "channel_feature_importance.png"
 RETAINED_PLOT = "ids_retained_at_channel_qvalue.png"
 
 
@@ -195,4 +197,4 @@ def plot_channel_fdr(features, folder, fdr_threshold, importance=None):
     plot_ids_vs_channel_qvalue(features, folder, fdr_threshold=fdr_threshold)
     plot_ids_retained(features, folder, fdr_threshold=fdr_threshold)
     if importance is not None:
-        plot_feature_importance(importance, folder)
+        plot_feature_importance(importance, folder, name=IMPORTANCE_PLOT)

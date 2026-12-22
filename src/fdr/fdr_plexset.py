@@ -47,9 +47,10 @@ import pandas as pd
 import polars as pl
 
 from src import config
+from src.utils.figures import debug_files_folder
 from src.utils.logger import logger
 
-# Into the run's scoring folder (report.FOLDER), beside the report
+# With --debug, into the run's debug files (figures.debug_files_folder)
 FEATURE_FILE = "plex_set_features.parquet"
 SCORE_COLUMNS = ["PredVal", "Qvalue"]
 
@@ -495,9 +496,9 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None):
 
 def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, scan_coeffs=None,
                      scan_cycles=None):
-    """The plex-set scoring for one run, into <results_folder>/scoring/:
-    FEATURE_FILE (the feature table, with PredVal and Qvalue) and the scoring
-    report (report.write_scoring_report).
+    """The plex-set scoring for one run: with --debug, FEATURE_FILE (the feature
+    table, with PredVal and Qvalue) into the run's debug files; and the scoring report
+    (report.write_scoring_report) into *results_folder*.
 
     *rows* is the run's precursor-channels (pandas); *scan_coeffs* and *scan_cycles*, when
     given, add the elution features (set_features).  Returns (PredVal, Qvalue), two
@@ -509,9 +510,7 @@ def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, sc
     logger.info("Plex-Set Scoring")
     group = rows.groupby(set_keys(rows.columns), sort=False).ngroup().to_numpy()
     features = set_features(rows, scan_coeffs, scan_cycles)
-    from src.fdr.report import FOLDER, write_scoring_report
-    folder = os.path.join(results_folder, FOLDER)
-    os.makedirs(folder, exist_ok=True)
+    from src.fdr.report import write_scoring_report
 
     score_by_set = np.full(group.max() + 1 if group.size else 0, np.nan)
     q_by_set = score_by_set.copy()
@@ -522,7 +521,8 @@ def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, sc
         score_by_set[sets], q_by_set[sets] = score, q
         features = features.with_columns(pl.Series("PredVal", score, dtype=pl.Float64),
                                          pl.Series("Qvalue", q, dtype=pl.Float64))
-        write_scoring_report(features, importance, folder, fdr_threshold, unit="plex set")
-    features.drop("__set").write_parquet(os.path.join(folder, FEATURE_FILE))
+        write_scoring_report(features, importance, results_folder, fdr_threshold, unit="plex set")
+    if config.args.debug:
+        features.drop("__set").write_parquet(os.path.join(debug_files_folder(results_folder), FEATURE_FILE))
     return (pd.Series(score_by_set[group], index=rows.index),
             pd.Series(q_by_set[group], index=rows.index))

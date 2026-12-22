@@ -21,8 +21,10 @@ FIGURE_DPI = 150
 # in it are made at this size (panel)
 PANEL_SIZE = (5.0, 3.75)
 # The figures only --debug makes all go in <run>/DEBUG_FOLDER (debug_folder),
-# apart from those every run makes
-DEBUG_FOLDER = os.path.join("debug", "plots")
+# apart from those every run makes; the debug files (feature tables, the first
+# search's table and calibrations) in <run>/DEBUG_FILES (debug_files_folder)
+DEBUG_FILES = "debug"
+DEBUG_FOLDER = os.path.join(DEBUG_FILES, "plots")
 
 # Chart colours, from a validated palette: blue and orange categorical slots,
 # a lighter blue for the second part of a stack, the blue sequential ramp for
@@ -84,6 +86,14 @@ def debug_folder(run_folder):
     """Where the --debug figures of the run in *run_folder* go:
     <run>/DEBUG_FOLDER, made if missing."""
     folder = os.path.join(run_folder, DEBUG_FOLDER)
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def debug_files_folder(run_folder):
+    """Where the debug files of the run in *run_folder* go: <run>/DEBUG_FILES,
+    made if missing."""
+    folder = os.path.join(run_folder, DEBUG_FILES)
     os.makedirs(folder, exist_ok=True)
     return folder
 

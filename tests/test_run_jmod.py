@@ -206,11 +206,10 @@ class TestExperimentConfig:
 
     def test_each_runs_config_names_its_file_by_its_absolute_path(self, monkeypatch, tmp_path):
         monkeypatch.chdir(tmp_path)
-        (tmp_path / "outputs").mkdir()
         monkeypatch.setattr(config.args, "speclib", "../lib.tsv")
         runState = SimpleNamespace(file_name="a.mzML", results_folder=str(tmp_path))
         run_jmod._write_run_config(runState)
-        written = json.loads((tmp_path / "outputs" / "config.json").read_text())
+        written = json.loads((tmp_path / "config.json").read_text())   # at the top of the run folder
         assert written["mzml"] == f"{tmp_path.as_posix()}/a.mzML"
         assert written["speclib"] == f"{tmp_path.parent.as_posix()}/lib.tsv"
 
@@ -365,11 +364,12 @@ class TestMatchBetweenRuns:
         assert any("skipping match between runs" in r.getMessage() for r in app_log)
 
 
-@pytest.fixture
-def finished(monkeypatch, tmp_path, combined):
+@pytest.fixture(params=["new", "old"])
+def finished(request, monkeypatch, tmp_path, combined):
     """A finished experiment's folder with runs a and b, for --make_library and
     --combine_results; the library step recorded instead of run.  Tests add
-    the experiment's files."""
+    the experiment's files.  Its runs are written as JMod writes them now, and
+    as older JMod did, into each run's outputs/ folder with a longer params.txt."""
     for name in ("config_json", "speclib", "mzml", "make_library", "combine_results"):
         monkeypatch.setattr(config.args, name, getattr(config.args, name))  # restored after
     monkeypatch.setattr(config, "cli_args", {})
@@ -384,11 +384,16 @@ def finished(monkeypatch, tmp_path, combined):
     library = tmp_path / "lib.tsv"
     library.write_text("")  # only its existence is checked; loading it is stubbed
     for run in ("a", "b"):
-        outputs = experiment_dir / f"{run}_results" / "outputs"
-        outputs.mkdir(parents=True)
-        (outputs / "all_IDs_filtered.parquet").write_text("")  # combine_runs is stubbed
-        (outputs / "config.json").write_text(json.dumps({"speclib": str(library), "mzml": f"{run}.mzML"}))
-        (outputs / "params.txt").write_text("Args\nppm: 10\n\nConfig\ntarget_decoy_ratio: 0.95\n")
+        folder = experiment_dir / f"{run}_results"
+        if request.param == "old":
+            folder = folder / "outputs"
+            ids, params = "all_IDs_filtered.parquet", "Args\nppm: 10\n\nConfig\ntarget_decoy_ratio: 0.95\n"
+        else:
+            ids, params = "all_IDs.parquet", f"file_name: {run}.mzML\ntarget_decoy_ratio: 0.95\n"
+        folder.mkdir(parents=True)
+        (folder / ids).write_text("")  # combine_runs is stubbed
+        (folder / "config.json").write_text(json.dumps({"speclib": str(library), "mzml": f"{run}.mzML"}))
+        (folder / "params.txt").write_text(params)
     return SimpleNamespace(dir=experiment_dir, library=library, library_inputs=library_inputs,
                            combined=combined)
 
@@ -634,9 +639,9 @@ def test_merge_main_search_concatenates_batches_in_order_and_deletes_them(tmp_pa
     import polars as pl
     import pyarrow.parquet as pq
     temp = tmp_path / "temp"
-    outputs = tmp_path / "results" / "outputs"
+    results = tmp_path / "results"
     temp.mkdir()
-    outputs.mkdir(parents=True)
+    results.mkdir()
     batches = []
     for b in range(3):
         f = temp / f"decoylibsearch_coeffs_batch{b}.parquet"
@@ -646,7 +651,7 @@ def test_merge_main_search_concatenates_batches_in_order_and_deletes_them(tmp_pa
                           schema={"spec_id": pl.Int64, "frag_mz": pl.List(pl.Float64)})
         df.write_parquet(f, row_group_size=3)
         batches.append(str(f))
-    merged = outputs / "decoylibsearch_coeffs.parquet"
+    merged = results / run_jmod.SEARCH_CANDIDATES
     run_jmod.merge_main_search(batches, str(merged))
     out = pl.read_parquet(merged)
     assert out["spec_id"].to_list() == [10, 11, 12, 13, 20, 21, 22, 23, 24, 25, 26, 27]
@@ -659,23 +664,28 @@ def test_merge_main_search_concatenates_batches_in_order_and_deletes_them(tmp_pa
 # ---- score_and_report ----
 
 
-def _score_and_report(monkeypatch, search_file, spectra, library, mass_tag=None):
+def _score_and_report(monkeypatch, search_file, spectra, library, mass_tag=None, full_output=True):
     """run_jmod.score_and_report on *search_file*, as process_run calls it, the
-    run's folder two levels up from it, as the main search's batches are in
-    <run>/outputs/.  The tests stub get_large_prec; merging the batches back is
-    not what they test."""
+    run's folder two levels up from it, by default with --full_output (so
+    all_IDs_full.parquet too).  The tests stub get_large_prec; merging the
+    batches back is not what they test: it is recorded instead, and the list of
+    its calls returned."""
     from src import run_jmod
-    monkeypatch.setattr(run_jmod, "merge_main_search", lambda *args: None)
+    merged = []
+    monkeypatch.setattr(run_jmod, "merge_main_search", lambda *args: merged.append(args))
+    monkeypatch.setattr(config.args, "full_output", full_output)
+    monkeypatch.setattr(config.args, "debug", False)
     run_state = types.SimpleNamespace(results_folder=os.path.dirname(os.path.dirname(str(search_file))),
                                       opt_ms1_tol=20e-6, opt_rt_tol=1.0, opt_im_precision=0.01,
                                       opt_im_accuracy=None, target_decoy_ratio=1.0)
     run_jmod.score_and_report([str(search_file)], spectra, library, mass_tag, None, None, 1.0, run_state)
+    return merged
 
 
-def test_score_and_report_creates_output_files(tmp_path, monkeypatch):
+@pytest.mark.parametrize("full_output", [True, False])
+def test_score_and_report_creates_output_files(tmp_path, monkeypatch, full_output):
     dummy_file = tmp_path / "input.mzML"
     dummy_file.write_text("dummy")  # create file
-    (tmp_path.parent / "outputs").mkdir(exist_ok=True)
 
     spectra = None
     library = None
@@ -733,23 +743,22 @@ def test_score_and_report_creates_output_files(tmp_path, monkeypatch):
     monkeypatch.setattr("src.fdr.fdr_protein.protein_run_qvalues",
                         lambda df, *args: pd.Series(1.0, index=df.index))
 
-    _score_and_report(monkeypatch, dummy_file, spectra, library)
+    merged = _score_and_report(monkeypatch, dummy_file, spectra, library, full_output=full_output)
 
-    expected_files = [
-        "outputs/all_precursors.parquet",
-        "filtered_precursors.parquet",
-        "outputs/all_IDs_filtered.parquet",
-    ]
-
-    for fname in expected_files:
+    for fname in ["all_IDs.parquet", "filtered_IDs.parquet"]:
         assert (tmp_path.parent / fname).exists()
     # Label-free: each precursor's own PredVal and Qvalue
-    written = pd.read_parquet(tmp_path.parent / "outputs/all_IDs_filtered.parquet")
+    written = pd.read_parquet(tmp_path.parent / "all_IDs.parquet")
     assert written["Qvalue"].tolist() == [0.01, 0.02] and written["PredVal"].tolist() == [0.5, 0.7]
-    # all_precursors.parquet has every column the filtered tables have: gauss_r2_joint,
+    # The main search's candidates only with full output
+    if not full_output:
+        assert merged == []
+        return
+    assert [os.path.basename(args[1]) for args in merged] == [run_jmod.SEARCH_CANDIDATES]
+    # all_IDs_full.parquet has every column the ID tables have, and the rest: gauss_r2_joint,
     # and MS1_quality (NaN outside the filtered IDs)
-    every_row = pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet")
-    for table in ("filtered_precursors.parquet", "filtered_IDs.parquet"):
+    every_row = pd.read_parquet(tmp_path.parent / "all_IDs_full.parquet")
+    for table in ("all_IDs.parquet", "filtered_IDs.parquet"):
         columns = pd.read_parquet(tmp_path.parent / table).columns
         assert "MS1_quality" in columns and set(columns) <= set(every_row.columns)
     assert "gauss_r2_joint" in every_row.columns
@@ -757,7 +766,7 @@ def test_score_and_report_creates_output_files(tmp_path, monkeypatch):
 
 def test_score_and_report_flags_and_filters_the_decoy_channel(tmp_path, monkeypatch):
     """The tag's empty channel is scored like any other, so it is in
-    all_precursors with is_decoy_channel set, but it is never an identification:
+    all_IDs with is_decoy_channel set, but it is never an identification:
     out of the filtered IDs, which is what the combined results and the MBR
     library are built from."""
     from src.mass_tags import available_tags
@@ -768,7 +777,6 @@ def test_score_and_report_flags_and_filters_the_decoy_channel(tmp_path, monkeypa
 
     dummy_file = tmp_path / "input.mzML"
     dummy_file.write_text("dummy")
-    (tmp_path.parent / "outputs").mkdir(exist_ok=True)
 
     # get_large_prec's four outputs, the main-search rows over a real batch parquet
     fdc = pd.DataFrame({
@@ -822,11 +830,11 @@ def test_score_and_report_flags_and_filters_the_decoy_channel(tmp_path, monkeypa
 
     _score_and_report(monkeypatch, dummy_file, None, None, mass_tag=mass_tag)
 
-    all_ids = pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet")
+    all_ids = pd.read_parquet(tmp_path.parent / "all_IDs_full.parquet")
     assert dict(zip(all_ids["channel"], all_ids["is_decoy_channel"])) == {0: False, 8: True}
     filtered = pd.read_parquet(tmp_path.parent / "filtered_IDs.parquet")
     assert filtered["channel"].tolist() == [0, 0]
-    assert "is_decoy_channel" in pd.read_parquet(tmp_path.parent / "outputs/all_IDs_filtered.parquet").columns
+    assert "is_decoy_channel" in pd.read_parquet(tmp_path.parent / "all_IDs.parquet").columns
 
 
 def test_score_and_report_gives_the_channel_fdr_the_decoy_channel_fit(tmp_path, monkeypatch):
@@ -838,7 +846,6 @@ def test_score_and_report_gives_the_channel_fdr_the_decoy_channel_fit(tmp_path, 
     seqs = [f"(PSMtag_5plex-{c})AAAA" for c in (0, 4, 8)]
     dummy_file = tmp_path / "input.mzML"
     dummy_file.write_text("dummy")
-    (tmp_path.parent / "outputs").mkdir(exist_ok=True)
     fdc = pd.DataFrame({
         "seq": seqs, "z": [2.0] * 3, "rt": [10.0] * 3, "mz": [500.0, 502.0, 504.0], "rt_error": [0.1] * 3,
         "mz_error": [5] * 3, "gof_stats": [0.1] * 3, "scribe_scores": [1] * 3, "max_matched_residuals": [0.5] * 3,
@@ -882,7 +889,7 @@ def test_score_and_report_gives_the_channel_fdr_the_decoy_channel_fit(tmp_path, 
     assert calls == [False, True]
     by_channel = dict(zip(seen["ids"]["channel"], seen["ids"]["plexfitMS1_p"]))
     assert by_channel == {0: 0.9, 4: 0.8, 8: 0.4}
-    written = pd.read_parquet(tmp_path.parent / "outputs/all_precursors.parquet")
+    written = pd.read_parquet(tmp_path.parent / "all_IDs_full.parquet")
     assert dict(zip(written["channel"], written["plexfitMS1_p"])) == {0: 0.9, 4: 0.8, 8: 0.0}
 
 
@@ -903,7 +910,6 @@ def test_score_and_report_plexset_scoring_reads_the_main_search_rows(tmp_path, m
 
     dummy_file = tmp_path / "input.mzML"
     dummy_file.write_text("dummy")
-    (tmp_path.parent / "outputs").mkdir(exist_ok=True)
     fdc = pd.DataFrame({
         "seq": seqs, "z": [2.0] * 3, "rt": [10.0] * 3, "mz": [500.0, 502.0, 504.0],
         "rt_error": [0.1] * 3, "mz_error": [5] * 3, "gof_stats": [0.1, 0.2, 0.3],

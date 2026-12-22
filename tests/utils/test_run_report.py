@@ -38,37 +38,40 @@ class TestLayout:
                                                     "Ion mobility", "Scoring", "Channel FDR"]
         assert all(len(slots) == run_report.COLUMNS for _, slots, _ in LAYOUT)
 
-    def test_the_folders_and_names_are_those_the_figures_are_written_as(self):
+    def test_the_names_are_those_the_figures_are_written_as(self):
         """A figure renamed where it is made, and not here, would drop off the page."""
         from src.fdr import report, report_channel
-        from src.fdr.fdr_channel import FEATURE_FOLDER
         from src.utils.io import write_results as wr
-        named = {f"{wr.ID_PLOT_FOLDER}/{wr.IDS_OVER_RT_PLOT}", f"{wr.ID_PLOT_FOLDER}/{wr.IDS_OVER_MZ_PLOT}",
-                 f"{wr.ID_PLOT_FOLDER}/{wr.IDS_BY_LAST_AA_PLOT}", f"{wr.ID_PLOT_FOLDER}/{wr.IDS_BY_CHARGE_PLOT}",
-                 f"{report.FOLDER}/{report.SCORE_PLOT}", f"{report.FOLDER}/{report.IMPORTANCE_PLOT}",
-                 f"{FEATURE_FOLDER}/{report_channel.IDS_PLOT}", f"{FEATURE_FOLDER}/{report_channel.RETAINED_PLOT}",
-                 f"{FEATURE_FOLDER}/{report_channel.SCORE_PLOT}", f"{FEATURE_FOLDER}/{report.IMPORTANCE_PLOT}"}
+        named = {wr.IDS_OVER_RT_PLOT, wr.IDS_OVER_MZ_PLOT, wr.IDS_BY_LAST_AA_PLOT, wr.IDS_BY_CHARGE_PLOT,
+                 report.SCORE_PLOT, report.IMPORTANCE_PLOT,
+                 report_channel.IDS_PLOT, report_channel.RETAINED_PLOT, report_channel.SCORE_PLOT,
+                 report_channel.IMPORTANCE_PLOT}
         assert named <= set(_layout_figures())
+
+    def test_every_figure_has_a_name_of_its_own(self):
+        # They are all written straight into the run folder
+        figures = _layout_figures()
+        assert len(figures) == len(set(figures))
 
 
 class TestWriteRunReport:
     def test_every_figure_placed_then_deleted(self, tmp_path):
         for rel in _layout_figures():
             _png(tmp_path, rel)
-        (tmp_path / "first_search" / "firstSearch.tsv").write_text("kept")
+        (tmp_path / "debug").mkdir()
+        (tmp_path / "debug" / "firstSearch.tsv").write_text("kept")
         assert write_run_report(_run_state(tmp_path)) == str(tmp_path / RUN_REPORT)
         assert (tmp_path / RUN_REPORT).stat().st_size > 0
         assert not list(tmp_path.rglob("*.png"))
-        # a folder emptied of its figures goes; one with other files stays
-        assert not (tmp_path / "ids").exists() and not (tmp_path / "channel_fdr").exists()
-        assert (tmp_path / "first_search" / "firstSearch.tsv").read_text() == "kept"
+        # nothing else touched
+        assert (tmp_path / "debug" / "firstSearch.tsv").read_text() == "kept"
         assert not list(tmp_path.glob("*.part"))
 
     def test_a_failed_run_gets_a_page_of_what_it_made(self, tmp_path):
         """A run that stopped after its first search: its RT and m/z rows, and
         the rest each a line saying the run failed before it (not why a
         finished run would lack it)."""
-        for rel in ["first_search/OriginalRTfit.png", "first_search/RTfit.png", "first_search/MZfit.png"]:
+        for rel in ["OriginalRTfit.png", "RTfit.png", "MZfit.png"]:
             _png(tmp_path, rel)
         state = _run_state(tmp_path)
         rows = page_rows(str(tmp_path), finished=False)
@@ -82,19 +85,19 @@ class TestWriteRunReport:
     def test_a_png_not_in_the_layout_is_kept_and_logged_but_not_debugs(self, tmp_path, monkeypatch):
         warnings = []
         monkeypatch.setattr(run_report.logger, "warning", warnings.append)
-        _png(tmp_path, "first_search/RTfit.png")
-        _png(tmp_path, "scoring/new_plot.png")
+        _png(tmp_path, "RTfit.png")
+        _png(tmp_path, "new_plot.png")
         _png(tmp_path, "debug/plots/Percentile_20.png")
         assert write_run_report(_run_state(tmp_path))
-        assert (tmp_path / "scoring" / "new_plot.png").exists()
+        assert (tmp_path / "new_plot.png").exists()
         assert (tmp_path / "debug" / "plots" / "Percentile_20.png").exists()
-        assert len(warnings) == 1 and "scoring/new_plot.png" in warnings[0] and "debug" not in warnings[0]
+        assert len(warnings) == 1 and "new_plot.png" in warnings[0] and "debug" not in warnings[0]
 
     def test_a_failure_keeps_the_figures(self, tmp_path, monkeypatch):
         warnings = []
         monkeypatch.setattr(run_report.logger, "warning", warnings.append)
         monkeypatch.setattr(run_report, "_rgb", lambda png: (_ for _ in ()).throw(OSError("unreadable")))
-        png = _png(tmp_path, "first_search/RTfit.png")
+        png = _png(tmp_path, "RTfit.png")
         assert write_run_report(_run_state(tmp_path)) is None
         assert os.path.exists(png) and not (tmp_path / RUN_REPORT).exists()
         assert not list(tmp_path.rglob("*.part"))
@@ -135,7 +138,7 @@ class TestExperimentReport:
         runs = {}
         for i in range(1, n_runs + 1):
             run = tmp_path / f"file{i}_results"
-            _png(run, "first_search/RTfit.png")
+            _png(run, "RTfit.png")
             assert write_run_report(_run_state(run))
             runs[i] = str(run)
         return runs

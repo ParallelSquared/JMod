@@ -42,6 +42,7 @@ import polars as pl
 
 from src import config
 from src.fdr.fdr_plexset import set_keys
+from src.utils.figures import debug_files_folder
 from src.utils.logger import logger
 from src.utils.frag_encoding import get_index, get_ion_type, is_isotope
 from src.utils.parse_peptides import parse_peptide
@@ -50,7 +51,6 @@ from src.utils.parse_peptides import parse_peptide
 # last i residues.  The codes are frag_encoding's _ION_TYPE_TO_INT
 _NTERM_IONS = (0, 2, 3)
 
-FEATURE_FOLDER = "channel_fdr"
 FEATURE_FILE = "channel_features.parquet"
 # The channel FDR's outputs, written into the feature table after the fit
 SCORE_COLUMNS = ["ChannelScore", "Channel_Qvalue"]
@@ -762,14 +762,15 @@ def fit_channel_fdr(features, columns, model_type=None, train_mask=None):
 
 
 def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, results_folder, fdr_threshold):
-    """The channel-level FDR for one run, into <results_folder>/channel_fdr/.
+    """The channel-level FDR for one run.
 
     Builds the channel feature table (build_channel_features), fits the model
     on it (fit_channel_fdr), adds its ChannelScore and
     Channel_Qvalue to the table, and writes:
-      - FEATURE_FILE: the table
-      - IDs vs Channel_Qvalue, the IDs retained at *fdr_threshold* and the
-        feature importance (report_channel.plot_channel_fdr)
+      - with --debug, FEATURE_FILE: the table, into the run's debug files (figures.debug_files_folder)
+      - into *results_folder*, for its report: IDs vs Channel_Qvalue, the IDs
+        retained at *fdr_threshold* and the feature importance
+        (report_channel.plot_channel_fdr)
       - once fitted: logit(ChannelScore) per channel, with each channel's
         score cutoff at *fdr_threshold* (report_channel.plot_channel_scores)
 
@@ -787,8 +788,6 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
                              [spectrum.ms1window for spectrum in spectra.ms2scans])
     features = build_channel_features(ids, list_cols, scan_coeffs, scan_cycles, library, mass_tag,
                                       fdr_threshold)
-    folder = os.path.join(results_folder, FEATURE_FOLDER)
-    os.makedirs(folder, exist_ok=True)
     importance = None
     if features.height:
         fitted = fit_channel_fdr(features, model_columns(features))
@@ -799,11 +798,12 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
             # the decoy channel has no q-value: null, not NaN
             features = features.with_columns(pl.Series("ChannelScore", score, dtype=pl.Float64),
                                              pl.Series("Channel_Qvalue", q, dtype=pl.Float64).fill_nan(None))
-    features.write_parquet(os.path.join(folder, FEATURE_FILE))
+    if config.args.debug:
+        features.write_parquet(os.path.join(debug_files_folder(results_folder), FEATURE_FILE))
     if features.height:
         from src.fdr.report_channel import plot_channel_fdr, plot_channel_scores
-        plot_channel_fdr(features, folder, importance=importance, fdr_threshold=fdr_threshold)
-        plot_channel_scores(features, folder, fdr_threshold=fdr_threshold)
+        plot_channel_fdr(features, results_folder, importance=importance, fdr_threshold=fdr_threshold)
+        plot_channel_scores(features, results_folder, fdr_threshold=fdr_threshold)
     return features
 
 

@@ -32,7 +32,6 @@ from src import config
 from src.utils.figures import BLUE, debug_folder, panel, save_figure
 from src.utils.logger import logger
 
-FOLDER = "scoring"
 IDS_PLOT = "ids_vs_qvalue.png"
 SCORE_PLOT = "score.png"
 # The features with the most gain, each group's distribution of them
@@ -48,7 +47,8 @@ IMPORTANCE_SPREAD_COLUMN = "share_of_total_gain_sd"
 
 
 def write_scoring_report(table, importance, folder, fdr_threshold, unit):
-    """The scoring's figures for one run into *folder*: the feature importance
+    """The scoring's figures for one run into *folder*, the run's results
+    folder (for its report, run_report): the feature importance
     (report.plot_feature_importance) and the score of the targets and the
     decoys; with --debug also the IDs against Qvalue and the top features'
     distributions, into the run's debug_folder.  *table* is one row per scored
@@ -56,9 +56,7 @@ def write_scoring_report(table, importance, folder, fdr_threshold, unit):
     features; *importance* model.feature_importance's table, or None for a
     model without one (no importance plot, nor feature distributions, which are
     ranked by it)."""
-    os.makedirs(folder, exist_ok=True)
-    # *folder* is <run>/scoring
-    debug = debug_folder(os.path.dirname(os.path.normpath(folder))) if config.args.debug else None
+    debug = debug_folder(folder) if config.args.debug else None
     if importance is not None:
         plot_feature_importance(importance, folder)
         if debug:
@@ -294,12 +292,12 @@ def _short(name):
     return name if len(name) <= IMPORTANCE_NAME_CHARS else name[:IMPORTANCE_NAME_CHARS - 1] + "…"
 
 
-def plot_feature_importance(importance, folder, top=TOP_FEATURES):
+def plot_feature_importance(importance, folder, top=TOP_FEATURES, name=IMPORTANCE_PLOT):
     """The *top* features of *importance* (model.feature_importance's
     table), the most important at the top: each one's mean share of the total
     gain over the CV folds' models, with their standard deviation as error bars.  In
     the style of the run's own scoring plots (score_model), which draw one of
-    these per fold.  Into *folder*/IMPORTANCE_PLOT."""
+    these per fold.  Into *folder*/*name*."""
     shown = importance.sort_values(IMPORTANCE_COLUMN, ascending=False).head(top).iloc[::-1]
     fig, ax = panel(grid="x", layout=None)
     rows = np.arange(len(shown))
@@ -314,6 +312,6 @@ def plot_feature_importance(importance, folder, top=TOP_FEATURES):
     ax.set_xlim(left=0)                # a share is never below 0; the error bars may reach past it
     # fixed margins, not fitted to the names, so every importance plot's bars line up
     fig.subplots_adjust(left=IMPORTANCE_LEFT, right=0.96, top=0.9, bottom=0.14)
-    path = os.path.join(folder, IMPORTANCE_PLOT)
+    path = os.path.join(folder, name)
     save_figure(path, fig)
     return path

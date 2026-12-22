@@ -12,6 +12,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+import os
 import sys
 
 import numpy as np
@@ -48,7 +49,7 @@ from src.utils.misc_functions import within_tol,moving_average, \
 
 from src.rt_predictor import JmodRTPredictor
 from src.utils.io.read_output import names, dtypes
-from src.utils.figures import BLUE, ORANGE, debug_folder, panel, save_figure
+from src.utils.figures import BLUE, ORANGE, debug_files_folder, debug_folder, panel, save_figure
 
 from src.utils.logger import logger
 
@@ -1243,7 +1244,7 @@ def plot_im_prediction(obs_im, pred_im, results_folder=None, label="JRIF"):
     ax.set_ylabel("observed 1/K0 (held out)")
     ax.set_title("IM prediction")
     ax.legend()
-    save_figure(results_folder + "/first_search/IMfit.png", fig)
+    save_figure(os.path.join(results_folder, "IMfit.png"), fig)
 
 
 def plot_im_error_mixture(im_error, results_folder=None, grid_delta=0.00127,
@@ -1293,7 +1294,7 @@ def plot_im_error_mixture(im_error, results_folder=None, grid_delta=0.00127,
     plt.xlabel(xlabel)
     plt.ylabel("density")
     plt.title(title)
-    save_figure(results_folder + "/first_search/" + filename)
+    save_figure(os.path.join(results_folder, filename))
 
 
 def plot_im_error_vs_intensity(frag_mobility_lists, frag_intensity_lists,
@@ -1419,7 +1420,7 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     ax.set_ylabel("observed 1/K0")
     ax.set_title(f"IM alignment (n={lib.size})")
     ax.legend()
-    save_figure(results_folder + "/first_search/IMfit.png", fig)
+    save_figure(os.path.join(results_folder, "IMfit.png"), fig)
 
     # Panel 2 (--debug): residuals vs library IM, with the tolerance band -- the analogue of
     # RtResidual.png.  Structure here (a trend rather than a flat band) is what
@@ -1500,7 +1501,7 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     ax.set_ylabel("density")
     ax.set_title("IM alignment residuals")
     ax.legend()
-    save_figure(results_folder + "/first_search/IMdiff.png", fig)
+    save_figure(os.path.join(results_folder, "IMdiff.png"), fig)
 
 
 def partial_posterior(weights, sigmas):
@@ -1665,7 +1666,7 @@ def alignment_plots(filtered_output,
         plt.ylabel("Observed RT")
         # plt.show()
         if results_folder is not None:
-            save_figure(results_folder+"/first_search/OriginalRTfit.png")
+            save_figure(os.path.join(results_folder, "OriginalRTfit.png"))
         
         
         ##plot RT alignment
@@ -1678,7 +1679,7 @@ def alignment_plots(filtered_output,
         plt.ylabel("Observed RT")
         # plt.show()
         if results_folder is not None:
-            save_figure(results_folder+"/first_search/RTfit.png")
+            save_figure(os.path.join(results_folder, "RTfit.png"))
         
         
         panel()
@@ -1699,7 +1700,7 @@ def alignment_plots(filtered_output,
         plt.ylabel("RT Residuals")
         # plt.show()
         if results_folder is not None:
-            save_figure(results_folder+"/first_search/RtResidual.png")
+            save_figure(os.path.join(results_folder, "RtResidual.png"))
         
         
         panel()
@@ -1715,7 +1716,7 @@ def alignment_plots(filtered_output,
         plt.legend()
         # plt.show()
         if results_folder is not None:
-            save_figure(results_folder+"/first_search/RTdiff.png")
+            save_figure(os.path.join(results_folder, "RTdiff.png"))
         
 
         ##plot mz rt alignment
@@ -1728,7 +1729,7 @@ def alignment_plots(filtered_output,
         plt.ylabel("m/z difference (relative)")
         # plt.show()
         if results_folder is not None:
-            save_figure(results_folder+"/first_search/MZrtfit.png")
+            save_figure(os.path.join(results_folder, "MZrtfit.png"))
         
 
         ##plot mz alignment
@@ -1741,7 +1742,7 @@ def alignment_plots(filtered_output,
         plt.ylabel("m/z difference (relative)")
         # plt.show()
         if results_folder is not None:
-            save_figure(results_folder+"/first_search/MZfit.png")
+            save_figure(os.path.join(results_folder, "MZfit.png"))
         
         
         
@@ -1760,7 +1761,7 @@ def alignment_plots(filtered_output,
         plt.legend()
         # plt.show()
         if results_folder is not None:
-            save_figure(results_folder+"/first_search/MZdiff.png")
+            save_figure(os.path.join(results_folder, "MZdiff.png"))
     
     
         plt.close("all")
@@ -1946,8 +1947,8 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     """
 
 
-    if results_folder is not None:
-        output_df.to_csv(results_folder+"/first_search/firstSearch.tsv", index=False,sep='\t')
+    if results_folder is not None and config.args.debug:
+        output_df.to_csv(os.path.join(debug_files_folder(results_folder), "firstSearch.tsv"), index=False, sep="\t")
     # output_df = pd.DataFrame([j for i in output for j in i  if j[0]>min_int],columns=names[:len(output[0][0])])
 
 
@@ -2397,10 +2398,11 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
                         results_folder=results_folder, filename="IMdiff.png",
                         xlabel="observed - predicted 1/K0 (held out)",
                         title="IM accuracy (JRIF)")
-                im_cal.jrif.save(results_folder + "/first_search/im_model.pt")
-                if im_cal.spline is not None:
-                    with open(results_folder + "/first_search/im_spl", "wb") as dill_file:
-                        dill.dump(im_cal.spline, dill_file)
+                if config.args.debug:
+                    im_cal.jrif.save(os.path.join(debug_files_folder(results_folder), "im_model.pt"))
+                    if im_cal.spline is not None:
+                        with open(os.path.join(debug_files_folder(results_folder), "im_spl"), "wb") as dill_file:
+                            dill.dump(im_cal.spline, dill_file)
 
 
     for _line in _opt_block:
@@ -2412,12 +2414,12 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     
     if results_folder is not None:
         
-        ### Save functions
-        with open(results_folder+"/first_search/rt_spl","wb") as dill_file:
-            dill.dump(rt_spl,dill_file)
-            
-        with open(results_folder+"/first_search/mz_func","wb") as dill_file:
-            dill.dump(mz_func,dill_file)
+        ### Save functions: with --debug, into the run's debug files
+        if config.args.debug:
+            with open(os.path.join(debug_files_folder(results_folder), "rt_spl"), "wb") as dill_file:
+                dill.dump(rt_spl, dill_file)
+            with open(os.path.join(debug_files_folder(results_folder), "mz_func"), "wb") as dill_file:
+                dill.dump(mz_func, dill_file)
         
         # if ms2:
         #     with open(results_folder+"/ms2_func","wb") as dill_file:
@@ -3407,7 +3409,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.ylabel("Observed RT")
         # plt.show()
         plt.title("Observed vs Library RT")
-        save_figure(results_folder+"/first_search/OriginalRTfit.png")
+        save_figure(os.path.join(results_folder, "OriginalRTfit.png"))
             
         ### want this later
         panel()
@@ -3422,7 +3424,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("Updated Library RT")
         plt.ylabel("Observed RT")
         plt.title("Observed vs Updated RT" + (f": {rt_choice} chosen" if rt_choice else ""))
-        save_figure(results_folder+"/first_search/RTfit.png")
+        save_figure(os.path.join(results_folder, "RTfit.png"))
         
         panel()
         for idx in range(n_timeplex):
@@ -3436,7 +3438,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.ylabel("Frequency") 
         # plt.show()
         plt.title("RT Calibration")
-        save_figure(results_folder+"/first_search/RTdiff.png")
+        save_figure(os.path.join(results_folder, "RTdiff.png"))
         
         
         # The RT differences with each time channel's offset, and time channel 0's
@@ -3484,7 +3486,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.xlabel("Updated Library RT")
         plt.ylabel("RT Residuals")
         plt.title("RT Residuals")
-        save_figure(results_folder+"/first_search/RtResidual.png")
+        save_figure(os.path.join(results_folder, "RtResidual.png"))
         
         
         # The CDFs with elbow points (--debug)
@@ -3531,7 +3533,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.ylabel("m/z difference (relative)")
         # plt.show()
         plt.title("Precursor m/z error over RT", pad=14)   # above the 1e-5
-        save_figure(results_folder+"/first_search/MZrtfit.png")
+        save_figure(os.path.join(results_folder, "MZrtfit.png"))
         
         ##plot mz alignment
         panel()
@@ -3542,7 +3544,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.ylabel("m/z difference (relative)")
         # plt.show()
         plt.title("Precursor m/z error over m/z, after RT correction", pad=14)
-        save_figure(results_folder+"/first_search/MZfit.png")
+        save_figure(os.path.join(results_folder, "MZfit.png"))
         
         
         ## plot mz alignment
@@ -3558,7 +3560,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         plt.ylabel("Frequency")
         # plt.show()
         plt.title("m/z Calibration")
-        save_figure(results_folder+"/first_search/MZdiff.png")
+        save_figure(os.path.join(results_folder, "MZdiff.png"))
 
         plt.close("all")
     

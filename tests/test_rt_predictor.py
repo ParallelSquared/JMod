@@ -19,6 +19,7 @@ translated string: the string is an intermediate, the tokens are what the
 model sees.
 """
 
+import os
 import numpy as np
 import pandas as pd
 import pytest
@@ -181,7 +182,7 @@ class TestQcPlot:
                                 "RT": [10.0, 20.0, 30.0]})
         handle.qc_plot(holdout, str(tmp_path))
         assert (tmp_path / "debug" / "plots" / "RT_finetune_ObsvsPred.png").exists()
-        assert not (tmp_path / "first_search").exists()
+        assert os.listdir(tmp_path) == ["debug"]
 
 
 class TestIMCheckpoint:

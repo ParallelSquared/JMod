@@ -2,9 +2,10 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-from src.fdr.report import IMPORTANCE_PLOT, plot_feature_importance
-from src.fdr.report_channel import (IDS_PLOT, RETAINED_PLOT, SCORE_PLOT, plot_channel_fdr, plot_channel_scores,
-                                   retained_counts, score_cutoffs)
+from src.fdr import report
+from src.fdr.report import plot_feature_importance
+from src.fdr.report_channel import (IDS_PLOT, IMPORTANCE_PLOT, RETAINED_PLOT, SCORE_PLOT, plot_channel_fdr,
+                                   plot_channel_scores, retained_counts, score_cutoffs)
 
 
 class TestOptions:
@@ -47,7 +48,7 @@ class TestChannelFdrPlots:
 
     def test_feature_importance(self, tmp_path):
         plot_feature_importance(self._importance(), str(tmp_path), top=2)
-        assert (tmp_path / IMPORTANCE_PLOT).exists()
+        assert (tmp_path / report.IMPORTANCE_PLOT).exists()
 
 
 class TestChannelStyles:

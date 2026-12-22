@@ -35,6 +35,7 @@ from src.utils.parse_peptides import change_seq, tag_site_residues, untag_sequen
 from src.utils.errors import JModError
 from src.utils.figures import (BLUE, BLUE_RAMP, DARK_BLUE, GRID_COLOR, LIGHT_BLUE, MUTED_COLOR, ORANGE,
                                SURFACE_COLOR, TEXT_COLOR)
+from src.utils.io.write_results import all_ids_path
 from src.utils.misc_functions import datestamped
 from src.utils.run_report import pdf_pages, write_experiment_report as write_experiment_qc_report
 
@@ -128,7 +129,7 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein
     the protein groups' maps).
     """
     df = pl.concat([
-        pl.scan_parquet(os.path.join(folder_path, "outputs", "all_IDs_filtered.parquet"))
+        pl.scan_parquet(all_ids_path(folder_path))
         .with_columns(pl.lit(run_idx).alias("run_idx"))
         for run_idx, folder_path in folder_path_dict.items()
     ], how="vertical_relaxed")  # a column's type can differ between runs (e.g. channel int vs float)
@@ -146,28 +147,28 @@ def collect_results(folder_path_dict, target_decoy_ratio, fdr_threshold, protein
                                    "Protein_Global_Qvalue") if c in proteins.columns]
     df = df.join(pl.from_pandas(proteins[["_row", *protein_columns]]).lazy(), on="_row", how="left")
 
-    # Kept when the runs' results carry them: timeplex runs have each ID's time
-    # channel, the channel FDR's columns are there with a decoy channel, and
-    # coeff and prec_im when the results were written with them
+    # Every column of the runs' filtered IDs (write_results.ID_COLUMNS), those
+    # they carry: timeplex runs have each ID's time channel, the channel FDR's
+    # columns are there with a decoy channel, and the rest when the results were
+    # written with them
     available = df.collect_schema().names()
     # The decoy channel is a null draw, not an identification: it is left out of
     # the combined IDs entirely, so it reaches neither the global q-values, the
     # per-run counts and plots, nor the MBR library (which reads these IDs)
     if "is_decoy_channel" in available:
         df = df.filter(~pl.col("is_decoy_channel").fill_null(False))
-    time_channel, coeff, prec_im, channel_q, protein_channel_q, ms1_quality, channel_score = (
-        [c] if c in available else []
-        for c in ("time_channel", "coeff", "prec_im", "Channel_Qvalue", "Protein_Channel_Qvalue", "MS1_quality",
-                  "ChannelScore"))
+    def carried(*columns):
+        return [c for c in columns if c in available]
     df = (
         df
         .select(["run_idx", "file_name", "protein", "protein_group", "seq", "z", "channel", "silac_channel",
-                 *time_channel,
-                 "PredVal", *channel_score, "Qvalue", *channel_q,
+                 *carried("time_channel"),
+                 "PredVal", *carried("ChannelScore"), "Qvalue", *carried("Channel_Qvalue"),
                  "Protein_Qvalue",
-                 *protein_channel_q, "Protein_Global_Qvalue",
-                 "plex_Area", *coeff, *ms1_quality, "stripped_seq", "untag_seq", "untag_prec",
-                 "mz", "rt", *prec_im, "is_decoy"])
+                 *carried("Protein_Channel_Qvalue"), "Protein_Global_Qvalue",
+                 "plex_Area", *carried("plex_bg", "plex_snr", "coeff", "MS1_quality", "MS1_quality_pass"),
+                 "stripped_seq", "untag_seq", "untag_prec",
+                 "mz", "rt", *carried("prec_im"), "is_decoy"])
         .with_columns(
             (pl.col("seq") + pl.lit("_") + pl.col("z").cast(pl.Int16).cast(pl.String)).alias("Prec")
         )
@@ -361,7 +362,7 @@ def _first_upper(text):
 
 def first_pass_decoy_ids(completed_run_folders, fdr_threshold, qvalue_column=None):
     """The first pass's decoy IDs below *fdr_threshold* on *qvalue_column*
-    (Qvalue), from each run's all_IDs_filtered.parquet, the file its target
+    (Qvalue), from each run's all_IDs.parquet (write_results.all_ids_path), the file its target
     IDs come from (the combined IDs keep no decoys).  The decoy channel is
     left out, as it is of the targets.  Rows as the combined IDs'
     (run_idx, untag_prec, rt, PredVal, the q-value, is_decoy, and
@@ -369,7 +370,7 @@ def first_pass_decoy_ids(completed_run_folders, fdr_threshold, qvalue_column=Non
     qvalue_column = qvalue_column or "Qvalue"
     frames = []
     for run_idx, folder in sorted(completed_run_folders.items()):
-        lf = pl.scan_parquet(os.path.join(folder, "outputs", "all_IDs_filtered.parquet"))
+        lf = pl.scan_parquet(all_ids_path(folder))
         available = lf.collect_schema().names()
         keep = pl.col("is_decoy") & (pl.col(qvalue_column) < fdr_threshold)
         if "is_decoy_channel" in available:

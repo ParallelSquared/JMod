@@ -14,10 +14,11 @@
 
 """What a run writes about its IDs: the ID counts (report_id_counts), one
 table per file of the IDs at the run's FDR (--fdr) in each channel, into the log and
-Summary.txt; the ID plots (write_id_plots), into <run>/ids/; and the ID tables
-(write_results), every scored precursor, the filtered IDs (filtered_ids), and
-the narrower tables of both.  Writing only: every column is made before
-(MS1_quality: ms1_quant.add_ms1_quality)."""
+ID_SUMMARY; the ID plots (write_id_plots), for the run's report; and the ID
+tables (write_results): FILTERED_IDS, the run's IDs (filtered_ids), and ALL_IDS,
+every scored precursor, both with ID_COLUMNS, and with full output (--full_output
+or --debug) ALL_IDS_FULL, every scored precursor with every column.  Writing only: every column is made
+before (MS1_quality: ms1_quant.add_ms1_quality)."""
 
 import os
 
@@ -30,6 +31,30 @@ from src.utils.logger import logger
 
 
 _ID_COUNT_KEYS = ["file_name", "channel", "silac_channel"]
+
+# The run's ID tables, at the top of its results folder
+FILTERED_IDS = "filtered_IDs.parquet"
+ALL_IDS = "all_IDs.parquet"
+ALL_IDS_FULL = "all_IDs_full.parquet"
+# Runs written before these names had ALL_IDS here, in their outputs/ folder
+OLD_ALL_IDS = os.path.join("outputs", "all_IDs_filtered.parquet")
+ID_SUMMARY = "id_summary.txt"
+# FILTERED_IDS' and ALL_IDS' columns, those the run has: everything combining
+# the runs (multi_run.combine_runs) and the MBR library read, and the IDs' own
+ID_COLUMNS = ["stripped_seq", "z", "untag_prec", "file_name", "channel", "is_decoy", "is_decoy_channel", "Qvalue",
+              "Protein_Qvalue", "PredVal", "ChannelScore", "protein", "protein_group", "Channel_Qvalue",
+              "Protein_Channel_Qvalue", "plex_Area", "plex_bg", "plex_snr", "MS1_quality", "MS1_quality_pass",
+              "seq", "silac_channel", "untag_seq", "rt", "mz", "prec_im", "coeff", "time_channel"]
+
+
+def all_ids_path(results_folder):
+    """A run's ALL_IDS, or for a run written before it, its OLD_ALL_IDS; None
+    when it has neither (a run that did not complete)."""
+    for name in (ALL_IDS, OLD_ALL_IDS):
+        path = os.path.join(results_folder, name)
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 def id_counts(df):
@@ -129,7 +154,7 @@ def _percent(fraction):
 
 def report_id_counts(df, results_folder=None):
     """The run's ID table (id_counts): into the log, its run-level IDs alone
-    (Qvalue and Protein_Qvalue); into <results_folder>/Summary.txt, those and, when the run
+    (Qvalue and Protein_Qvalue); into <results_folder>/ID_SUMMARY, those and, when the run
     has a channel FDR, its precursors and proteins at the channel q-value too."""
     table = id_counts(df)
     run_level = table[[column for column in table.columns if column[1] != "chan Q"]]
@@ -138,7 +163,7 @@ def report_id_counts(df, results_folder=None):
     for line in id_table_lines(run_level, **layout):
         logger.info(line)
     if results_folder is not None:
-        with open(results_folder + '/Summary.txt', 'a') as f:
+        with open(os.path.join(results_folder, ID_SUMMARY), 'a') as f:
             print(*id_table_lines(table, **layout), sep="\n", file=f)
 
 
@@ -174,59 +199,26 @@ def write_full_parquet(df, path):
 
 
 def write_results(fdx_quant, fdc_list_cols, results_folder):
-    """Into *results_folder*: outputs/all_precursors.parquet (every scored
-    precursor with every column, its list columns, *fdc_list_cols*, joined back
-    on; MS1_quality NaN outside the filtered IDs),
-    filtered_precursors.parquet (filtered_ids, the fragment names decoded),
-    and the same two with the main columns only, outputs/all_IDs_filtered.parquet
-    and filtered_IDs.parquet."""
-    # Re-attach the list columns we held back from fdc through the heavy
-    # in-memory phase. Done here, just before the CSV write, so the merge
-    # only happens once and the pipeline ran on a slim frame until now.
-    _list_cols_pd = fdc_list_cols.to_pandas()
-    fdx_quant = fdx_quant.merge(_list_cols_pd, on="__fdc_idx", how="left").drop(columns=["__fdc_idx"])
-    del _list_cols_pd
-    import gc as _gc_attach
-    _gc_attach.collect()
-
+    """Into *results_folder*: ALL_IDS, every scored precursor (targets and
+    decoys, at any q-value, the decoy channel flagged by is_decoy_channel), and
+    FILTERED_IDS, the run's IDs (filtered_ids), both with ID_COLUMNS.  With full
+    output (config.full_output), ALL_IDS_FULL too: every scored precursor with
+    every column, its list columns (*fdc_list_cols*) joined back on, which is
+    done only then."""
     logger.info("")
     logger.info(f"Saving Results to Folder - {os.path.abspath(results_folder)}")
-    ## save to results folder
-    # Every scored precursor, targets and decoys (and the decoy channel, flagged
-    # by is_decoy_channel).  Parquet rather than CSV: it writes faster and far
-    # smaller, and the fragment list columns stay lists.
-    write_full_parquet(fdx_quant, results_folder+"/outputs/all_precursors.parquet")
-    filtered = fdx_quant[filtered_ids(fdx_quant)].copy()
-
-    # Decode packed int32 frag codes into "y5_1" / "b3-H2O_2" strings, only for
-    # the FDR-passing rows since decoding is expensive. In-place reassignment
-    # keeps frag_names in its parquet position adjacent to the other six
-    # fragment list columns (frag_errors, frag_mz, frag_int, obs_int,
-    # unique_frag_mz, unique_obs_int).
-    if "frag_names" in filtered.columns:
-        from src.utils.frag_encoding import decode_frag_names
-        filtered["frag_names"] = [
-            list(decode_frag_names(np.asarray(codes, dtype=np.int32)))
-            if codes is not None and len(codes) > 0 else []
-            for codes in filtered["frag_names"]
-        ]
-    # The filtered precursors with every column.  Parquet: the CSV this replaced
-    # took ~50 s and ~1 GB on a 9-plex run.
-    write_full_parquet(filtered, results_folder+"/filtered_precursors.parquet")
-
-    ### select minimum columns for parquet
-    parquet_columns = ["stripped_seq","z","untag_prec","file_name","channel","is_decoy","is_decoy_channel","Qvalue", "Protein_Qvalue","PredVal","ChannelScore",
-                       "protein", "protein_group", 'Channel_Qvalue', 'Protein_Channel_Qvalue', 'plex_Area', 'plex_bg', 'plex_snr', 'MS1_quality', 'MS1_quality_pass', 'seq', 'silac_channel', 'untag_seq',"rt","mz","prec_im","coeff",
-                       "time_channel"]
-    parquet_columns = [i for i in parquet_columns if i in fdx_quant.columns]
-    fdx_quant[parquet_columns].to_parquet(results_folder+"/outputs/all_IDs_filtered.parquet")
-
-    # filtered IDs with parquet columns 
-    filtered[parquet_columns].to_parquet(results_folder + "/filtered_IDs.parquet", index=False)
+    columns = [c for c in ID_COLUMNS if c in fdx_quant.columns]
+    fdx_quant[columns].to_parquet(os.path.join(results_folder, ALL_IDS), index=False)
+    fdx_quant.loc[filtered_ids(fdx_quant), columns].to_parquet(os.path.join(results_folder, FILTERED_IDS),
+                                                               index=False)
+    if config.full_output():
+        # Parquet: it writes faster and far smaller than CSV, and the fragment
+        # list columns stay lists
+        full = fdx_quant.merge(fdc_list_cols.to_pandas(), on="__fdc_idx", how="left").drop(columns=["__fdc_idx"])
+        write_full_parquet(full, os.path.join(results_folder, ALL_IDS_FULL))
 
 
-# The ID plots (write_id_plots), into <run>/ID_PLOT_FOLDER
-ID_PLOT_FOLDER = "ids"
+# The ID plots (write_id_plots), into the run's results folder
 IDS_OVER_RT_PLOT = "ids_over_rt.png"
 IDS_OVER_MZ_PLOT = "ids_over_mz.png"
 IDS_BY_LAST_AA_PLOT = "ids_by_last_aa_over_rt.png"
@@ -244,14 +236,13 @@ OTHER_AA_COLOR = MUTED_COLOR
 def write_id_plots(ids, results_folder):
     """The run's IDs over the gradient, over precursor m/z, by their last amino
     acid over the gradient, and by precursor charge, into
-    <results_folder>/ID_PLOT_FOLDER.  *ids* is the run's scored IDs (pandas);
+    *results_folder*, for its report.  *ids* is the run's scored IDs (pandas);
     the plots count identified_precursors.  Nothing if no precursor passes."""
     precursors = identified_precursors(ids)
     if precursors.empty:
         logger.info("ID plots: no precursor passes the FDR, so no ID plots")
         return
-    folder = os.path.join(results_folder, ID_PLOT_FOLDER)
-    os.makedirs(folder, exist_ok=True)
+    folder = results_folder
     plot_ids_over_rt(precursors, folder)
     plot_ids_over_mz(precursors, folder)
     plot_ids_by_last_aa_over_rt(precursors, folder)

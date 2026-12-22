@@ -50,26 +50,26 @@ EXPERIMENT_REPORT = "experiment_qc_report.pdf"
 
 # (row, its four slots: a figure's path in the run folder, or None for an empty
 # slot; what the row's note says when the run made none of them).  The
-# folders and file names are those the modules writing them name (test_run_report
-# checks them)
+# file names are those the modules writing them name, each straight into the
+# run folder (test_run_report checks them)
 LAYOUT = [
-    ("Identifications", ["ids/ids_over_rt.png", "ids/ids_over_mz.png",
-                         "ids/ids_by_last_aa_over_rt.png", "ids/ids_by_charge.png"],
+    ("Identifications", ["ids_over_rt.png", "ids_over_mz.png",
+                         "ids_by_last_aa_over_rt.png", "ids_by_charge.png"],
      "not made"),
-    ("RT alignment", ["first_search/OriginalRTfit.png", "first_search/RTfit.png",
-                      "first_search/RtResidual.png", "first_search/RTdiff.png"],
+    ("RT alignment", ["OriginalRTfit.png", "RTfit.png",
+                      "RtResidual.png", "RTdiff.png"],
      "not made"),
-    ("m/z alignment", ["first_search/MZrtfit.png", "first_search/MZfit.png",
-                       "first_search/MZdiff.png", None],
+    ("m/z alignment", ["MZrtfit.png", "MZfit.png",
+                       "MZdiff.png", None],
      "not made"),
-    ("Ion mobility", ["first_search/IMfit.png", "first_search/IMdiff.png",
-                      "first_search/im_precision.png", None],
+    ("Ion mobility", ["IMfit.png", "IMdiff.png",
+                      "im_precision.png", None],
      "not made: no ion mobility data, or a timePlex search"),
-    ("Scoring", ["scoring/score.png", "scoring/feature_importance.png", None, None],
+    ("Scoring", ["score.png", "feature_importance.png", None, None],
      "not made"),
     # the channel score and feature importance under the scoring's own
-    ("Channel FDR", ["channel_fdr/channel_score_by_channel.png", "channel_fdr/feature_importance.png",
-                     "channel_fdr/ids_vs_channel_qvalue.png", "channel_fdr/ids_retained_at_channel_qvalue.png"],
+    ("Channel FDR", ["channel_score_by_channel.png", "channel_feature_importance.png",
+                     "ids_vs_channel_qvalue.png", "ids_retained_at_channel_qvalue.png"],
      "not made: no decoy channel"),
 ]
 COLUMNS = 4
