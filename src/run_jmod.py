@@ -748,23 +748,8 @@ def _write_run_config(runState):
 
 
 def _load_spectra(mzml_file, bruker_sdk_path):
-    """Load the run's spectra; with --test_mode, keep only the test RT/m/z range."""
-    DIAspectra=file_reader.loadSpectra(mzml_file, bruker_sdk_path=bruker_sdk_path)
-
-    if config.args.test_mode:
-        logger.info(f"Running in test mode with RT range: {config.args.test_rt_min}-{config.args.test_rt_max}, m/z range: {config.args.test_mz_min}-{config.args.test_mz_max}")
-
-        # Filter MS2 scans based on retention time and precursor m/z
-        filtered_ms2_scans = []
-        for scan in DIAspectra.ms2scans:
-            if (config.args.test_rt_min <= scan.RT <= config.args.test_rt_max and
-                config.args.test_mz_min <= scan.prec_mz <= config.args.test_mz_max):
-                filtered_ms2_scans.append(scan)
-
-        logger.info(f"Selected {len(filtered_ms2_scans)} out of {len(DIAspectra.ms2scans)} MS2 scans for test mode")
-        DIAspectra.ms2scans = filtered_ms2_scans
-        del filtered_ms2_scans
-    return DIAspectra
+    """Load the run's spectra."""
+    return file_reader.loadSpectra(mzml_file, bruker_sdk_path=bruker_sdk_path)
 
 
 def resolve_tags():
@@ -912,23 +897,6 @@ def load_library(lib_file, mass_tag, mod_edits, keep_decoys=False):
     spectrumLibrary, n_merged, n_sets = spectrumLibrary.merge_il_twins()
     if n_merged:
         logger.info(f"Merged {n_merged:,} library precursors that differ only in I/L into {n_sets:,}")
-
-    if config.args.test_mode:
-        # Pre-filter the library to speed up processing
-        # Note: This is a rough filter that will be refined after RT alignment
-        filtered_library = {}
-        # TODO: rt_tolerance is unused (only read in the commented-out filter below)
-        rt_tolerance = config.rt_tol * 2  # Use a wider tolerance initially
-        mz_tolerance = (config.args.ppm * 1e-6) * 2
-        
-        for key, entry in spectrumLibrary.items():
-            #if (config.args.test_rt_min - rt_tolerance <= entry["iRT"] <= config.args.test_rt_max + rt_tolerance and
-            #    config.args.test_mz_min - mz_tolerance*entry["prec_mz"] <= entry["prec_mz"] <= config.args.test_mz_max + mz_tolerance*entry["prec_mz"]):
-            if (config.args.test_mz_min - mz_tolerance*entry["prec_mz"] <= entry["prec_mz"] <= config.args.test_mz_max + mz_tolerance*entry["prec_mz"]):
-                filtered_library[key] = entry
-        
-        logger.info(f"Pre-filtered library to {len(filtered_library)} out of {len(spectrumLibrary)} entries for test mode")
-        spectrumLibrary = filtered_library
 
     # A pre-tagged library: its tag becomes the closest channel of mass_tag
     if mass_tag and library_tag_bool:

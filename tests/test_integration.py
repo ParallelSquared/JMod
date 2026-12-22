@@ -109,7 +109,6 @@ def pipeline_results(request):
     config['mzml'] = os.path.abspath(TEST_MZML)
     config['speclib'] = os.path.abspath(TEST_LIBRARY)
     config['output_folder'] = temp_dir
-    config['test_mode'] = False
 
     temp_config_path, exit_code = _run_experiment(config, temp_dir)
 
@@ -272,7 +271,6 @@ def silac_pipeline_results(request):
     config['mzml'] = os.path.abspath(TEST_MZML)
     config['speclib'] = os.path.abspath(TEST_LIBRARY)
     config['output_folder'] = temp_dir
-    config['test_mode'] = False
     config['SILAC'] = 'K_6C13'
 
     temp_config_path, exit_code = _run_experiment(config, temp_dir)
@@ -343,7 +341,6 @@ def mbr_pipeline_results(request):
     config['mzml'] = [os.path.abspath(TEST_MZML)] * 2
     config['speclib'] = os.path.abspath(TEST_LIBRARY)
     config['output_folder'] = temp_dir
-    config['test_mode'] = False
     config['mbr'] = True
 
     _run_experiment(config, temp_dir)

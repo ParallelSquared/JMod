@@ -18,7 +18,6 @@
     "decoy_channel": "auto",
     "num_iso": 5,
     "lib_frac": 0.5,
-    "test_mode": true,
     "mzml_folder": null,
     "add_fixed_mod": null,
     "add_variable_mod": null,
@@ -41,9 +40,5 @@
     "ms1_ppm": 0,
     "rawfilereader_path": null,
     "bruker_sdk_path": null,
-    "config_json": null,
-    "test_rt_min": 0,
-    "test_rt_max": 10,
-    "test_mz_min": 400,
-    "test_mz_max": 800
+    "config_json": null
 }
