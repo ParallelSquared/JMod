@@ -129,9 +129,9 @@ def fragment_seq(peptide, ion_type):
     split_peptide = parse_peptide(peptide)
     
     ### capture anything in brakets as a modification
-    mods = re.finditer("\((.*?)\)",peptide)
+    mods = re.finditer(r"\((.*?)\)",peptide)
 
-    stripped_peptide = re.sub("\(.*?\)","",peptide)
+    stripped_peptide = re.sub(r"\(.*?\)","",peptide)
     
     frag_type,frag_idx,loss,frag_z = split_frag_name(ion_type)
     

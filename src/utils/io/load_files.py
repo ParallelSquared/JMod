@@ -62,7 +62,7 @@ class Spectrum:
     def get_vals(self,scan):
         # extract values from mzml spectrum
         self.id = scan["id"]
-        self.scan_num = int(re.search("scan=(\d+)",self.id)[1])
+        self.scan_num = int(re.search(r"scan=(\d+)",self.id)[1])
         self.level=scan["ms level"]
         self.RT = scan['scanList']['scan'][0]["scan start time"]
         self.injection_time = 1.0
@@ -223,7 +223,7 @@ class Spectrum:
 
     @staticmethod
     def extract_scannum(scanname):
-        return int(re.search("scan=(\d+)", scanname)[1])
+        return int(re.search(r"scan=(\d+)", scanname)[1])
 
     
 # Source file formats in an mzML's fileDescription, and the retention time unit

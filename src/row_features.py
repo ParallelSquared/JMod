@@ -164,8 +164,8 @@ def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, time
     are annotations, never features (fdr_precursor.NOT_FEATURES); the channel
     FDR reads last_aa."""
     # Add standard features
-    fdc["stripped_seq"] = np.array([re.sub("Decoy_","",re.sub("\(.*?\)","",i)) for i in fdc["seq"]])
-    fdc["pep_len"] = [len(re.findall("([A-Z](?:\(.*?\))?)",re.sub("Decoy","",i))) for i in fdc["stripped_seq"]]
+    fdc["stripped_seq"] = np.array([re.sub("Decoy_","",re.sub(r"\(.*?\)","",i)) for i in fdc["seq"]])
+    fdc["pep_len"] = [len(re.findall(r"([A-Z](?:\(.*?\))?)",re.sub("Decoy","",i))) for i in fdc["stripped_seq"]]
     fdc["sq_rt_error"] = np.power(fdc["rt_error"],2)
     fdc["sq_mz_error"] = np.power(fdc["mz_error"],2)
 
@@ -196,7 +196,7 @@ def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, time
     if timeplex:
         if mass_tag:
             tag_name = mass_tag.name
-            tag_channel = [re.findall(f"{tag_name}-(\d+)",i) for i in fdc.seq]
+            tag_channel = [re.findall(rf"{tag_name}-(\d+)",i) for i in fdc.seq]
             fdc["channel"] = [str(int(t))+"_"+i[0] if len(i)>0 else str(int(t)) for i,t in zip(tag_channel,fdc.time_channel)]
         else:
             fdc["channel"] = fdc["time_channel"]
@@ -204,7 +204,7 @@ def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, time
     elif mass_tag:
         tag_name = mass_tag.name
         ## mTRAQ label
-        tag_channel = [re.findall(f"{tag_name}-(\d+)",i) for i in fdc.seq]
+        tag_channel = [re.findall(rf"{tag_name}-(\d+)",i) for i in fdc.seq]
         fdc["channel"] = [int(i[0]) if len(i)>0 else np.nan for i in tag_channel]
 
     else: 
@@ -225,7 +225,7 @@ def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, time
         fdc["is_decoy_channel"] = fdc["channel"] == int(decoy_channel)
 
     if SILAC is not None:
-        silac_channel = [re.findall(f"{SILAC.name}-(\d+)",i) for i in fdc.seq]
+        silac_channel = [re.findall(rf"{SILAC.name}-(\d+)",i) for i in fdc.seq]
         fdc["silac_channel"] = [int(i[0]) if len(i)>0 else np.nan for i in silac_channel] ### Note: This needs to change for multichannel SILAC
     else:
         fdc["silac_channel"] = np.nan 

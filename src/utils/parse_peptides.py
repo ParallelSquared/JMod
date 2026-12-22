@@ -455,8 +455,8 @@ def change_seq(seq: str, rules: str, tag=None, tag_sites="") -> str:
     #     seq = [re.sub("\(.*\)","",aa) for aa in seq]\
         
     if tag:
-       tags = [re.findall(f"(\({tag.name}.*?\))",i) for i in seq]
-       seq = [re.sub(f"(\({tag.name}.*?\))","",i) for i in seq]
+       tags = [re.findall(rf"(\({tag.name}.*?\))",i) for i in seq]
+       seq = [re.sub(rf"(\({tag.name}.*?\))","",i) for i in seq]
     else:
         tags = [[] for i in seq]
 
@@ -511,8 +511,8 @@ def convert_prec_mz(seq: str, z: int = 1, mass_dict: dict[str, float] = {}) -> f
     """
         
     #Identifies modifications within the sequence 
-    split_seq = re.findall("([A-Z](?:\(.*?\))?)",seq)
-    mods = [re.findall("\((.*?)\)",i) for i in split_seq]
+    split_seq = re.findall(r"([A-Z](?:\(.*?\))?)",seq)
+    mods = [re.findall(r"\((.*?)\)",i) for i in split_seq]
     
     ## assume AA is the first. P(+79.97) or K(mTRAQ-0) for example 
     unmod_seq = [i[0] for i in split_seq]
@@ -593,8 +593,8 @@ def convert_frags(seq: str,frags: dict[str, list[float]],rules: str = diann_rule
     split_seq = parse_peptide(new_seq)
 
     if tag:
-       tags = [[t.strip("()") for t in re.findall(f"(\({tag.name}.*?\))",i)] for i in split_seq]
-       split_seq = [re.sub(f"(\({tag.name}.*?\))","",i) for i in split_seq]
+       tags = [[t.strip("()") for t in re.findall(rf"(\({tag.name}.*?\))",i)] for i in split_seq]
+       split_seq = [re.sub(rf"(\({tag.name}.*?\))","",i) for i in split_seq]
 
     else:
         tags = [[] for i in seq]
