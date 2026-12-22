@@ -384,6 +384,9 @@ def setup(GUI_config_json=None):
     # A fraction: q-values below it pass (1 keeps every ID with q < 1)
     if not 0 < args.fdr <= 1:
         raise JModError(f"--fdr must be above 0 and at most 1 (0.01 is 1% FDR), not {args.fdr:g}")
+    if str(args.output_level) not in ("1", "2", "3"):
+        raise JModError(f"--output_level must be 1, 2 or 3, not {args.output_level}")
+    args.output_level = int(args.output_level)
 
     # One path (a JSON string) or several (a JSON list, or -i given repeatedly).
     # Left as given: each run's path is written into its results.
@@ -406,8 +409,14 @@ def setup(GUI_config_json=None):
 
 def full_output():
     """Whether each run writes its full tables too (all_IDs_full.parquet,
-    search_candidates.parquet): with --full_output, and with --debug."""
-    return bool(args.full_output or args.debug)
+    search_candidates.parquet): --output_level 2 or 3."""
+    return int(args.output_level) >= 2
+
+
+def debug():
+    """Whether each run writes its debug files and diagnostic figures, into
+    <run>/debug/: --output_level 3."""
+    return int(args.output_level) >= 3
 
 
 def _data_files_in(folder):

@@ -286,7 +286,7 @@ class JmodRTPredictor:
             plt.xlabel("Observed RT (held out)")
             plt.ylabel("Predicted RT")
             plt.title(f"{self.report.get('mode', 'calibrated')}  n={len(observed)}  MAE={mae:.3f}")
-            # A --debug figure
+            # A --output_level 3 figure
             save_figure(Path(debug_folder(results_folder)) / "RT_finetune_ObsvsPred.png")
         except Exception as e:
             logger.warning(f"Could not draw the RT calibration QC plot: {type(e).__name__}: {e}")

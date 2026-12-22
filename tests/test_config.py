@@ -16,6 +16,16 @@ class TestFdrFlag:
         assert config.parser.parse_args(["--fdr", "0.05"]).fdr == 0.05
 
 
+class TestOutputLevel:
+    def test_1_by_default(self):
+        assert config.parser.parse_args([]).output_level == 1
+
+    @pytest.mark.parametrize("level, full, debug", [(1, False, False), (2, True, False), (3, True, True)])
+    def test_what_each_level_writes(self, monkeypatch, level, full, debug):
+        monkeypatch.setattr(config.args, "output_level", level)
+        assert (config.full_output(), config.debug()) == (full, debug)
+
+
 class TestDataFileFlag:
     def test_repeated_i_gives_a_list(self):
         args = config.parser.parse_args(["-i", "a.mzML", "-i", "b.mzML"])
@@ -134,6 +144,17 @@ class TestSetup:
         monkeypatch.setattr(config.args, "fdr", "0.05")
         config.setup()
         assert config.args.fdr == 0.05
+
+    @pytest.mark.parametrize("level", [0, 4, "debug"])
+    def test_an_output_level_other_than_1_2_or_3_raises(self, inputs, monkeypatch, level):
+        monkeypatch.setattr(config.args, "output_level", level)
+        with pytest.raises(JModError, match="--output_level must be 1, 2 or 3"):
+            config.setup()
+
+    def test_an_output_level_from_a_json_is_a_number(self, inputs, monkeypatch):
+        monkeypatch.setattr(config.args, "output_level", "3")
+        config.setup()
+        assert config.args.output_level == 3
 
     def test_modifications_added_by_an_earlier_experiment_are_forgotten(self, inputs):
         config.diann_mods["Label"] = 8.0

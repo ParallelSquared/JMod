@@ -400,7 +400,7 @@ def finished(request, monkeypatch, tmp_path, combined):
 
 class TestMbrPlots:
     """The MBR library's RT alignment plots: pages of mbr.pdf in the experiment
-    folder with --debug, and not drawn at all without."""
+    folder at --output_level 3, and not drawn at all below it."""
 
     @pytest.fixture
     def drawn(self, monkeypatch):
@@ -419,17 +419,17 @@ class TestMbrPlots:
         return calls
 
     def test_not_drawn_without_debug(self, drawn, tmp_path, monkeypatch):
-        monkeypatch.setattr(config.args, "debug", False)
+        monkeypatch.setattr(config.args, "output_level", 1)
         assert run_jmod._mbr_library_rts("ids", None, str(tmp_path)) == "rts"
         assert drawn == [False] and os.listdir(tmp_path) == []
 
     def test_with_debug_they_are_mbr_pdf(self, drawn, tmp_path, monkeypatch):
-        monkeypatch.setattr(config.args, "debug", True)
+        monkeypatch.setattr(config.args, "output_level", 3)
         assert run_jmod._mbr_library_rts("ids", None, str(tmp_path)) == "rts"
         assert drawn == [True] and os.listdir(tmp_path) == [run_jmod.MBR_PLOTS]
 
     def test_an_earlier_one_is_kept(self, drawn, tmp_path, monkeypatch):
-        monkeypatch.setattr(config.args, "debug", True)
+        monkeypatch.setattr(config.args, "output_level", 3)
         (tmp_path / run_jmod.MBR_PLOTS).write_text("earlier")
         run_jmod._mbr_library_rts("ids", None, str(tmp_path))
         assert (tmp_path / run_jmod.MBR_PLOTS).read_text() == "earlier"
@@ -666,15 +666,14 @@ def test_merge_main_search_concatenates_batches_in_order_and_deletes_them(tmp_pa
 
 def _score_and_report(monkeypatch, search_file, spectra, library, mass_tag=None, full_output=True):
     """run_jmod.score_and_report on *search_file*, as process_run calls it, the
-    run's folder two levels up from it, by default with --full_output (so
+    run's folder two levels up from it, by default at --output_level 2 (so
     all_IDs_full.parquet too).  The tests stub get_large_prec; merging the
     batches back is not what they test: it is recorded instead, and the list of
     its calls returned."""
     from src import run_jmod
     merged = []
     monkeypatch.setattr(run_jmod, "merge_main_search", lambda *args: merged.append(args))
-    monkeypatch.setattr(config.args, "full_output", full_output)
-    monkeypatch.setattr(config.args, "debug", False)
+    monkeypatch.setattr(config.args, "output_level", 2 if full_output else 1)
     run_state = types.SimpleNamespace(results_folder=os.path.dirname(os.path.dirname(str(search_file))),
                                       opt_ms1_tol=20e-6, opt_rt_tol=1.0, opt_im_precision=0.01,
                                       opt_im_accuracy=None, target_decoy_ratio=1.0)

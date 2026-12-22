@@ -1,7 +1,7 @@
 """What the figures JMod writes share: the backend, the resolution, the colours,
 panel, which every figure of the run's report is made with, save_figure, which
 every figure is written through, and debug_folder, where the figures only
---debug makes go.
+--output_level 3 makes go.
 
 Importing this module selects matplotlib's Agg backend: JMod only writes
 figures to files, never shows them, and Agg needs no display (a run in a
@@ -20,7 +20,7 @@ FIGURE_DPI = 150
 # The shape of a panel in the run's report, 4:3 (inches): the figures that go
 # in it are made at this size (panel)
 PANEL_SIZE = (5.0, 3.75)
-# The figures only --debug makes all go in <run>/DEBUG_FOLDER (debug_folder),
+# The figures only --output_level 3 makes all go in <run>/DEBUG_FOLDER (debug_folder),
 # apart from those every run makes; the debug files (feature tables, the first
 # search's table and calibrations) in <run>/DEBUG_FILES (debug_files_folder)
 DEBUG_FILES = "debug"
@@ -83,7 +83,7 @@ def save_figure(path, fig=None):
 
 
 def debug_folder(run_folder):
-    """Where the --debug figures of the run in *run_folder* go:
+    """Where the --output_level 3 figures of the run in *run_folder* go:
     <run>/DEBUG_FOLDER, made if missing."""
     folder = os.path.join(run_folder, DEBUG_FOLDER)
     os.makedirs(folder, exist_ok=True)

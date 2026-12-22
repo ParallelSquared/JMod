@@ -639,7 +639,7 @@ class TestWriteChannelFeatures:
     @pytest.fixture
     def debug(self, monkeypatch):
         from src import config
-        monkeypatch.setattr(config.args, "debug", True)
+        monkeypatch.setattr(config.args, "output_level", 3)
 
     def test_written_to_the_runs_debug_files(self, tmp_path, debug):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
@@ -682,7 +682,7 @@ class TestWriteChannelFeatures:
 
     def test_the_table_only_with_debug(self, tmp_path, monkeypatch):
         from src import config
-        monkeypatch.setattr(config.args, "debug", False)
+        monkeypatch.setattr(config.args, "output_level", 1)
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
         assert _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01) is not None

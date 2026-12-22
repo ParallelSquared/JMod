@@ -767,7 +767,7 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
     Builds the channel feature table (build_channel_features), fits the model
     on it (fit_channel_fdr), adds its ChannelScore and
     Channel_Qvalue to the table, and writes:
-      - with --debug, FEATURE_FILE: the table, into the run's debug files (figures.debug_files_folder)
+      - with --output_level 3, FEATURE_FILE: the table, into the run's debug files (figures.debug_files_folder)
       - into *results_folder*, for its report: IDs vs Channel_Qvalue, the IDs
         retained at *fdr_threshold* and the feature importance
         (report_channel.plot_channel_fdr)
@@ -798,7 +798,7 @@ def run_channel_fdr(ids, list_cols, scan_coeffs, spectra, library, mass_tag, res
             # the decoy channel has no q-value: null, not NaN
             features = features.with_columns(pl.Series("ChannelScore", score, dtype=pl.Float64),
                                              pl.Series("Channel_Qvalue", q, dtype=pl.Float64).fill_nan(None))
-    if config.args.debug:
+    if config.debug():
         features.write_parquet(os.path.join(debug_files_folder(results_folder), FEATURE_FILE))
     if features.height:
         from src.fdr.report_channel import plot_channel_fdr, plot_channel_scores

@@ -16,8 +16,8 @@
 table per file of the IDs at the run's FDR (--fdr) in each channel, into the log and
 ID_SUMMARY; the ID plots (write_id_plots), for the run's report; and the ID
 tables (write_results): FILTERED_IDS, the run's IDs (filtered_ids), and ALL_IDS,
-every scored precursor, both with ID_COLUMNS, and with full output (--full_output
-or --debug) ALL_IDS_FULL, every scored precursor with every column.  Writing only: every column is made
+every scored precursor, both with ID_COLUMNS, and with --output_level 2 or 3
+ALL_IDS_FULL, every scored precursor with every column.  Writing only: every column is made
 before (MS1_quality: ms1_quant.add_ms1_quality)."""
 
 import os

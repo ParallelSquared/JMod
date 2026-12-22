@@ -50,7 +50,7 @@ from src import config
 from src.utils.figures import debug_files_folder
 from src.utils.logger import logger
 
-# With --debug, into the run's debug files (figures.debug_files_folder)
+# With --output_level 3, into the run's debug files (figures.debug_files_folder)
 FEATURE_FILE = "plex_set_features.parquet"
 SCORE_COLUMNS = ["PredVal", "Qvalue"]
 
@@ -496,7 +496,7 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None):
 
 def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, scan_coeffs=None,
                      scan_cycles=None):
-    """The plex-set scoring for one run: with --debug, FEATURE_FILE (the feature
+    """The plex-set scoring for one run: with --output_level 3, FEATURE_FILE (the feature
     table, with PredVal and Qvalue) into the run's debug files; and the scoring report
     (report.write_scoring_report) into *results_folder*.
 
@@ -522,7 +522,7 @@ def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, sc
         features = features.with_columns(pl.Series("PredVal", score, dtype=pl.Float64),
                                          pl.Series("Qvalue", q, dtype=pl.Float64))
         write_scoring_report(features, importance, results_folder, fdr_threshold, unit="plex set")
-    if config.args.debug:
+    if config.debug():
         features.drop("__set").write_parquet(os.path.join(debug_files_folder(results_folder), FEATURE_FILE))
     return (pd.Series(score_by_set[group], index=rows.index),
             pd.Series(q_by_set[group], index=rows.index))

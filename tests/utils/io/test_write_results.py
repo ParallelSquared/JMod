@@ -56,12 +56,12 @@ def test_full_parquet_keeps_types_and_stringifies_mixed_columns(tmp_path):
     assert t.column("frag_errors").to_pylist() == [[1.0, 2.0], None, [3.0]]
 
 
-@pytest.mark.parametrize("flag", ["full_output", "debug"])
-def test_the_id_tables(tmp_path, monkeypatch, flag):
-    """write_results: every row into all_IDs.parquet, and with full output
-    (--full_output, or --debug), with every column, its list columns joined
-    back, into all_IDs_full.parquet; only the target IDs passing the run's FDR
-    into filtered_IDs.parquet, with all_IDs' columns."""
+@pytest.mark.parametrize("level", [2, 3])
+def test_the_id_tables(tmp_path, monkeypatch, level):
+    """write_results: every row into all_IDs.parquet, and with --output_level 2
+    or 3, with every column, its list columns joined back, into
+    all_IDs_full.parquet; only the target IDs passing the run's FDR into
+    filtered_IDs.parquet, with all_IDs' columns."""
     import numpy as np
     import pandas as pd
     import polars as pl
@@ -74,8 +74,7 @@ def test_the_id_tables(tmp_path, monkeypatch, flag):
                         "plex_Area": [10.0, 5.0, 0.0], "plexfitMS1_p": [0.9, 0.9, 0.1], "plex_snr": [5.0, 5.0, 0.0]})
     codes = encode_frag_names(["y5_1", "b3_1"]).tolist()
     list_cols = pl.DataFrame({"__fdc_idx": [0, 1, 2], "frag_names": [codes] * 3})
-    monkeypatch.setattr(write_results_module.config.args, "full_output", flag == "full_output")
-    monkeypatch.setattr(write_results_module.config.args, "debug", flag == "debug")
+    monkeypatch.setattr(write_results_module.config.args, "output_level", level)
     write_results(ids, list_cols, str(tmp_path))
 
     # Straight into the run folder, no subfolders
@@ -93,10 +92,9 @@ def test_the_id_tables(tmp_path, monkeypatch, flag):
     assert "plex_snr" in filtered.columns and "plexfitMS1_p" not in filtered.columns
 
 
-def test_without_full_output_only_the_two_id_tables(tmp_path, monkeypatch):
+def test_at_output_level_1_only_the_two_id_tables(tmp_path, monkeypatch):
     from src.utils.io.write_results import write_results
-    monkeypatch.setattr(write_results_module.config.args, "full_output", False)
-    monkeypatch.setattr(write_results_module.config.args, "debug", False)
+    monkeypatch.setattr(write_results_module.config.args, "output_level", 1)
     ids = pd.DataFrame({"__fdc_idx": [0], "seq": ["AK"], "untag_prec": ["AK_2"], "is_decoy": [False],
                         "is_decoy_channel": [False], "Qvalue": [0.001]})
     write_results(ids, None, str(tmp_path))       # its list columns are not needed, nor read

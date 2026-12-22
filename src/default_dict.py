@@ -302,35 +302,26 @@ default_dict = {
         'special_upload': False,
         'values': 'any'
     },
-    # Also make the diagnostic figures, into <run>/debug/plots (figures.debug_folder),
-    # write the debug files into <run>/debug/ (figures.debug_files_folder), and the
-    # --full_output tables:
-    # the first search's per-percentile RT fits and residuals, final RT residual
-    # fit, RT elbows, RT fine-tuning check, timePlex's RT errors, IM residuals and
-    # IM error vs fragment intensity, and the scoring's IDs vs Qvalue and
-    # top-feature distributions
-    'debug': {
-        'flags': ('--debug',),
-        'default': False,
-        'takes_value': False,
+    # How much each run writes.  1: its ID tables, report, summary, config and
+    # params.  2: also every scored row with every column (all_IDs_full.parquet)
+    # and every candidate the main search fitted (search_candidates.parquet).
+    # 3: also the debug files and diagnostic figures, into <run>/debug/
+    # (figures.debug_files_folder, figures.debug_folder): the first search's
+    # table and calibrations, the feature tables, the first search's
+    # per-percentile RT fits and residuals, final RT residual fit, RT elbows, RT
+    # fine-tuning check, timePlex's RT errors, IM residuals and IM error vs
+    # fragment intensity, the scoring's IDs vs Qvalue and top-feature
+    # distributions, and with --mbr the experiment's mbr.pdf
+    'output_level': {
+        'flags': ('--output_level',),
+        'default': 1,
+        'takes_value': True,
         'in_GUI': False,
-        'type': '',
+        'type': 'int',
         'widget': '',
         'tk_handle': None,
         'special_upload': False,
-        'values': 'any'
-    },
-    'full_output': {  ## also write each run's every scored row with every column (all_IDs_full.parquet)
-                      ## and every candidate the main search fitted (search_candidates.parquet); --debug does too
-        'flags': ('--full_output',),
-        'default': False,
-        'takes_value': False,
-        'in_GUI': False,
-        'type': '',
-        'widget': '',
-        'tk_handle': None,
-        'special_upload': False,
-        'values': 'any'
+        'values': [1, 2, 3]
     },
     'ms2_align': {
         'flags': ('--ms2_align',),

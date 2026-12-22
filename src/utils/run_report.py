@@ -24,7 +24,7 @@ line saying so (no ion mobility data, no decoy channel; on a failed run's page,
 which says it failed, that the run stopped before it).  Each PNG goes in pixel
 for pixel, so zooming in shows it as sharp as the PNG.
 
-The figures placed are then deleted.  Only LAYOUT's figures go in: --debug's,
+The figures placed are then deleted.  Only LAYOUT's figures go in: --output_level 3's,
 in debug/plots, never do, and a PNG LAYOUT does not name is kept and logged.  A
 figure that should be on the page needs a slot here.
 
@@ -218,7 +218,7 @@ def _figure_panel(fig, png, corner, page):
 
 
 def _pngs(folder):
-    """Every PNG below *folder*, but those in --debug's folder."""
+    """Every PNG below *folder*, but those in --output_level 3's folder."""
     debug = os.path.normpath(os.path.join(folder, DEBUG_FOLDER))
     found = []
     for root, dirs, files in os.walk(folder):

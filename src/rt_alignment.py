@@ -707,8 +707,8 @@ def empirical_fit(output_df, results_folder=None):
                         grid_size=1000,
                         post_smooth_frac=0.01)
 
-        # The fit at each percentile tried (--debug)
-        if results_folder is not None and config.args.debug:
+        # The fit at each percentile tried (--output_level 3)
+        if results_folder is not None and config.debug():
             plt.subplots()
             plt.scatter(output_df.lib_rt[cor_filter],
                         output_df.rt[cor_filter], s=1,alpha=.2)
@@ -739,8 +739,8 @@ def empirical_fit(output_df, results_folder=None):
 
         posterior = partial_posterior(weights, sigmas)
 
-        # rt error + mixture plot, saved per percentile (--debug)
-        if config.args.debug:
+        # rt error + mixture plot, saved per percentile (--output_level 3)
+        if config.debug():
             plot_rt_residuals_mixture(
                 residuals=res,
                 feat=feature_percentile,
@@ -1422,10 +1422,10 @@ def plot_im_alignment(lib_im, obs_im, im_spl, results_folder=None,
     ax.legend()
     save_figure(os.path.join(results_folder, "IMfit.png"), fig)
 
-    # Panel 2 (--debug): residuals vs library IM, with the tolerance band -- the analogue of
+    # Panel 2 (--output_level 3): residuals vs library IM, with the tolerance band -- the analogue of
     # RtResidual.png.  Structure here (a trend rather than a flat band) is what
     # would show a single global fit is not enough, e.g. a per-charge dependence.
-    if config.args.debug:
+    if config.debug():
         resid_vs_x = obs - im_spl(lib)
         fig, ax = plt.subplots(figsize=(6, 4))
         ax.scatter(lib, resid_vs_x, s=1,
@@ -1581,7 +1581,7 @@ def plot_rt_residuals_mixture(residuals,
     plt.title(f"RT Residuals After Alignment {feat}")
     plt.tight_layout()
 
-    # A --debug figure.  The final fit (_empirical_final, _fine_tuned_final) by
+    # A --output_level 3 figure.  The final fit (_empirical_final, _fine_tuned_final) by
     # name, a percentile tried as p<percentile>
     if results_folder is not None:
         folder = debug_folder(results_folder)
@@ -1947,7 +1947,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     """
 
 
-    if results_folder is not None and config.args.debug:
+    if results_folder is not None and config.debug():
         # Parquet: smaller and faster than the TSV it was, and the fragment list columns stay lists
         from src.utils.io.write_results import write_full_parquet
         write_full_parquet(output_df, os.path.join(debug_files_folder(results_folder), "firstSearch.parquet"))
@@ -1987,7 +1987,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
         ## use observed rt for calibration
         grouped_df =  pd.DataFrame({'mod_seq':[s for s in filtered_seq_rt],"RT":[filtered_seq_rt[s] for s in filtered_seq_rt]})
         rt_model, holdout = JmodRTPredictor.calibrate(grouped_df, tag=mass_tag)
-        if config.args.debug:
+        if config.debug():
             rt_model.qc_plot(holdout, results_folder)
 
 
@@ -2060,7 +2060,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
             sigmas = sigmas[order]
             weights = weights[order]
 
-            if config.args.debug:
+            if config.debug():
                 plot_rt_residuals_mixture(
                     residuals=all_pred_diffs,
                     feat="_fine_tuned_final",
@@ -2092,7 +2092,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
             sigmas = sigmas[order]
             weights = weights[order]
 
-            if config.args.debug:
+            if config.debug():
                 plot_rt_residuals_mixture(
                     residuals=all_emp_diffs,
                     feat="_empirical_final",
@@ -2126,7 +2126,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
             all_emp_diffs, limit=np.nextafter(np.abs(all_emp_diffs).max(), np.inf))
         # Fit 2-component zero-mean GMM to residuals
         weights, sigmas = fit_zero_mean_gmm_1d(all_emp_diffs, n_components=2)
-        if config.args.debug:
+        if config.debug():
             plot_rt_residuals_mixture(
                 residuals=all_emp_diffs,
                 feat="_empirical_final",
@@ -2343,7 +2343,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
                                       filename="im_precision.png",
                                       xlabel="fragment 1/K0 - PSM fragment median",
                                       title="IM Precision (fragment spread)")
-                if "frag_intensities" in output_df.columns and config.args.debug:
+                if "frag_intensities" in output_df.columns and config.debug():
                     plot_im_error_vs_intensity(
                         frag_lists,
                         output_df["frag_intensities"].to_numpy()[cor_filter],
@@ -2400,7 +2400,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
                         results_folder=results_folder, filename="IMdiff.png",
                         xlabel="observed - predicted 1/K0 (held out)",
                         title="IM accuracy (JRIF)")
-                if config.args.debug:
+                if config.debug():
                     im_cal.jrif.save(os.path.join(debug_files_folder(results_folder), "im_model.pt"))
                     if im_cal.spline is not None:
                         with open(os.path.join(debug_files_folder(results_folder), "im_spl"), "wb") as dill_file:
@@ -2416,8 +2416,8 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
     
     if results_folder is not None:
         
-        ### Save functions: with --debug, into the run's debug files
-        if config.args.debug:
+        ### Save functions: with --output_level 3, into the run's debug files
+        if config.debug():
             with open(os.path.join(debug_files_folder(results_folder), "rt_spl"), "wb") as dill_file:
                 dill.dump(rt_spl, dill_file)
             with open(os.path.join(debug_files_folder(results_folder), "mz_func"), "wb") as dill_file:
@@ -2445,7 +2445,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
                             results_folder=results_folder,
                             rt_choice=rt_choice)
         
-        if config.args.debug:
+        if config.debug():
             cdf_plots(emp_data,emp_p,percentile,boundary,pred_data,pred_p,results_folder=results_folder)
         
         
@@ -3116,7 +3116,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         ## modified sequence, so i[0] is it.
         grouped_df = pd.DataFrame({'mod_seq':[i[0] for i in t_seqs[0]],"RT":[i[0] for i in t_vals[0]]})[diff_bool]
         rt_model, holdout = JmodRTPredictor.calibrate(grouped_df, tag=config.tag)
-        if config.args.debug:
+        if config.debug():
             rt_model.qc_plot(holdout, results_folder)
 
 
@@ -3444,8 +3444,8 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         
         
         # The RT differences with each time channel's offset, and time channel 0's
-        # alignment errors: much as RTdiff shows (--debug)
-        if config.args.debug:
+        # alignment errors: much as RTdiff shows (--output_level 3)
+        if config.debug():
             plt.subplots()
             for idx in range(n_timeplex):
                 if idx!=0:
@@ -3491,8 +3491,8 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms
         save_figure(os.path.join(results_folder, "RtResidual.png"))
         
         
-        # The CDFs with elbow points (--debug)
-        if config.args.debug:
+        # The CDFs with elbow points (--output_level 3)
+        if config.debug():
             plt.figure(figsize=(8, 5))
             plt.plot(emp_data, emp_p, label="Original CDF", linestyle='-')
             plt.plot(pred_data, pred_p, label="Finetuned CDF", linestyle='-')

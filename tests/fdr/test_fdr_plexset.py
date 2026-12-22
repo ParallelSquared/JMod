@@ -342,7 +342,7 @@ class TestRunPlexScoring:
                 {"share_of_total_gain": [1.0], "share_of_total_gain_sd": [0.0]}, index=pd.Index(["x"], name="feature"))
 
         monkeypatch.setattr(fdr_plexset, "fit_plex_scoring", fitted)
-        monkeypatch.setattr(config.args, "debug", True)
+        monkeypatch.setattr(config.args, "output_level", 3)
         score, q = run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
         # A's decoy channel row gets A's values; C, seen only in the decoy channel, has none
         assert score.tolist()[:3] == [0.0, 0.0, 1.0]
@@ -356,14 +356,14 @@ class TestRunPlexScoring:
 
     def test_nothing_fitted_leaves_nan_and_still_writes_the_table(self, tmp_path, monkeypatch):
         rows = _rows(untag_prec=["A_2", "B_2"], is_decoy=[False, True], PredVal=[0.9, 0.5])
-        monkeypatch.setattr(config.args, "debug", True)
+        monkeypatch.setattr(config.args, "output_level", 3)
         score, q = run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
         assert score.isna().all() and q.isna().all()
         assert os.path.exists(os.path.join(tmp_path, DEBUG_FILES, FEATURE_FILE))
 
     def test_the_table_only_with_debug(self, tmp_path, monkeypatch):
         rows = _rows(untag_prec=["A_2", "B_2"], is_decoy=[False, True], PredVal=[0.9, 0.5])
-        monkeypatch.setattr(config.args, "debug", False)
+        monkeypatch.setattr(config.args, "output_level", 1)
         run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
         assert not os.listdir(tmp_path)
 
@@ -444,11 +444,12 @@ class TestScorePlot:
 
 
 class TestScoringReportFigures:
-    """The feature importance and the score always, in scoring/; IDs vs Qvalue
-    and the top features' distributions only with --debug, in debug/plots/."""
+    """The feature importance and the score always, in the run folder; IDs vs
+    Qvalue and the top features' distributions only at --output_level 3, in
+    debug/plots/."""
 
     def _write(self, tmp_path, debug, monkeypatch):
-        monkeypatch.setattr(config.args, "debug", debug)
+        monkeypatch.setattr(config.args, "output_level", 3 if debug else 1)
         features = TestPlotFeatureDistributions._features().with_columns(
             PredVal=pl.Series(np.linspace(0, 1, 40)))
         write_scoring_report(features, TestPlotFeatureDistributions._importance("good", "sparse"),

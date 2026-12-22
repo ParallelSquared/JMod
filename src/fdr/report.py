@@ -50,13 +50,13 @@ def write_scoring_report(table, importance, folder, fdr_threshold, unit):
     """The scoring's figures for one run into *folder*, the run's results
     folder (for its report, run_report): the feature importance
     (report.plot_feature_importance) and the score of the targets and the
-    decoys; with --debug also the IDs against Qvalue and the top features'
+    decoys; with --output_level 3 also the IDs against Qvalue and the top features'
     distributions, into the run's debug_folder.  *table* is one row per scored
     *unit* ("precursor" or "plex set"): its is_decoy, PredVal, Qvalue and
     features; *importance* model.feature_importance's table, or None for a
     model without one (no importance plot, nor feature distributions, which are
     ranked by it)."""
-    debug = debug_folder(folder) if config.args.debug else None
+    debug = debug_folder(folder) if config.debug() else None
     if importance is not None:
         plot_feature_importance(importance, folder)
         if debug:

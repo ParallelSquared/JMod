@@ -404,7 +404,7 @@ def mbr_library_rts(combined_ids, fdr_threshold, pdf=None, qvalue_column=None, d
 
     The alignment is fitted on the targets alone, and applied to both.
 
-    With *pdf* (an open PdfPages: --debug's mbr.pdf), its pages: the library's
+    With *pdf* (an open PdfPages: --output_level 3's mbr.pdf), its pages: the library's
     size by run, then each run's alignment to the reference.  Returns one row
     per untag_prec and is_decoy, with its rt.
     """

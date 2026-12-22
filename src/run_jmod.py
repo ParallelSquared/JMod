@@ -481,7 +481,7 @@ def _start_experiment_log():
 
     Everything the experiment makes goes in one folder: the log, the
     configuration, the runs' results folders, the experiment's reports and, as
-    needed, first_pass/, the MBR library (and with --debug its plots) and a
+    needed, first_pass/, the MBR library (and with --output_level 3 its plots) and a
     memory-mapped library.  Where, from
     the output folder (-o, or the GUI's), or the first data file's folder when
     there is none: see experiment_folder.  Returns it.
@@ -836,7 +836,7 @@ def build_mbr_library(combined_ids, first_pass_runs, experiment_dir, SILAC, mod_
     return prepare_library(targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel), mass_tag
 
 
-# The match-between-runs library, and with --debug its plots, in the experiment folder
+# The match-between-runs library, and with --output_level 3 its plots, in the experiment folder
 MBR_LIBRARY = "mbr_library.parquet"
 MBR_PLOTS = "mbr.pdf"
 
@@ -848,7 +848,7 @@ def write_mbr_library(combined_ids, first_pass_runs, experiment_dir, mass_tag, S
     pass's runs (*first_pass_runs*, {run index: results folder}) identified
     as well (marked in its Decoy column), each with its RT aligned across
     runs (mbr_library_rts).  Searched, it gets decoys only for the targets
-    whose decoy is not among them (prepare_library).  With --debug the
+    whose decoy is not among them (prepare_library).  With --output_level 3 the
     alignment's plots go in <experiment_dir>/MBR_PLOTS (_mbr_library_rts).
     """
     library_rts = _mbr_library_rts(combined_ids, first_pass_decoy_ids(first_pass_runs, config.args.fdr),
@@ -869,10 +869,10 @@ def write_mbr_library(combined_ids, first_pass_runs, experiment_dir, mass_tag, S
 
 
 def _mbr_library_rts(combined_ids, decoy_ids, experiment_dir):
-    """mbr_library_rts at the run's FDR.  With --debug its plots are pages of
+    """mbr_library_rts at the run's FDR.  With --output_level 3 its plots are pages of
     <experiment_dir>/MBR_PLOTS (datestamped if one is there already); without,
     they are not drawn."""
-    if not config.args.debug:
+    if not config.debug():
         return mbr_library_rts(combined_ids, config.args.fdr, decoy_ids=decoy_ids)
     out = datestamped(os.path.join(experiment_dir, MBR_PLOTS))
     part = out + ".part"
@@ -1494,11 +1494,11 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
         merge_main_search(decoylib_search_path, os.path.join(runState.results_folder, SEARCH_CANDIDATES))
 
 
-# Every candidate the main search fitted, with full output (--full_output or --debug)
+# Every candidate the main search fitted, with --output_level 2 or 3
 SEARCH_CANDIDATES = "search_candidates.parquet"
 
 
-# Only with full output: it rewrites the whole main search output once more and
+# Only with --output_level 2 or 3: it rewrites the whole main search output once more and
 # copies it to the results folder (10-20 GB on a 10 ng 9plex, slow on an SMB
 # share), a file nothing in JMod reads.  Without it the batches go with the
 # run's temp folder

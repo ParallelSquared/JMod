@@ -357,7 +357,7 @@ class TestEmpiricalFit:
 
     @pytest.mark.parametrize("debug", [False, True])
     def test_percentile_plots_only_with_debug(self, tmp_path, monkeypatch, debug):
-        monkeypatch.setattr(config.args, "debug", debug)
+        monkeypatch.setattr(config.args, "output_level", 3 if debug else 1)
         try:
             empirical_fit(self.output_df, str(tmp_path))
         except RuntimeError as e:
