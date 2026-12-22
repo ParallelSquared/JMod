@@ -59,12 +59,12 @@ class TestWriteRunReport:
         for rel in _layout_figures():
             _png(tmp_path, rel)
         (tmp_path / "debug").mkdir()
-        (tmp_path / "debug" / "firstSearch.tsv").write_text("kept")
+        (tmp_path / "debug" / "firstSearch.parquet").write_text("kept")
         assert write_run_report(_run_state(tmp_path)) == str(tmp_path / RUN_REPORT)
         assert (tmp_path / RUN_REPORT).stat().st_size > 0
         assert not list(tmp_path.rglob("*.png"))
         # nothing else touched
-        assert (tmp_path / "debug" / "firstSearch.tsv").read_text() == "kept"
+        assert (tmp_path / "debug" / "firstSearch.parquet").read_text() == "kept"
         assert not list(tmp_path.glob("*.part"))
 
     def test_a_failed_run_gets_a_page_of_what_it_made(self, tmp_path):

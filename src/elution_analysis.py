@@ -259,24 +259,3 @@ def calculate_elution_width(df: pl.DataFrame) -> tuple[float, float, pl.DataFram
     )
 
     return fwhm, sigma, df
-
-
-if __name__ == '__main__':
-    # Example usage / verification
-    import sys
-
-    if len(sys.argv) > 1:
-        input_file = sys.argv[1]
-    else:
-        input_file = 'firstSearch_clean.tsv'
-
-    print(f"Loading {input_file}...")
-    df = pl.read_csv(input_file, separator='\t')
-    print(f"Loaded {df.height} PSMs")
-
-    print("\nCalculating elution width...")
-    fwhm, sigma = calculate_elution_width(df)
-
-    print(f"\nResults:")
-    print(f"  Sigma: {sigma:.2f} sec")
-    print(f"  FWHM:  {fwhm:.2f} sec")

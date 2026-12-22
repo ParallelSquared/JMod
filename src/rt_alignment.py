@@ -1948,7 +1948,9 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ms1=False,r
 
 
     if results_folder is not None and config.args.debug:
-        output_df.to_csv(os.path.join(debug_files_folder(results_folder), "firstSearch.tsv"), index=False, sep="\t")
+        # Parquet: smaller and faster than the TSV it was, and the fragment list columns stay lists
+        from src.utils.io.write_results import write_full_parquet
+        write_full_parquet(output_df, os.path.join(debug_files_folder(results_folder), "firstSearch.parquet"))
     # output_df = pd.DataFrame([j for i in output for j in i  if j[0]>min_int],columns=names[:len(output[0][0])])
 
 

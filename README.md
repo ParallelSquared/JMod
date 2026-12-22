@@ -551,7 +551,7 @@ experiment_folder (-o, or 'Output Folder' entry in GUI)
     ├── all_IDs_full.parquet       (with --full_output or --debug)
     ├── search_candidates.parquet  (with --full_output or --debug)
     └── debug/                     (with --debug)
-        ├── firstSearch.tsv
+        ├── firstSearch.parquet
         ├── rt_spl, mz_func, im_spl, im_model.pt   (the RT, m/z and IM calibrations)
         ├── plex_set_features.parquet   (two or more channels)
         ├── channel_features.parquet    (with a decoy channel)
