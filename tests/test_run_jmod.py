@@ -13,6 +13,7 @@ import pandas as pd
 import polars as pl
 import types
 from src.utils.io.read_output import MainSearchFiles, MainSearchRows
+from tests.models.test_experiment import make_experiment
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def experiment(monkeypatch, tmp_path, combined):
     monkeypatch.setattr(config.args, "config_json", None)
     monkeypatch.setattr(run_jmod, "set_log_filepath", lambda path: None)
     monkeypatch.setattr(run_jmod, "_log_jmod_version", lambda experiment_dir: None)
-    monkeypatch.setattr(run_jmod, "resolve_tags", lambda: (None, None))
+    monkeypatch.setattr(run_jmod, "resolve_tags", lambda experiment: (None, None))
     monkeypatch.setattr(run_jmod, "build_library",
                         lambda *args: (SimpleNamespace(target_decoy_ratio=1.0), None))
     return run_jmod
@@ -61,7 +62,7 @@ class TestErrorHandling:
     def test_all_runs_succeeding_logs_no_errors(self, experiment, monkeypatch, app_log):
         ran = []
 
-        def process_run(runState, *rest):
+        def process_run(experiment, runState, *rest):
             ran.append(runState.file_name)
             _finish(runState)
 
@@ -73,7 +74,7 @@ class TestErrorHandling:
     def test_failed_run_does_not_stop_the_next_one(self, experiment, monkeypatch):
         ran = []
 
-        def process_run(runState, *rest):
+        def process_run(experiment, runState, *rest):
             ran.append(runState.file_name)
             if runState.file_name == "a.mzML":
                 raise JModError("bad file")
@@ -84,7 +85,7 @@ class TestErrorHandling:
         assert ran == ["a.mzML", "b.mzML"]
 
     def test_failed_run_folder_is_renamed(self, experiment, monkeypatch, tmp_path):
-        def process_run(runState, *rest):
+        def process_run(experiment, runState, *rest):
             folder = tmp_path / (runState.file_name + "_results")
             folder.mkdir()
             runState.results_folder = str(folder)
@@ -98,7 +99,7 @@ class TestErrorHandling:
         assert (tmp_path / "b.mzML_results").is_dir()  # the run that succeeded keeps its name
 
     def test_failed_run_is_logged_with_its_file(self, experiment, monkeypatch, app_log):
-        def process_run(runState, *rest):
+        def process_run(experiment, runState, *rest):
             if runState.file_name == "a.mzML":
                 raise JModError("bad file")
             _finish(runState)
@@ -112,8 +113,8 @@ class TestErrorHandling:
         runState = run_jmod.RunState()
         runState.file_name = str(tmp_path / "missing.mzML")
         with pytest.raises(JModError, match="Data file not found"):
-            run_jmod.process_run(runState, None, None, None, None, str(tmp_path / "experiment"),
-                                 str(tmp_path / "temp"))
+            run_jmod.process_run(make_experiment(temp_folder=str(tmp_path / "temp")), runState, None, None, None,
+                                 str(tmp_path / "experiment"))
         assert list(tmp_path.iterdir()) == []  # fails before any results folder is made
 
     def test_error_outside_the_runs_stops_the_experiment(self, experiment, monkeypatch, app_log):
@@ -122,7 +123,7 @@ class TestErrorHandling:
 
         ran = []
         monkeypatch.setattr(experiment, "build_library", build_library)
-        monkeypatch.setattr(experiment, "process_run", lambda runState, *rest: ran.append(runState))
+        monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: ran.append(runState))
         experiment.main()
         assert ran == []
         assert any("JMod stopped: bad library" in r.getMessage() for r in _errors(app_log))
@@ -132,8 +133,8 @@ class TestExperimentFolder:
     def test_everything_goes_in_the_output_folder(self, experiment, monkeypatch, tmp_path):
         parents = []
 
-        def process_run(runState, *rest):
-            parents.append(rest[-2])
+        def process_run(experiment, runState, *rest):
+            parents.append(rest[-1])
             _finish(runState)
 
         monkeypatch.setattr(experiment, "process_run", process_run)
@@ -143,13 +144,13 @@ class TestExperimentFolder:
 
     def test_a_missing_output_folder_is_made_with_its_parents(self, experiment, monkeypatch, tmp_path):
         monkeypatch.setattr(config.args, "output_folder", str(tmp_path / "new" / "my_experiment"))
-        monkeypatch.setattr(experiment, "process_run", lambda runState, *rest: _finish(runState))
+        monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         assert (tmp_path / "new" / "my_experiment" / "JMod_config.json").is_file()
 
     def test_an_empty_output_folder_is_used_as_it_is(self, experiment, monkeypatch, tmp_path):
         (tmp_path / "experiment").mkdir()
-        monkeypatch.setattr(experiment, "process_run", lambda runState, *rest: _finish(runState))
+        monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         assert (tmp_path / "experiment" / "JMod_config.json").is_file()
         assert list(tmp_path.glob("experiment_*")) == []
@@ -158,7 +159,7 @@ class TestExperimentFolder:
                                                                              app_log):
         (tmp_path / "experiment").mkdir()
         (tmp_path / "experiment" / "JMod_config.json").write_text("earlier experiment")
-        monkeypatch.setattr(experiment, "process_run", lambda runState, *rest: _finish(runState))
+        monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         assert (tmp_path / "experiment" / "JMod_config.json").read_text() == "earlier experiment"
         (sibling,) = tmp_path.glob("experiment_*")  # datestamped
@@ -169,14 +170,14 @@ class TestExperimentFolder:
     def test_a_folder_with_other_files_gets_jmod_results_inside(self, experiment, monkeypatch, tmp_path):
         (tmp_path / "experiment").mkdir()
         (tmp_path / "experiment" / "notes.txt").write_text("not an experiment")
-        monkeypatch.setattr(experiment, "process_run", lambda runState, *rest: _finish(runState))
+        monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         assert (tmp_path / "experiment" / "JMod_Results" / "JMod_config.json").is_file()
 
     def test_a_taken_jmod_results_inside_is_datestamped(self, experiment, monkeypatch, tmp_path):
         (tmp_path / "experiment" / "JMod_Results").mkdir(parents=True)
         (tmp_path / "experiment" / "JMod_Results" / "JMod_config.json").write_text("earlier experiment")
-        monkeypatch.setattr(experiment, "process_run", lambda runState, *rest: _finish(runState))
+        monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         (stamped,) = (tmp_path / "experiment").glob("JMod_Results_*")
         assert (stamped / "JMod_config.json").is_file()
@@ -188,7 +189,7 @@ class TestExperimentFolder:
         (data / "a.mzML").write_text("")
         monkeypatch.setattr(config.args, "output_folder", None)
         monkeypatch.setattr(config.args, "mzml", [str(data / "a.mzML")])
-        monkeypatch.setattr(experiment, "process_run", lambda runState, *rest: _finish(runState))
+        monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         assert (data / "JMod_Results" / "JMod_config.json").is_file()
 
@@ -196,7 +197,7 @@ class TestExperimentFolder:
 class TestExperimentConfig:
     def test_config_lists_every_data_file_by_its_absolute_path(self, experiment, monkeypatch, tmp_path):
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(experiment, "process_run", lambda runState, *rest: _finish(runState))
+        monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         written = json.loads((tmp_path / "experiment" / "JMod_config.json").read_text())
         here = tmp_path.as_posix()
@@ -208,7 +209,7 @@ class TestExperimentConfig:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(config.args, "speclib", "../lib.tsv")
         runState = SimpleNamespace(file_name="a.mzML", results_folder=str(tmp_path))
-        run_jmod._write_run_config(runState)
+        run_jmod._write_run_config(make_experiment(speclib="../lib.tsv"), runState)
         written = json.loads((tmp_path / "config.json").read_text())   # at the top of the run folder
         assert written["mzml"] == f"{tmp_path.as_posix()}/a.mzML"
         assert written["speclib"] == f"{tmp_path.parent.as_posix()}/lib.tsv"
@@ -218,7 +219,7 @@ class TestExperimentConfig:
         folder.mkdir()
         (folder / "c.mzML").write_text("")
         monkeypatch.setattr(config.args, "mzml_folder", str(folder))
-        monkeypatch.setattr(experiment, "process_run", lambda runState, *rest: _finish(runState))
+        monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         written = json.loads((tmp_path / "experiment" / "JMod_config.json").read_text())
         assert written["mzml"][2] == f"{folder.as_posix()}/c.mzML"
@@ -280,7 +281,7 @@ class TestJModVersion:
 
 class TestCombinedResults:
     def test_completed_runs_are_combined(self, experiment, monkeypatch, combined):
-        def process_run(runState, *rest):
+        def process_run(experiment, runState, *rest):
             if runState.file_name == "a.mzML":
                 raise JModError("bad file")
             _finish(runState)
@@ -292,7 +293,7 @@ class TestCombinedResults:
         assert target_decoy_ratio == 1.0
 
     def test_nothing_is_combined_when_every_run_fails(self, experiment, monkeypatch, combined):
-        def process_run(runState, *rest):
+        def process_run(experiment, runState, *rest):
             raise JModError("bad file")
 
         monkeypatch.setattr(experiment, "process_run", process_run)
@@ -309,12 +310,12 @@ class TestMatchBetweenRuns:
         monkeypatch.setattr(config.args, "use_emp_rt", False)  # the final pass sets it
         runs, mbr_inputs = [], []
 
-        def process_run(runState, *rest):
-            runs.append((runState.file_name, rest[-2], config.args.use_emp_rt))
+        def process_run(experiment, runState, *rest):
+            runs.append((runState.file_name, rest[-1], experiment.use_emp_rt))
             _finish(runState)
 
-        def build_mbr_library(combined_ids, first_pass_runs, experiment_dir, *rest):
-            mbr_inputs.append((combined_ids, experiment_dir))
+        def build_mbr_library(experiment, combined_ids, first_pass_runs, *rest):
+            mbr_inputs.append((combined_ids, experiment.experiment_dir))
             return SimpleNamespace(target_decoy_ratio=1.0), None
 
         monkeypatch.setattr(experiment, "process_run", process_run)
@@ -346,10 +347,11 @@ class TestMatchBetweenRuns:
 
         seen = []
         monkeypatch.setattr(experiment, "write_mbr_library",
-                            lambda combined_ids, runs, experiment_dir, mass_tag, *rest: seen.append(mass_tag) or "path")
+                            lambda experiment, combined_ids, runs, mass_tag, *rest: seen.append(mass_tag) or "path")
         monkeypatch.setattr(experiment, "load_library", lambda path, *rest, **kw: (None, False, None))
         monkeypatch.setattr(experiment, "prepare_library", lambda *args: SimpleNamespace())
-        _, mbr_tag = experiment.build_mbr_library("ids", {}, "dir", None, None, "memmap_dir")
+        settled = make_experiment(tag="PSMtag_5plex", channels="0,4,8,12", decoy_channel="auto", experiment_dir="dir")
+        _, mbr_tag = experiment.build_mbr_library(settled, "ids", {}, None, None, "memmap_dir")
 
         assert seen[0].decoy_channel is None                    # fresh for the library read
         assert seen[0].channel_names == ["0", "4", "8", "12"]
@@ -375,11 +377,11 @@ def finished(request, monkeypatch, tmp_path, combined):
     monkeypatch.setattr(config, "cli_args", {})
     monkeypatch.setattr(run_jmod, "set_log_filepath", lambda path: None)
     monkeypatch.setattr(run_jmod, "_log_jmod_version", lambda experiment_dir: None)
-    monkeypatch.setattr(run_jmod, "resolve_tags", lambda: (None, None))
+    monkeypatch.setattr(run_jmod, "resolve_tags", lambda experiment: (None, None))
     library_inputs = []
     monkeypatch.setattr(run_jmod, "write_mbr_library",
-                        lambda ids, runs, experiment_dir, *tags: library_inputs.append((ids, config.args.speclib))
-                        or os.path.join(experiment_dir, run_jmod.MBR_LIBRARY))
+                        lambda experiment, ids, runs, *tags: library_inputs.append((ids, experiment.speclib))
+                        or os.path.join(experiment.experiment_dir, run_jmod.MBR_LIBRARY))
     experiment_dir = tmp_path / "experiment"
     library = tmp_path / "lib.tsv"
     library.write_text("")  # only its existence is checked; loading it is stubbed
@@ -420,18 +422,18 @@ class TestMbrPlots:
 
     def test_not_drawn_without_debug(self, drawn, tmp_path, monkeypatch):
         monkeypatch.setattr(config.args, "output_level", 1)
-        assert run_jmod._mbr_library_rts("ids", None, str(tmp_path)) == "rts"
+        assert run_jmod._mbr_library_rts(make_experiment(experiment_dir=str(tmp_path)), "ids", None) == "rts"
         assert drawn == [False] and os.listdir(tmp_path) == []
 
     def test_with_debug_they_are_mbr_pdf(self, drawn, tmp_path, monkeypatch):
         monkeypatch.setattr(config.args, "output_level", 3)
-        assert run_jmod._mbr_library_rts("ids", None, str(tmp_path)) == "rts"
+        assert run_jmod._mbr_library_rts(make_experiment(experiment_dir=str(tmp_path)), "ids", None) == "rts"
         assert drawn == [True] and os.listdir(tmp_path) == [run_jmod.MBR_PLOTS]
 
     def test_an_earlier_one_is_kept(self, drawn, tmp_path, monkeypatch):
         monkeypatch.setattr(config.args, "output_level", 3)
         (tmp_path / run_jmod.MBR_PLOTS).write_text("earlier")
-        run_jmod._mbr_library_rts("ids", None, str(tmp_path))
+        run_jmod._mbr_library_rts(make_experiment(experiment_dir=str(tmp_path)), "ids", None)
         assert (tmp_path / run_jmod.MBR_PLOTS).read_text() == "earlier"
         assert len(list(tmp_path.glob("mbr_*.pdf"))) == 1
 
@@ -485,7 +487,7 @@ class TestProcessRunReport:
     def _run(self, monkeypatch, tmp_path, search):
         written = []
         monkeypatch.setattr(run_jmod, "_search_run", search)
-        monkeypatch.setattr(run_jmod, "_write_run_config", lambda runState: None)
+        monkeypatch.setattr(run_jmod, "_write_run_config", lambda experiment, runState: None)
         monkeypatch.setattr(run_jmod.run_report, "write_run_report",
                             lambda runState, finished: written.append((runState.results_folder, finished)))
         data = tmp_path / "a.mzML"
@@ -496,7 +498,8 @@ class TestProcessRunReport:
 
     def test_a_finished_run(self, monkeypatch, tmp_path):
         runState, written = self._run(monkeypatch, tmp_path, lambda *args: None)
-        run_jmod.process_run(runState, None, None, None, None, str(tmp_path / "out"), str(tmp_path / "tmp"))
+        run_jmod.process_run(make_experiment(temp_folder=str(tmp_path / "tmp")), runState, None, None, None,
+                             str(tmp_path / "out"))
         assert written == [(runState.results_folder, True)]
 
     def test_a_failed_run_still_gets_one(self, monkeypatch, tmp_path):
@@ -504,7 +507,8 @@ class TestProcessRunReport:
             raise JModError("stopped")
         runState, written = self._run(monkeypatch, tmp_path, search)
         with pytest.raises(JModError, match="stopped"):
-            run_jmod.process_run(runState, None, None, None, None, str(tmp_path / "out"), str(tmp_path / "tmp"))
+            run_jmod.process_run(make_experiment(temp_folder=str(tmp_path / "tmp")), runState, None, None, None,
+                                 str(tmp_path / "out"))
         assert written == [(runState.results_folder, False)]
 
 
@@ -677,7 +681,8 @@ def _score_and_report(monkeypatch, search_file, spectra, library, mass_tag=None,
     run_state = types.SimpleNamespace(results_folder=os.path.dirname(os.path.dirname(str(search_file))),
                                       opt_ms1_tol=20e-6, opt_ms2_tol=10e-6, opt_rt_tol=1.0, opt_im_precision=0.01,
                                       opt_im_accuracy=None, target_decoy_ratio=1.0)
-    run_jmod.score_and_report([str(search_file)], spectra, library, mass_tag, None, None, 1.0, run_state)
+    run_jmod.score_and_report(make_experiment(output_level=2 if full_output else 1), [str(search_file)], spectra,
+                              library, mass_tag, None, None, 1.0, run_state)
     return merged
 
 
@@ -980,41 +985,42 @@ class TestCheckLibraryProteins:
 
     def test_protein_ids(self, app_log):
         from src import run_jmod
-        run_jmod.check_library_proteins(self._store(UniprotID="P1;P2", protein_group="P1"))
+        run_jmod.check_library_proteins(make_experiment(), self._store(UniprotID="P1;P2", protein_group="P1"))
         assert not [r for r in app_log if r.levelname == "WARNING"]
 
     def test_protein_groups_with_a_warning(self, app_log):
         from src import run_jmod
-        run_jmod.check_library_proteins(self._store(protein_group="P1"))
+        run_jmod.check_library_proteins(make_experiment(), self._store(protein_group="P1"))
         assert any("protein groups" in r.getMessage() for r in app_log if r.levelname == "WARNING")
 
     def test_library_mode_takes_the_protein_groups(self, monkeypatch, app_log):
         from src import run_jmod, config
         from src.spectral_fitting import protein_column
         from src.utils.errors import JModError
-        monkeypatch.setattr(config.args, "protein_groups", "library")
+        monkeypatch.setattr(config.args, "protein_groups", "library")   # protein_column reads it
+        experiment = make_experiment(protein_groups="library")
         store = self._store(UniprotID="P1;P2", protein_group="P1")
-        run_jmod.check_library_proteins(store)
+        run_jmod.check_library_proteins(experiment, store)
         assert protein_column(store) is store.protein_group
         assert not [r for r in app_log if r.levelname == "WARNING"]
         ids_only = self._store(UniprotID="P1;P2")           # no protein groups: its Protein.Ids
-        run_jmod.check_library_proteins(ids_only)
+        run_jmod.check_library_proteins(experiment, ids_only)
         assert protein_column(ids_only) is ids_only.uniprot_id
         with pytest.raises(JModError):                      # neither
-            run_jmod.check_library_proteins(self._store())
+            run_jmod.check_library_proteins(experiment, self._store())
 
     def test_an_unknown_mode_fails(self, monkeypatch):
         from src import run_jmod, config
         from src.utils.errors import JModError
         monkeypatch.setattr(config.args, "protein_groups", "razor")
         with pytest.raises(JModError):
-            run_jmod.check_library_proteins(self._store(UniprotID="P1"))
+            run_jmod.check_library_proteins(make_experiment(protein_groups="razor"), self._store(UniprotID="P1"))
 
     def test_neither_fails(self):
         from src import run_jmod
         from src.utils.errors import JModError
         with pytest.raises(JModError):
-            run_jmod.check_library_proteins(self._store())
+            run_jmod.check_library_proteins(make_experiment(), self._store())
 
 
 class TestDecoyIrt:

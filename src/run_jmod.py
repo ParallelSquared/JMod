@@ -52,6 +52,7 @@ from src.fdr.fdr_protein import protein_fdr
 from src.fdr.score_run import channel_fdr, score_ids
 from src.ms1_quant import add_ms1_quality, quantify_ms1
 from src.utils.gui_utils import load_settings, save_settings
+from src.models.experiment import settle
 from src.models.run_state import RunState
 from src.default_dict import default_dict
 from src.utils.errors import JModError, report_error, mark_run_failed
@@ -89,33 +90,35 @@ def run_experiment(GUI_config_json=None):
     match-between-runs library built from the first pass's IDs.
     """
     config.setup(GUI_config_json)
-    experiment_dir = _start_experiment_log()
-    _write_experiment_config(experiment_dir)
+    experiment = settle(config.args, from_GUI=config.ran_from_GUI)
+    experiment_dir = _start_experiment_log(experiment)
+    _write_experiment_config(experiment_dir, experiment)
     # Files written and read back mid-run go here, on local disk, not in the
     # output folder (see src/utils/temp_dir.py)
-    temp_folder = temp_dir.start(config.args.temp_dir, experiment_dir)
+    temp_folder = temp_dir.start(experiment.temp_dir, experiment_dir)
     try:
-        _run_experiment_files(experiment_dir, temp_folder)
+        experiment = experiment.replace(experiment_dir=experiment_dir, temp_folder=temp_folder,
+                                        bruker_sdk=_prepare_readers(experiment))
+        _run_experiment_files(experiment)
     finally:
         temp_dir.remove(temp_folder)
 
 
-def _run_experiment_files(experiment_dir, temp_folder):
-    """run_experiment after the experiment folder and its temp folder exist."""
-    run_files = config.args.mzml
-
-    bruker_sdk_path = _prepare_readers(run_files)
+def _run_experiment_files(experiment):
+    """run_experiment once the experiment is settled: its folder and temp folder exist."""
+    experiment_dir = experiment.experiment_dir
     set_seeds(constants.RANDOM_SEED)
-    mass_tag, SILAC = resolve_tags()
-    mod_edits = spec_lib.resolve_mod_edits(config.args.add_fixed_mod, config.args.strip_mod,
-                                           config.args.add_variable_mod, config.args.max_variable_mods,
-                                           config.args.define_mod)
-    mbr = _use_mbr(run_files)
+    mass_tag, SILAC = resolve_tags(experiment)
+    mod_edits = spec_lib.resolve_mod_edits(experiment.add_fixed_mod, experiment.strip_mod,
+                                           experiment.add_variable_mod, experiment.max_variable_mods,
+                                           experiment.define_mod)
+    mbr = _use_mbr(experiment)
     # With MBR the first pass is not the final result, so it goes in first_pass/
     first_pass_dir = os.path.join(experiment_dir, "first_pass") if mbr else None
 
     #### Build the library once.
-    spectrumLibrary, mass_tag = build_library(config.args.speclib, os.path.join(temp_folder, "library_mmap"),
+    spectrumLibrary, mass_tag = build_library(experiment, experiment.speclib,
+                                              os.path.join(experiment.temp_folder, "library_mmap"),
                                               mass_tag, SILAC, mod_edits)
     # The global q-value counts targets and decoys like the per-run one, over
     # the whole library
@@ -123,32 +126,33 @@ def _run_experiment_files(experiment_dir, temp_folder):
     if mbr:
         logger.info("")
         logger.info("First pass", extra={"highlight": True})
-    completed_run_folders = search_runs(run_files, spectrumLibrary, mass_tag, SILAC,
-                                        bruker_sdk_path, first_pass_dir or experiment_dir, temp_folder)
+    completed_run_folders = search_runs(experiment, spectrumLibrary, mass_tag, SILAC,
+                                        first_pass_dir or experiment_dir)
     del spectrumLibrary
     gc.collect()
-    combined_ids = _combine(completed_run_folders, first_pass_dir or experiment_dir, target_decoy_ratio)
+    combined_ids = _combine(experiment, completed_run_folders, first_pass_dir or experiment_dir,
+                            target_decoy_ratio)
 
     if mbr:
         if combined_ids is None:
             logger.warning("No run completed the first pass; skipping match between runs")
         else:
-            _match_between_runs(combined_ids, completed_run_folders, run_files, experiment_dir, mass_tag,
-                                SILAC, mod_edits,
-                                bruker_sdk_path, temp_folder)
+            _match_between_runs(experiment, combined_ids, completed_run_folders, mass_tag, SILAC, mod_edits)
 
     logger.info("")
     logger.info(f"Output at {os.path.abspath(experiment_dir)}", extra={"highlight": True})
 
 
-def search_runs(run_files, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, results_parent, temp_folder):
-    """Search, score and quantify every data file against *spectrumLibrary*.
+def search_runs(experiment, spectrumLibrary, mass_tag, SILAC, results_parent):
+    """Search, score and quantify every data file of *experiment* against
+    *spectrumLibrary*.
 
     A run that fails is reported and its folder marked, and the next one
     starts.  The results folders go in *results_parent* (the experiment
-    folder, or first_pass/), their temp files in *temp_folder*.  Returns
-    {run index: results folder} for the runs that completed.
+    folder, or first_pass/).  Returns {run index: results folder} for the
+    runs that completed.
     """
+    run_files = experiment.mzml
     failed_runs = []
     completed_run_folders = {}
     for run_idx, run_file in enumerate(run_files, start=1):
@@ -158,8 +162,7 @@ def search_runs(run_files, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, re
         runState = RunState()
         runState.file_name = run_file
         try:
-            process_run(runState, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, results_parent,
-                        temp_folder)
+            process_run(experiment, runState, spectrumLibrary, mass_tag, SILAC, results_parent)
         except Exception as e:
             report_error(e, f"Run {run_idx} of {len(run_files)} failed ({run_file})")
             mark_run_failed(getattr(runState, "results_folder", None))
@@ -178,28 +181,27 @@ def search_runs(run_files, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, re
     return completed_run_folders
 
 
-def _combine(completed_run_folders, parent_dir, target_decoy_ratio):
+def _combine(experiment, completed_run_folders, parent_dir, target_decoy_ratio):
     """combine_runs over the completed runs, in *parent_dir* (first_pass/, or
     the experiment folder).  Returns the combined table, or None when no run
     completed."""
     if len(completed_run_folders) >= 1:
-        return combine_runs(completed_run_folders, parent_dir, target_decoy_ratio, config.args.fdr,
-                            protein_mode=config.args.protein_groups)
+        return combine_runs(completed_run_folders, parent_dir, target_decoy_ratio, experiment.fdr,
+                            protein_mode=experiment.protein_groups)
     return None
 
 
-def _use_mbr(run_files):
+def _use_mbr(experiment):
     """Whether to match between runs: --mbr, with two or more data files."""
-    if not config.args.mbr:
+    if not experiment.mbr:
         return False
-    if len(run_files) < 2:
+    if len(experiment.mzml) < 2:
         logger.warning("--mbr needs two or more data files; skipping match between runs")
         return False
     return True
 
 
-def _match_between_runs(combined_ids, first_pass_runs, run_files, experiment_dir, mass_tag, SILAC, mod_edits,
-                        bruker_sdk_path, temp_folder):
+def _match_between_runs(experiment, combined_ids, first_pass_runs, mass_tag, SILAC, mod_edits):
     """The final pass: search every file again, against a library of the first
     pass's IDs (*combined_ids*) with their RTs aligned across runs.
 
@@ -209,19 +211,22 @@ def _match_between_runs(combined_ids, first_pass_runs, run_files, experiment_dir
     logger.info("")
     logger.info("Match between runs: building the library from the first pass's IDs",
                 extra={"highlight": True})
-    spectrumLibrary, mass_tag = build_mbr_library(combined_ids, first_pass_runs, experiment_dir, SILAC, mod_edits,
-                                                  os.path.join(temp_folder, "mbr_library_mmap"))
+    spectrumLibrary, mass_tag = build_mbr_library(experiment, combined_ids, first_pass_runs, SILAC, mod_edits,
+                                                  os.path.join(experiment.temp_folder, "mbr_library_mmap"))
     target_decoy_ratio = spectrumLibrary.target_decoy_ratio
 
-    # The library's RTs are now empirical: RT prediction has nothing to add
+    # The library's RTs are now empirical: RT prediction has nothing to add.
+    # The final pass is its own Experiment; config.args too until the modules
+    # that still read it from there (rt_alignment) take it as a value
+    experiment_mbr = experiment.replace(use_emp_rt=True)
     config.args.use_emp_rt = True
     logger.info("")
     logger.info("Final pass, against the MBR library (use_emp_rt set)", extra={"highlight": True})
-    completed_run_folders = search_runs(run_files, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path,
-                                        experiment_dir, temp_folder)
+    completed_run_folders = search_runs(experiment_mbr, spectrumLibrary, mass_tag, SILAC,
+                                        experiment.experiment_dir)
     del spectrumLibrary
     gc.collect()
-    _combine(completed_run_folders, experiment_dir, target_decoy_ratio)
+    _combine(experiment_mbr, completed_run_folders, experiment.experiment_dir, target_decoy_ratio)
 
 
 def run_make_library(experiment_dir):
@@ -242,27 +247,28 @@ def run_make_library(experiment_dir):
     run_folders = _completed_run_folders(experiment_dir)
     config.args.config_json = _experiment_settings_json(experiment_dir, run_folders)
     config.setup()
+    experiment = settle(config.args, experiment_dir)
     # The library is only read after the runs are combined and aligned: check
     # it is there before any of that
-    if not os.path.isfile(config.args.speclib):
-        raise JModError(f"Spectral library not found: {config.args.speclib} (resolved to "
-                        f"{os.path.abspath(config.args.speclib)}), from {config.args.config_json}. "
+    if not os.path.isfile(experiment.speclib):
+        raise JModError(f"Spectral library not found: {experiment.speclib} (resolved to "
+                        f"{os.path.abspath(experiment.speclib)}), from {experiment.config_json}. "
                         f"If it has moved, pass its current path with -l")
 
     set_log_filepath(datestamped(os.path.join(experiment_dir, "JMod_log.log")))
     logger.info(f"Match between runs for {os.path.abspath(experiment_dir)}")
-    logger.info(f"Settings from {config.args.config_json}")
+    logger.info(f"Settings from {experiment.config_json}")
     for warning in config.config_warnings:
         logger.warning(warning)
-    logger.info(f"Library: {config.args.speclib}")
+    logger.info(f"Library: {experiment.speclib}")
     logger.info(f"{len(run_folders)} completed run(s)")
 
-    mass_tag, SILAC = resolve_tags()
-    mod_edits = spec_lib.resolve_mod_edits(config.args.add_fixed_mod, config.args.strip_mod,
-                                           config.args.add_variable_mod, config.args.max_variable_mods,
-                                           config.args.define_mod)
-    combined_ids = _experiment_ids(experiment_dir, run_folders)
-    mbr_lib_path = write_mbr_library(combined_ids, run_folders, experiment_dir, mass_tag, SILAC, mod_edits)
+    mass_tag, SILAC = resolve_tags(experiment)
+    mod_edits = spec_lib.resolve_mod_edits(experiment.add_fixed_mod, experiment.strip_mod,
+                                           experiment.add_variable_mod, experiment.max_variable_mods,
+                                           experiment.define_mod)
+    combined_ids = _experiment_ids(experiment, run_folders)
+    mbr_lib_path = write_mbr_library(experiment, combined_ids, run_folders, mass_tag, SILAC, mod_edits)
     logger.info("")
     logger.info(f"Search with it: -l {os.path.abspath(mbr_lib_path)} --use_emp_rt")
 
@@ -272,10 +278,11 @@ def run_inspect_library(lib_file):
     --strip_mod / --add_fixed_mod / --add_variable_mod given would do to them,
     and what would stop JMod loading it with the --tag given.  Reads the
     library only; no folder or log file is made."""
-    mass_tag, _ = resolve_tags()
-    edits = spec_lib.parse_mod_edits(config.args.add_fixed_mod, config.args.strip_mod,
-                                     config.args.add_variable_mod, config.args.max_variable_mods,
-                                     config.args.define_mod)
+    experiment = settle(config.args)
+    mass_tag, _ = resolve_tags(experiment)
+    edits = spec_lib.parse_mod_edits(experiment.add_fixed_mod, experiment.strip_mod,
+                                     experiment.add_variable_mod, experiment.max_variable_mods,
+                                     experiment.define_mod)
     for line in spec_lib.format_library_report(spec_lib.inspect_library(lib_file, mass_tag, edits)):
         logger.info(line)
 
@@ -296,8 +303,9 @@ def run_combine_results(experiment_dir):
     set_log_filepath(datestamped(os.path.join(experiment_dir, "JMod_log.log")))
     logger.info(f"Combining the results of {os.path.abspath(experiment_dir)}", extra={"highlight": True})
     logger.info(f"{len(run_folders)} completed run(s)")
-    combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders), config.args.fdr,
-                 protein_mode=config.args.protein_groups)
+    experiment = settle(config.args, experiment_dir)
+    combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders), experiment.fdr,
+                 protein_mode=experiment.protein_groups)
     logger.info("")
     logger.info(f"Output at {os.path.abspath(experiment_dir)}", extra={"highlight": True})
 
@@ -368,16 +376,16 @@ def _run_file(results_folder, name):
     return None
 
 
-def _experiment_ids(experiment_dir, run_folders):
+def _experiment_ids(experiment, run_folders):
     """The experiment's combined IDs: its combined_filtered_IDs.parquet, or, when
     it has none, combine_runs over its runs, which writes it."""
-    combined_path = os.path.join(experiment_dir, "combined_filtered_IDs.parquet")
+    combined_path = os.path.join(experiment.experiment_dir, "combined_filtered_IDs.parquet")
     if os.path.isfile(combined_path):
         logger.info(f"IDs from {os.path.abspath(combined_path)}")
         return pl.read_parquet(combined_path)
     logger.info("No combined IDs yet: combining the runs first")
-    return combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders),
-                        config.args.fdr, protein_mode=config.args.protein_groups)
+    return combine_runs(run_folders, experiment.experiment_dir, _library_target_decoy_ratio(run_folders),
+                        experiment.fdr, protein_mode=experiment.protein_groups)
 
 
 def _library_target_decoy_ratio(run_folders):
@@ -418,7 +426,7 @@ def _library_target_decoy_ratio(run_folders):
                     "q-value needs to combine the runs")
 
 
-def _prepare_readers(run_files):
+def _prepare_readers(experiment):
     """Load the vendor libraries the data files need, once for the experiment.
 
     Thermo's RawFileReader when any file is a .raw.  For any .d, the Bruker SDK
@@ -433,12 +441,13 @@ def _prepare_readers(run_files):
     # validates before saving.  Add a resolve_rawfilereader_setting like it, with
     # the same "required" error.  The one real difference stays: Thermo's .NET
     # DLLs load into this process, while Bruker's library runs in a subprocess
-    # per .d, so its path is returned and passed down to each run.
+    # per .d, so its path is returned, to be kept in the Experiment (bruker_sdk).
+    run_files = experiment.mzml
     if any(f.lower().endswith(".raw") for f in run_files):
         settings = load_settings()
 
-        if config.args.rawfilereader_path is not None:
-            reader_path = config.args.rawfilereader_path
+        if experiment.rawfilereader_path is not None:
+            reader_path = experiment.rawfilereader_path
             settings["rawfilereader_path"] = reader_path
             save_settings(settings)
         else:
@@ -447,7 +456,7 @@ def _prepare_readers(run_files):
         file_reader.load_rawfilereader(reader_path)
 
     if any(f.rstrip("/").lower().endswith(".d") for f in run_files):
-        sdk_path = bruker_d.resolve_bruker_setting(config.args.bruker_sdk_path)
+        sdk_path = bruker_d.resolve_bruker_setting(experiment.bruker_sdk_path)
         # .d data is always read raw with Bruker's calibration, so the SDK is
         # required (on macOS its Windows library runs under Wine).
         if sdk_path is None:
@@ -477,7 +486,7 @@ def experiment_folder(wanted):
     return (inside if _is_empty_or_missing(inside) else datestamped(inside)), f"{wanted} already holds other files"
 
 
-def _start_experiment_log():
+def _start_experiment_log(experiment):
     """Create the experiment folder, open the log there, and record the configuration.
 
     Everything the experiment makes goes in one folder: the log, the
@@ -487,10 +496,10 @@ def _start_experiment_log():
     the output folder (-o, or the GUI's), or the first data file's folder when
     there is none: see experiment_folder.  Returns it.
     """
-    if config.args.output_folder is not None:
-        wanted = config.args.output_folder
+    if experiment.output_folder is not None:
+        wanted = experiment.output_folder
     else:
-        wanted = os.path.dirname(config.args.mzml[0].replace("\\","/")) or "."
+        wanted = os.path.dirname(experiment.mzml[0].replace("\\","/")) or "."
     experiment_dir, why = experiment_folder(os.path.abspath(wanted))
     os.makedirs(experiment_dir, exist_ok=True)
 
@@ -501,10 +510,10 @@ def _start_experiment_log():
     if why:
         logger.info(f"{why}: this experiment writing to {experiment_dir}")
 
-    if config.ran_from_GUI:
+    if experiment.from_GUI:
         logger.info(f"Loaded configuration from GUI")
-    elif config.args.config_json:
-        logger.info(f"Loaded configuration from {config.args.config_json}")
+    elif experiment.config_json:
+        logger.info(f"Loaded configuration from {experiment.config_json}")
         overrides = {k: v for k, v in config.cli_args.items() if k != "config_json"}
         if overrides:
             logger.info(f"Command-line options overriding the config JSON: {overrides}")
@@ -513,11 +522,11 @@ def _start_experiment_log():
 
     # Log the configuration that will be used
     logger.info("Using configuration:")
-    logger.debug(config.args)
+    logger.debug(experiment.options())
     logger.info("")
-    if config.args.mzml_folder:
-        logger.info(f"Data files found in {config.args.mzml_folder}")
-    logger.info(f"{len(config.args.mzml)} file(s) to run")
+    if experiment.mzml_folder:
+        logger.info(f"Data files found in {experiment.mzml_folder}")
+    logger.info(f"{len(experiment.mzml)} file(s) to run")
     logger.info(f"Log writing to {os.path.abspath(logfile_path)}")
     return experiment_dir
 
@@ -588,7 +597,7 @@ def _log_jmod_version(experiment_dir):
     logger.info(f"Their diff from commit {commit.strip()[:7]} written to {os.path.abspath(diff_path)}")
 
 
-def _write_experiment_config(experiment_dir):
+def _write_experiment_config(experiment_dir, experiment):
     """Record the experiment's configuration, with every data file, next to its log.
     Datestamped if the name is taken, so an earlier experiment's record is kept.
 
@@ -597,7 +606,7 @@ def _write_experiment_config(experiment_dir):
     """
     json_path = datestamped(os.path.join(experiment_dir, "JMod_config.json"))
     with open(json_path, "w") as f:
-        json.dump(_config_record(), f, indent=4)
+        json.dump(_config_record(experiment.options()), f, indent=4)
     logger.info(f"Configuration written to {os.path.abspath(json_path)}")
 
 
@@ -606,11 +615,11 @@ _PATH_OPTIONS = ("mzml", "speclib", "output_folder", "temp_dir", "rawfilereader_
                  "config_json")
 
 
-def _config_record(**changes):
-    """config.args with *changes* and no --mzml_folder, for a config JSON: its
-    paths absolute (against the working directory, as the run used them) and
-    with forward slashes, so the JSON reruns from anywhere."""
-    record = dict(vars(config.args), mzml_folder=None, **changes)
+def _config_record(options, **changes):
+    """*options* (Experiment.options) with *changes* and no --mzml_folder, for a
+    config JSON: its paths absolute (against the working directory, as the run
+    used them) and with forward slashes, so the JSON reruns from anywhere."""
+    record = dict(options, mzml_folder=None, **changes)
     absolute = lambda path: os.path.abspath(path).replace("\\", "/")
     for key in _PATH_OPTIONS:
         if isinstance(record.get(key), list):
@@ -620,9 +629,8 @@ def _config_record(**changes):
     return record
 
 
-def process_run(runState, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, results_parent,
-                temp_folder):
-    """Search, score and quantify one data file against the shared library.
+def process_run(experiment, runState, spectrumLibrary, mass_tag, SILAC, results_parent):
+    """Search, score and quantify one data file of *experiment* against the shared library.
 
     Everything made here belongs to this run and is released when it returns:
     the spectra, the run's calibration (RunState, rt_mz, the window mask) and,
@@ -630,7 +638,7 @@ def process_run(runState, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, res
     only read.  *runState* arrives holding the run's file_name; the results
     folder and the fitted values are added to it here.  The results folder
     goes in *results_parent* (see _create_results_folder).  The run's temp
-    files go in a folder of its own in *temp_folder*, deleted when the run
+    files go in a folder of its own in the experiment's temp folder, deleted when the run
     ends, finished or failed.  Then too its figures are put on its report page,
     <results folder>/search_qc_report.pdf (run_report.write_run_report).
     """
@@ -642,13 +650,12 @@ def process_run(runState, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, res
         raise JModError(f"Data file not found: {runState.file_name}")
 
     runState.results_folder = _create_results_folder(mzml_file, results_parent)
-    _write_run_config(runState)
+    _write_run_config(experiment, runState)
     logger.info(f"Results will be saved to {os.path.abspath(runState.results_folder)}")
-    run_temp_folder = temp_dir.run_folder(temp_folder, runState.results_folder)
+    run_temp_folder = temp_dir.run_folder(experiment.temp_folder, runState.results_folder)
     finished = False
     try:
-        _search_run(runState, mzml_file, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path,
-                    run_temp_folder)
+        _search_run(experiment, runState, mzml_file, spectrumLibrary, mass_tag, SILAC, run_temp_folder)
         finished = True
     finally:
         temp_dir.remove(run_temp_folder)
@@ -656,40 +663,39 @@ def process_run(runState, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path, res
         run_report.write_run_report(runState, finished=finished)
 
 
-def _search_run(runState, mzml_file, spectrumLibrary, mass_tag, SILAC, bruker_sdk_path,
-                run_temp_folder):
+def _search_run(experiment, runState, mzml_file, spectrumLibrary, mass_tag, SILAC, run_temp_folder):
     """process_run once the results folder and the run's temp folder exist."""
-    DIAspectra = _load_spectra(mzml_file, bruker_sdk_path)
+    DIAspectra = _load_spectra(mzml_file, experiment.bruker_sdk)
 
     funcs, target_iRT, rt_models_data, im_cal, elution_fwhm, vote_sigma = first_search(
-        DIAspectra, spectrumLibrary, mass_tag, SILAC, runState.results_folder, runState)
+        experiment, DIAspectra, spectrumLibrary, mass_tag, SILAC, runState.results_folder, runState)
 
     # On timeplex this is a per-channel copy of the library; otherwise it is the
     # shared library itself - unchanged (calibration is in rt_mz, there is also in_window mask).
     # The shared library stays untouched for the next run.
     searchLibrary, rt_mz, in_window = calibrate_library(
-        spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal,
+        experiment, spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal,
         DIAspectra.ms2scans, runState)
     del funcs, target_iRT, rt_models_data, im_cal
 
-    decoylib_search_path = main_search(DIAspectra, searchLibrary, rt_mz, in_window,
+    decoylib_search_path = main_search(experiment, DIAspectra, searchLibrary, rt_mz, in_window,
                                        runState.results_folder, run_temp_folder, runState)
     del rt_mz, in_window
     gc.collect()
 
-    score_and_report(decoylib_search_path, DIAspectra, searchLibrary,
+    score_and_report(experiment, decoylib_search_path, DIAspectra, searchLibrary,
                      mass_tag, SILAC, elution_fwhm, vote_sigma, runState)
     del searchLibrary, DIAspectra
     gc.collect()
 
 
-def _load_features(mzml_file):
+def _load_features(experiment, mzml_file):
     """Dinosaur/biosaur2 MS1 features for the timeplex first search.
 
     Reads <file>.features.tsv next to the data file, running biosaur2 to make it
     when it is missing.  Returns None when --use_features is off.
     """
-    if not config.args.use_features:
+    if not experiment.use_features:
         logger.info("Not using features")
         return None
     spec_file_name = mzml_file.split("/")[-1].rsplit(".",1)[0]
@@ -740,12 +746,12 @@ def _create_results_folder(mzml_file, results_parent):
     return results_folder_path
 
 
-def _write_run_config(runState):
+def _write_run_config(experiment, runState):
     # This run's record of the configuration, naming only its own data file
     # (and no --mzml_folder, whose files mzml already lists)
     json_path = os.path.join(runState.results_folder, RUN_CONFIG)
     with open(json_path, "w") as f:
-        json.dump(_config_record(mzml=runState.file_name), f, indent=4)
+        json.dump(_config_record(experiment.options(), mzml=runState.file_name), f, indent=4)
 
 
 def _load_spectra(mzml_file, bruker_sdk_path):
@@ -753,23 +759,23 @@ def _load_spectra(mzml_file, bruker_sdk_path):
     return file_reader.loadSpectra(mzml_file, bruker_sdk_path=bruker_sdk_path)
 
 
-def resolve_tags():
-    """Look up the mass tag and SILAC label named in the configuration.
+def resolve_tags(experiment):
+    """Look up the mass tag and SILAC label named in the experiment's options.
 
     Returns (mass_tag, SILAC); each is None when not in use.  Also sets
     config.tag / config.SILAC, which other modules read.  Raises when a name is
     given that is not an available tag.
     """
     ## TODO Running SILAC + a Tag without an untagged library is probably not currently functional
-    if config.args.SILAC:
+    if experiment.SILAC:
         # Find the tag object based on the tag name
-        if config.args.SILAC in available_tags:
-            config.SILAC = available_tags[config.args.SILAC]
+        if experiment.SILAC in available_tags:
+            config.SILAC = available_tags[experiment.SILAC]
             logger.info(f"Using SILAC: {config.SILAC.name} - {config.SILAC.n_channels} channels")
             SILAC = config.SILAC
         else:
-            if config.args.SILAC != "None":
-                raise JModError(f"SILAC '{config.args.SILAC}' not found in available tags: "
+            if experiment.SILAC != "None":
+                raise JModError(f"SILAC '{experiment.SILAC}' not found in available tags: "
                                 f"{list(available_tags.keys())}")
             SILAC = None
             config.SILAC = None
@@ -777,14 +783,14 @@ def resolve_tags():
         SILAC = None
         config.SILAC = None
 
-    mass_tag = config.tag = set_config_tag(available_tags, config.args.tag, config.args.channels)
+    mass_tag = config.tag = set_config_tag(available_tags, experiment.tag, experiment.channels)
     if mass_tag:
         logger.info(f"Using tag: {mass_tag.name} - channels {', '.join(mass_tag.channel_names)}")
 
     return mass_tag, SILAC
 
 
-def build_library(lib_file, memmap_dir, mass_tag, SILAC, mod_edits):
+def build_library(experiment, lib_file, memmap_dir, mass_tag, SILAC, mod_edits):
     """Load the spectral library and build the target + decoy search library:
     load_library, then prepare_library.
 
@@ -794,11 +800,12 @@ def build_library(lib_file, memmap_dir, mass_tag, SILAC, mod_edits):
     tag, and before prepare_library tags every entry with it.
     """
     targets, library_tag_bool, source_channel = load_library(lib_file, mass_tag, mod_edits)
-    mass_tag = config.tag = resolve_decoy_channel(mass_tag, config.args.decoy_channel)
-    return prepare_library(targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel), mass_tag
+    mass_tag = config.tag = resolve_decoy_channel(mass_tag, experiment.decoy_channel)
+    return (prepare_library(experiment, targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel),
+            mass_tag)
 
 
-def build_mbr_library(combined_ids, first_pass_runs, experiment_dir, SILAC, mod_edits, memmap_dir):
+def build_mbr_library(experiment, combined_ids, first_pass_runs, SILAC, mod_edits, memmap_dir):
     """The match-between-runs search library, from the first pass's IDs.
 
     The input library's entries for the precursors the first pass identified,
@@ -813,13 +820,14 @@ def build_mbr_library(combined_ids, first_pass_runs, experiment_dir, SILAC, mod_
     decoy channel is then made again, on the fresh tag, before the entries are
     tagged.
     """
-    mass_tag = set_config_tag(available_tags, config.args.tag, config.args.channels)
-    mbr_lib_path = write_mbr_library(combined_ids, first_pass_runs, experiment_dir, mass_tag, SILAC, mod_edits)
+    mass_tag = set_config_tag(available_tags, experiment.tag, experiment.channels)
+    mbr_lib_path = write_mbr_library(experiment, combined_ids, first_pass_runs, mass_tag, SILAC, mod_edits)
     # The second pass searches the library as written, its first-pass decoys
     # kept; its modifications are already the edited ones
     targets, library_tag_bool, source_channel = load_library(mbr_lib_path, mass_tag, None, keep_decoys=True)
-    mass_tag = config.tag = resolve_decoy_channel(mass_tag, config.args.decoy_channel)
-    return prepare_library(targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel), mass_tag
+    mass_tag = config.tag = resolve_decoy_channel(mass_tag, experiment.decoy_channel)
+    return (prepare_library(experiment, targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel),
+            mass_tag)
 
 
 # The match-between-runs library, and with --output_level 3 its plots, in the experiment folder
@@ -827,22 +835,22 @@ MBR_LIBRARY = "mbr_library.parquet"
 MBR_PLOTS = "mbr.pdf"
 
 
-def write_mbr_library(combined_ids, first_pass_runs, experiment_dir, mass_tag, SILAC, mod_edits):
-    """Write the match-between-runs library to <experiment_dir>/MBR_LIBRARY
+def write_mbr_library(experiment, combined_ids, first_pass_runs, mass_tag, SILAC, mod_edits):
+    """Write the match-between-runs library to <experiment folder>/MBR_LIBRARY
     (datestamped if one is there already) and return its path: the input library's
     entries for the precursors in *combined_ids*, and the decoys the first
     pass's runs (*first_pass_runs*, {run index: results folder}) identified
     as well (marked in its Decoy column), each with its RT aligned across
     runs (mbr_library_rts).  Searched, it gets decoys only for the targets
     whose decoy is not among them (prepare_library).  With --output_level 3 the
-    alignment's plots go in <experiment_dir>/MBR_PLOTS (_mbr_library_rts).
+    alignment's plots go in <experiment folder>/MBR_PLOTS (_mbr_library_rts).
     """
-    library_rts = _mbr_library_rts(combined_ids, first_pass_decoy_ids(first_pass_runs, config.args.fdr),
-                                   experiment_dir)
-    targets, library_tag_bool, source_channel = load_library(config.args.speclib, mass_tag, mod_edits)
+    experiment_dir = experiment.experiment_dir
+    library_rts = _mbr_library_rts(experiment, combined_ids, first_pass_decoy_ids(first_pass_runs, experiment.fdr))
+    targets, library_tag_bool, source_channel = load_library(experiment.speclib, mass_tag, mod_edits)
     untag_prec = library_untag_prec(targets, mass_tag, SILAC)
     library = mbr_targets(targets, library_rts.filter(~pl.col("is_decoy")), mass_tag, SILAC, untag_prec)
-    made = mbr_decoys(targets, library_rts.filter(pl.col("is_decoy")), mass_tag, SILAC, config.args.decoy,
+    made = mbr_decoys(targets, library_rts.filter(pl.col("is_decoy")), mass_tag, SILAC, experiment.decoy,
                       *_decoy_tag_args(mass_tag, library_tag_bool), untag_prec=untag_prec)
     del targets
     if made is not None:
@@ -854,17 +862,17 @@ def write_mbr_library(combined_ids, first_pass_runs, experiment_dir, mass_tag, S
     return mbr_lib_path
 
 
-def _mbr_library_rts(combined_ids, decoy_ids, experiment_dir):
+def _mbr_library_rts(experiment, combined_ids, decoy_ids):
     """mbr_library_rts at the run's FDR.  With --output_level 3 its plots are pages of
-    <experiment_dir>/MBR_PLOTS (datestamped if one is there already); without,
+    <experiment folder>/MBR_PLOTS (datestamped if one is there already); without,
     they are not drawn."""
     if not config.debug():
-        return mbr_library_rts(combined_ids, config.args.fdr, decoy_ids=decoy_ids)
-    out = datestamped(os.path.join(experiment_dir, MBR_PLOTS))
+        return mbr_library_rts(combined_ids, experiment.fdr, decoy_ids=decoy_ids)
+    out = datestamped(os.path.join(experiment.experiment_dir, MBR_PLOTS))
     part = out + ".part"
     try:
         with run_report.pdf_pages()(part) as pdf:
-            library_rts = mbr_library_rts(combined_ids, config.args.fdr, pdf, decoy_ids=decoy_ids)
+            library_rts = mbr_library_rts(combined_ids, experiment.fdr, pdf, decoy_ids=decoy_ids)
         os.replace(part, out)
     finally:
         if os.path.exists(part):
@@ -913,7 +921,7 @@ def load_library(lib_file, mass_tag, mod_edits, keep_decoys=False):
     return spectrumLibrary, library_tag_bool, source_channel
 
 
-def check_library_proteins(spectrumLibrary):
+def check_library_proteins(experiment, spectrumLibrary):
     """Protein inference needs each entry's proteins: the library's
     Protein.Ids, or else its protein groups, with a warning
     (spectral_fitting.protein_column).  With --protein_groups library, its
@@ -921,11 +929,11 @@ def check_library_proteins(spectrumLibrary):
     Raises when it has neither, or on an unknown --protein_groups."""
     # TODO: remove once config validates every option against default_dict's
     # 'values' (the TODO in config.py), which covers this
-    value, allowed = config.args.protein_groups, default_dict["protein_groups"]["values"]
+    value, allowed = experiment.protein_groups, default_dict["protein_groups"]["values"]
     if value is not None and value not in allowed:
         raise JModError(f"--protein_groups {value}: must be one of {', '.join(allowed)}")
     proteins = protein_column(spectrumLibrary)
-    if config.args.protein_groups == "library":
+    if experiment.protein_groups == "library":
         if proteins is None:
             raise JModError("The library has no protein groups or Protein.Ids: --protein_groups library "
                             "takes them from the library")
@@ -949,7 +957,7 @@ def _decoy_tag_args(mass_tag, library_tag_bool):
     return None, tag_site_residues(mass_tag)
 
 
-def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel):
+def prepare_library(experiment, spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel):
     """Build the frozen target + decoy search library from load_library's targets.
 
     Adds decoys, tags every entry with *mass_tag* and *SILAC* (from
@@ -959,7 +967,7 @@ def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bo
     calibrate_library's return values.  Large non-iso libraries are
     memory-mapped in *memmap_dir*, in the local temp folder.
     """
-    check_library_proteins(spectrumLibrary)
+    check_library_proteins(experiment, spectrumLibrary)
 
     ######################################################
     #### Generate decoys (before tagging/isotopes so they apply to both)
@@ -973,7 +981,7 @@ def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bo
     # mbr_decoys keeps tag_sites to invert untag_prec.  Check: the expanded
     # decoys identical both ways, and the cost of the extra tagging pass
     lib_gen_tag, tag_sites = _decoy_tag_args(mass_tag, library_tag_bool)
-    spectrumLibrary = spec_lib.create_decoy_lib(spectrumLibrary, rules=config.args.decoy, tag=lib_gen_tag,
+    spectrumLibrary = spec_lib.create_decoy_lib(spectrumLibrary, rules=experiment.decoy, tag=lib_gen_tag,
                                                 tag_sites=tag_sites)
     logger.info(f"Combined library: {spectrumLibrary.n_targets} targets, "
                 f"{spectrumLibrary.n_decoys} decoys")
@@ -996,15 +1004,15 @@ def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bo
     # above 100M fragments); iso_library_multi rebuilds them in RAM, so the same
     # library behaves differently depending on --iso, which makes problems hard
     # to reproduce.  Either memory-map after iso_library_multi too, or not at all.
-    if config.args.iso:
+    if experiment.iso:
         # iso_library_multi rebuilds spectra from frags and discards the
         # sort permutation -- it is the finalizer on iso runs.  The frags stay
         # monoisotopic, and first_search reads them back through
         # monoisotopic_targets()
         spectrumLibrary = iso_f.iso_library_multi(spectrumLibrary,
                                                   tag=mass_tag,
-                                                  n_iso=config.args.num_iso,
-                                                  n_workers=config.args.threads)
+                                                  n_iso=experiment.num_iso,
+                                                  n_workers=experiment.threads)
     else:
         # Large libraries: back the six big fragment/spectrum arrays with
         # read-only memory maps so cold pages evict to SSD instead of
@@ -1018,7 +1026,7 @@ def prepare_library(spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bo
     return spectrumLibrary
 
 
-def first_search(DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder_path, runState):
+def first_search(experiment, DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder_path, runState):
     """Fit this run's calibration.
 
     Searches the monoisotopic target spectra to fit the RT, precursor m/z and
@@ -1039,11 +1047,11 @@ def first_search(DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder_pa
 
     target_view = spectrumLibrary.monoisotopic_targets()
 
-    if config.args.timeplex:
+    if experiment.timeplex:
         # Only the timeplex first search uses MS1 features: it starts from them
-        dino_features = _load_features(runState.file_name.replace("\\","/"))
-        funcs, updated_targets, elution_fwhm = MZRTfit_timeplex(DIAspectra, target_view, dino_features, (config.args.ppm * 1e-6), results_folder=results_folder_path,
-                                        ms2=config.args.ms2_align, runState=runState)
+        dino_features = _load_features(experiment, runState.file_name.replace("\\","/"))
+        funcs, updated_targets, elution_fwhm = MZRTfit_timeplex(DIAspectra, target_view, dino_features, (experiment.ppm * 1e-6), results_folder=results_folder_path,
+                                        ms2=experiment.ms2_align, runState=runState)
         del dino_features
         # Timeplex path doesn't compute elution SD yet — use the historical default.
         vote_sigma = 1.0
@@ -1053,10 +1061,10 @@ def first_search(DIAspectra, spectrumLibrary, mass_tag, SILAC, results_folder_pa
     else:
         # MZRTfit takes MS1 features but no longer uses them
         funcs, updated_targets, rt_models_data, elution_fwhm, vote_sigma, im_cal = MZRTfit(
-            DIAspectra, target_view, None, (config.args.ppm * 1e-6),
+            DIAspectra, target_view, None, (experiment.ppm * 1e-6),
             results_folder=results_folder_path,
-            ms2=config.args.ms2_align, mass_tag=mass_tag, SILAC=SILAC,
-            return_rt_models=config.args.predict_decoys, runState=runState,
+            ms2=experiment.ms2_align, mass_tag=mass_tag, SILAC=SILAC,
+            return_rt_models=experiment.predict_decoys, runState=runState,
         )
 
     del target_view
@@ -1102,7 +1110,7 @@ def decoy_iRT(library_iRT, target_iRT, parent_idx, n_targets):
     return iRT
 
 
-def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal, ms2scans, runState):
+def calibrate_library(experiment, spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal, ms2scans, runState):
     """Map the frozen library into this run's coordinates.
 
     Every per-run change to what the search sees of the library happens here,
@@ -1126,7 +1134,7 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal
 
     iRT = decoy_iRT(spectrumLibrary.iRT, target_iRT, spectrumLibrary.parent_idx, n_targets)
 
-    if config.args.timeplex:
+    if experiment.timeplex:
         rt_spls,mz_func = funcs[:2]
 
         plex_lib = {}
@@ -1150,14 +1158,14 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal
         # modified sequences: targets above are scored on mod_seq, and scoring
         # decoys on the stripped sequence instead would shift them as a group
         # and bias the FDR estimate.
-        if config.args.predict_decoys and rt_models_data is not None:
+        if experiment.predict_decoys and rt_models_data is not None:
             decoy_seqs = [spectrumLibrary.mod_seq[i] for i in range(n_targets, n_entries)]
             logger.info(f"Predicting RTs for {len(decoy_seqs)} decoy sequences")
             predicted_rts = rt_models_data.predict_seqs(decoy_seqs)
             if predicted_rts is not None:
                 iRT[n_targets:n_targets + len(predicted_rts)] = predicted_rts
             del rt_models_data
-        elif config.args.predict_decoys:
+        elif experiment.predict_decoys:
             logger.warning("Decoy RT prediction requested but no RT models available (using empirical RT?)")
 
         rt_spl,mz_func = funcs[:2]
@@ -1183,7 +1191,7 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal
     # # returns a fresh np.stack, so the assignment below writes into a temporary
     # # copy and changes nothing, and on iso runs the expanded spectra come from
     # # frags, which it never touches.
-    if config.args.ms2_align:
+    if experiment.ms2_align:
         logger.warning("MS2 Align in not currently supported. --ms2_align ignored")
         # ms2_func = funcs[2]
         # for key in list(search_library):
@@ -1226,7 +1234,7 @@ def calibrate_library(spectrumLibrary, funcs, target_iRT, rt_models_data, im_cal
     return search_library, rt_mz, in_window
 
 
-def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_path, batch_folder,
+def main_search(experiment, DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_path, batch_folder,
                 runState):
     """Fit every MS2 spectrum against the calibrated library.
 
@@ -1243,15 +1251,15 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     # library array does; otherwise fit_to_lib2 names each row from the
     # library's mod_seq and prec_z (137M key tuples were ~13 GB on a full
     # entrapment library)
-    all_keys = list(spectrumLibrary) if config.args.timeplex else None
+    all_keys = list(spectrumLibrary) if experiment.timeplex else None
 
     # Build fragment index (single unified index for targets + decoys)
-    if not config.args.timeplex:
+    if not experiment.timeplex:
         from src.fragment_index import FragmentIndex
         logger.info("Building fragment ion index")
         # Entries outside this run's isolation windows are left out
         frag_index = FragmentIndex.build(spectrumLibrary, rt_mz, runState.opt_ms2_tol * 1e6, include=in_window,
-                                         n_threads=max(1, int(config.args.threads)))
+                                         n_threads=max(1, int(experiment.threads)))
         logger.info("Fragment index built")
     else:
         frag_index = None
@@ -1282,7 +1290,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     # Measured on the 9plex speed-test file: 4 threads is fastest (2.34x one
     # thread), 5 the same, more is slower -- the solver's own scaling, not
     # Python, is the limit now.  With 3 it was 2.06x.
-    n_threads = max(1, int(config.args.threads))
+    n_threads = max(1, int(experiment.threads))
     logger.info(f"Using {n_threads} threads for main search")
 
     # Precompute MS1 RT array once (shared across all threads, read-only)
@@ -1305,7 +1313,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     else:
         _im_bin_ms1 = None
 
-    _pl_schema = get_parquet_schema(timeplex=config.args.timeplex)
+    _pl_schema = get_parquet_schema(timeplex=experiment.timeplex)
     _pa_schema = pl.DataFrame(schema=_pl_schema).to_arrow().schema
     # Results buffered before each write, and so the rows of each Parquet row
     # group (one write_table call is one row group).  Apex selection reads these
@@ -1321,7 +1329,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     # The IM candidate gate is on whenever the data has ion mobility: MZRTfit
     # either calibrated IM prediction or stopped the run.  Timeplex has no IM
     # calibration yet, so it has no gate.
-    if DIAspectra.has_ion_mobility and not config.args.timeplex:
+    if DIAspectra.has_ion_mobility and not experiment.timeplex:
         if not np.isfinite(rt_mz[:, 2]).any():
             raise JModError("Ion mobility data, but no library entry has a predicted IM")
         _im_accuracy = runState.opt_im_accuracy
@@ -1404,7 +1412,7 @@ def main_search(DIAspectra, spectrumLibrary, rt_mz, in_window, results_folder_pa
     return batch_paths
 
 
-def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
+def score_and_report(experiment, decoylib_search_path, DIAspectra, spectrumLibrary,
                      mass_tag, SILAC, elution_fwhm, vote_sigma, runState):
     """Select apex scans, score and FDR-filter, quantify, and write the reports.
 
@@ -1420,7 +1428,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
     logger.info("")
     logger.info("Selecting apex scans and scoring")
     results_folder = runState.results_folder
-    timeplex = config.args.timeplex
+    timeplex = experiment.timeplex
     rt_tol, im_tol, ratio = runState.opt_rt_tol, runState.opt_im_precision, runState.target_decoy_ratio
     rt_sigma, im_scale = apex_prior_scales(rt_tol, elution_fwhm, getattr(runState, "opt_im_accuracy", None))
     # TODO: pandas PerformanceWarning "DataFrame is highly fragmented" on real
@@ -1441,7 +1449,7 @@ def score_and_report(decoylib_search_path, DIAspectra, spectrumLibrary,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
     del channel_ids
-    ids = protein_fdr(ids, config.args.fdr, mode=config.args.protein_groups, target_decoy_ratio=ratio)
+    ids = protein_fdr(ids, experiment.fdr, mode=experiment.protein_groups, target_decoy_ratio=ratio)
     ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
     write_id_plots(ids, results_folder)
