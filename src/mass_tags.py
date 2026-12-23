@@ -18,7 +18,6 @@ from src.utils.chem import mass
 import tqdm
 import os
 from src.utils.errors import JModError
-import src.config as config
 import numpy as np
 import copy
 import json
@@ -404,5 +403,3 @@ def resolve_decoy_channel(mass_tag, setting):
                 f"{decoy_mass:.5f} (delta {decoy_mass - mass_tag.mass:+.5f})")
     return mass_tag
 
-
-config.tag = set_config_tag(available_tags, config.args.tag, config.args.channels)

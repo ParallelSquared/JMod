@@ -5,15 +5,19 @@ import pytest
 import src.config as config
 from src.default_dict import default_dict
 from src.models.experiment import Experiment, settle
+from src.utils.errors import JModError
 
 
 def make_experiment(**changes):
     """An Experiment of the default options (config.parser's) with *changes*:
     options by name, or what the experiment adds to them (experiment_dir,
-    temp_folder, bruker_sdk, from_GUI)."""
+    temp_folder, bruker_sdk, from_GUI, mass_tag, mass_tag_without_decoy,
+    silac_label).  The labels are given as such; the options naming them
+    stay the defaults."""
     options = vars(config.parser.parse_args([]))
     return Experiment(**{**copy.deepcopy(options), "experiment_dir": None, "temp_folder": None,
-                         "bruker_sdk": None, "from_GUI": False, **changes})
+                         "bruker_sdk": None, "from_GUI": False, "mass_tag": None,
+                         "mass_tag_without_decoy": None, "silac_label": None, **changes})
 
 
 class TestExperiment:
@@ -68,6 +72,10 @@ class TestExperiment:
         assert experiment.replace(use_emp_rt=True).options()["use_emp_rt"] is True
         assert experiment.options()["use_emp_rt"] is False
 
+    def test_replace_refuses_the_options_the_labels_are_made_from(self):
+        with pytest.raises(JModError, match="labels are made from them in settle"):
+            make_experiment().replace(tag="PSMtag_5plex")
+
     def test_replace_refuses_an_unknown_setting(self):
         with pytest.raises(Exception, match="unknown: \\['ppmm'\\]"):
             make_experiment().replace(ppmm=15)
@@ -93,3 +101,44 @@ class TestSettle:
         experiment = settle(config.args)
         assert (experiment.experiment_dir, experiment.temp_folder, experiment.bruker_sdk,
                 experiment.from_GUI) == (None, None, None, False)
+
+
+class TestSettleLabels:
+    def test_the_tag_is_searched_with_its_decoy_channel_and_kept_without(self, monkeypatch):
+        monkeypatch.setattr(config.args, "tag", "PSMtag_5plex")
+        monkeypatch.setattr(config.args, "channels", "0,4,8,12")
+        monkeypatch.setattr(config.args, "decoy_channel", "auto")
+        experiment = settle(config.args)
+        assert experiment.mass_tag.decoy_channel == "16"
+        assert experiment.mass_tag.channel_names == ["0", "4", "8", "12", "16"]
+        assert experiment.mass_tag_without_decoy.decoy_channel is None
+        assert experiment.mass_tag_without_decoy.channel_names == ["0", "4", "8", "12"]
+        assert experiment.tag == "PSMtag_5plex"   # the option stays the name given
+
+    def test_no_decoy_channel_when_none_is_asked_for(self, monkeypatch):
+        monkeypatch.setattr(config.args, "tag", "PSMtag_5plex")
+        monkeypatch.setattr(config.args, "decoy_channel", "none")
+        experiment = settle(config.args)
+        assert experiment.mass_tag.decoy_channel is None
+        assert experiment.mass_tag.channel_names == experiment.mass_tag_without_decoy.channel_names
+
+    def test_no_labels(self, monkeypatch):
+        monkeypatch.setattr(config.args, "tag", "None")
+        monkeypatch.setattr(config.args, "SILAC", None)
+        experiment = settle(config.args)
+        assert (experiment.mass_tag, experiment.mass_tag_without_decoy, experiment.silac_label) == (None, None, None)
+
+    def test_a_silac_label(self, monkeypatch):
+        from src.mass_tags import available_tags
+        monkeypatch.setattr(config.args, "SILAC", "K_6C13")
+        assert settle(config.args).silac_label is available_tags["K_6C13"]
+
+    def test_a_silac_that_is_not_available_raises(self, monkeypatch):
+        monkeypatch.setattr(config.args, "SILAC", "not_a_label")
+        with pytest.raises(JModError, match="SILAC 'not_a_label' not found"):
+            settle(config.args)
+
+    def test_a_tag_that_is_not_available_raises(self, monkeypatch):
+        monkeypatch.setattr(config.args, "tag", "not_a_tag")
+        with pytest.raises(JModError, match="Tag 'not_a_tag' not in available tags"):
+            settle(config.args)

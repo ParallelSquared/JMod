@@ -54,11 +54,11 @@ from typing import NamedTuple, Optional
 import pyarrow as pa
 
 
-def plex_size():
+def plex_size(experiment):
     """Copies of each precursor in the searched library: the mass tag's channels
     (its decoy channel included) times the SILAC label's, 1 for label-free."""
     n = 1
-    for label in (getattr(config, "tag", None), getattr(config, "SILAC", None)):
+    for label in (experiment.mass_tag, experiment.silac_label):
         if label is not None:
             n *= max(1, int(label.n_channels))
     return n
@@ -2744,6 +2744,7 @@ def fit_to_lib2(dia_spec,
                 im_tol,
                 im_accuracy,
                 file_name,
+                experiment,
                 dino_features=None,rt_filter=False,ms1_mz=None,
                ms1_spectra = None,
                decoy=False,
@@ -2894,9 +2895,9 @@ def fit_to_lib2(dia_spec,
     # so the choice is deterministic.  Same rule for both, so it is symmetric.
     # The cap is per channel: every precursor has a copy in each channel the
     # library was tagged with, decoy channel included, so it scales with plex size.
-    _cap = getattr(config.args, "max_candidates", None)
+    _cap = experiment.max_candidates
     if _cap is not None:
-        _cap = int(_cap) * plex_size()
+        _cap = int(_cap) * plex_size(experiment)
     _n_dec = len(decoy_passing) if decoy else 0
     if _cap is not None and len(ref_passing) + _n_dec > _cap:
         _topn = np.concatenate([ref_topn, dec_topn]) if decoy else ref_topn

@@ -45,7 +45,7 @@ import pyarrow.parquet as pq
 from src.utils.io.read_output import apex_prior_scales, get_large_prec, get_parquet_schema
 from src.utils.io.write_results import all_precursors_path, report_id_counts, write_id_plots, write_results
 from src import iso_functions as iso_f
-from src.mass_tags import tag_library, available_tags, set_config_tag, resolve_decoy_channel
+from src.mass_tags import tag_library
 from src.utils.parse_peptides import tag_site_residues
 from src.row_features import add_row_features
 from src.fdr.fdr_protein import protein_fdr
@@ -108,7 +108,8 @@ def _run_experiment_files(experiment):
     """run_experiment once the experiment is settled: its folder and temp folder exist."""
     experiment_dir = experiment.experiment_dir
     set_seeds(constants.RANDOM_SEED)
-    mass_tag, SILAC = resolve_tags(experiment)
+    log_labels(experiment)
+    mass_tag, SILAC = experiment.mass_tag, experiment.silac_label
     mod_edits = spec_lib.resolve_mod_edits(experiment.add_fixed_mod, experiment.strip_mod,
                                            experiment.add_variable_mod, experiment.max_variable_mods,
                                            experiment.define_mod)
@@ -117,9 +118,8 @@ def _run_experiment_files(experiment):
     first_pass_dir = os.path.join(experiment_dir, "first_pass") if mbr else None
 
     #### Build the library once.
-    spectrumLibrary, mass_tag = build_library(experiment, experiment.speclib,
-                                              os.path.join(experiment.temp_folder, "library_mmap"),
-                                              mass_tag, SILAC, mod_edits)
+    spectrumLibrary = build_library(experiment, experiment.speclib,
+                                    os.path.join(experiment.temp_folder, "library_mmap"), mod_edits)
     # The global q-value counts targets and decoys like the per-run one, over
     # the whole library
     target_decoy_ratio = spectrumLibrary.target_decoy_ratio
@@ -211,8 +211,8 @@ def _match_between_runs(experiment, combined_ids, first_pass_runs, mass_tag, SIL
     logger.info("")
     logger.info("Match between runs: building the library from the first pass's IDs",
                 extra={"highlight": True})
-    spectrumLibrary, mass_tag = build_mbr_library(experiment, combined_ids, first_pass_runs, SILAC, mod_edits,
-                                                  os.path.join(experiment.temp_folder, "mbr_library_mmap"))
+    spectrumLibrary = build_mbr_library(experiment, combined_ids, first_pass_runs, mod_edits,
+                                        os.path.join(experiment.temp_folder, "mbr_library_mmap"))
     target_decoy_ratio = spectrumLibrary.target_decoy_ratio
 
     # The library's RTs are now empirical: RT prediction has nothing to add.
@@ -263,12 +263,13 @@ def run_make_library(experiment_dir):
     logger.info(f"Library: {experiment.speclib}")
     logger.info(f"{len(run_folders)} completed run(s)")
 
-    mass_tag, SILAC = resolve_tags(experiment)
+    log_labels(experiment)
     mod_edits = spec_lib.resolve_mod_edits(experiment.add_fixed_mod, experiment.strip_mod,
                                            experiment.add_variable_mod, experiment.max_variable_mods,
                                            experiment.define_mod)
     combined_ids = _experiment_ids(experiment, run_folders)
-    mbr_lib_path = write_mbr_library(experiment, combined_ids, run_folders, mass_tag, SILAC, mod_edits)
+    mbr_lib_path = write_mbr_library(experiment, combined_ids, run_folders, experiment.mass_tag_without_decoy,
+                                     experiment.silac_label, mod_edits)
     logger.info("")
     logger.info(f"Search with it: -l {os.path.abspath(mbr_lib_path)} --use_emp_rt")
 
@@ -279,7 +280,8 @@ def run_inspect_library(lib_file):
     and what would stop JMod loading it with the --tag given.  Reads the
     library only; no folder or log file is made."""
     experiment = settle(config.args)
-    mass_tag, _ = resolve_tags(experiment)
+    log_labels(experiment)
+    mass_tag = experiment.mass_tag_without_decoy
     edits = spec_lib.parse_mod_edits(experiment.add_fixed_mod, experiment.strip_mod,
                                      experiment.add_variable_mod, experiment.max_variable_mods,
                                      experiment.define_mod)
@@ -759,53 +761,31 @@ def _load_spectra(mzml_file, bruker_sdk_path):
     return file_reader.loadSpectra(mzml_file, bruker_sdk_path=bruker_sdk_path)
 
 
-def resolve_tags(experiment):
-    """Look up the mass tag and SILAC label named in the experiment's options.
-
-    Returns (mass_tag, SILAC); each is None when not in use.  Also sets
-    config.tag / config.SILAC, which other modules read.  Raises when a name is
-    given that is not an available tag.
-    """
+def log_labels(experiment):
+    """Log the SILAC label and the mass tag the experiment searches (settle)."""
     ## TODO Running SILAC + a Tag without an untagged library is probably not currently functional
-    if experiment.SILAC:
-        # Find the tag object based on the tag name
-        if experiment.SILAC in available_tags:
-            config.SILAC = available_tags[experiment.SILAC]
-            logger.info(f"Using SILAC: {config.SILAC.name} - {config.SILAC.n_channels} channels")
-            SILAC = config.SILAC
-        else:
-            if experiment.SILAC != "None":
-                raise JModError(f"SILAC '{experiment.SILAC}' not found in available tags: "
-                                f"{list(available_tags.keys())}")
-            SILAC = None
-            config.SILAC = None
-    else:
-        SILAC = None
-        config.SILAC = None
-
-    mass_tag = config.tag = set_config_tag(available_tags, experiment.tag, experiment.channels)
+    SILAC, mass_tag = experiment.silac_label, experiment.mass_tag_without_decoy
+    if SILAC:
+        logger.info(f"Using SILAC: {SILAC.name} - {SILAC.n_channels} channels")
     if mass_tag:
         logger.info(f"Using tag: {mass_tag.name} - channels {', '.join(mass_tag.channel_names)}")
 
-    return mass_tag, SILAC
 
-
-def build_library(experiment, lib_file, memmap_dir, mass_tag, SILAC, mod_edits):
+def build_library(experiment, lib_file, memmap_dir, mod_edits):
     """Load the spectral library and build the target + decoy search library:
-    load_library, then prepare_library.
+    load_library, then prepare_library.  Returns the frozen library.
 
-    Returns (the frozen library, the mass tag).  The tag comes back because the
-    decoy channel is resolved here: it is a channel JMod invents, so it is added
-    once load_library has matched a pre-tagged library's own channel against the
-    tag, and before prepare_library tags every entry with it.
+    The library is loaded against the tag without its decoy channel
+    (experiment.mass_tag_without_decoy): that channel is one JMod invents, which
+    no library can be tagged with, and whose name may be a real channel's.
+    prepare_library tags every entry with the tag that has it.
     """
-    targets, library_tag_bool, source_channel = load_library(lib_file, mass_tag, mod_edits)
-    mass_tag = config.tag = resolve_decoy_channel(mass_tag, experiment.decoy_channel)
-    return (prepare_library(experiment, targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel),
-            mass_tag)
+    targets, library_tag_bool, source_channel = load_library(lib_file, experiment.mass_tag_without_decoy, mod_edits)
+    return prepare_library(experiment, targets, memmap_dir, experiment.mass_tag, experiment.silac_label,
+                           library_tag_bool, source_channel)
 
 
-def build_mbr_library(experiment, combined_ids, first_pass_runs, SILAC, mod_edits, memmap_dir):
+def build_mbr_library(experiment, combined_ids, first_pass_runs, mod_edits, memmap_dir):
     """The match-between-runs search library, from the first pass's IDs.
 
     The input library's entries for the precursors the first pass identified,
@@ -813,21 +793,16 @@ def build_mbr_library(experiment, combined_ids, first_pass_runs, SILAC, mod_edit
     the same decoys, tagging and isotopes as the first pass's library.  The
     entries are also written to the experiment folder (write_mbr_library).
 
-    Returns (the frozen library, the mass tag), as build_library does.  The
-    library is read again here, so the tag is taken fresh from the settings:
-    the first pass's tag carries the decoy channel JMod invented, which no
-    library can be tagged with, and whose name may be a real channel's.  The
-    decoy channel is then made again, on the fresh tag, before the entries are
-    tagged.
+    Returns the frozen library, as build_library does.  The library is read
+    again here, with the tag without its decoy channel, as build_library reads it.
     """
-    mass_tag = set_config_tag(available_tags, experiment.tag, experiment.channels)
+    mass_tag, SILAC = experiment.mass_tag_without_decoy, experiment.silac_label
     mbr_lib_path = write_mbr_library(experiment, combined_ids, first_pass_runs, mass_tag, SILAC, mod_edits)
     # The second pass searches the library as written, its first-pass decoys
     # kept; its modifications are already the edited ones
     targets, library_tag_bool, source_channel = load_library(mbr_lib_path, mass_tag, None, keep_decoys=True)
-    mass_tag = config.tag = resolve_decoy_channel(mass_tag, experiment.decoy_channel)
-    return (prepare_library(experiment, targets, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel),
-            mass_tag)
+    return prepare_library(experiment, targets, memmap_dir, experiment.mass_tag, SILAC, library_tag_bool,
+                           source_channel)
 
 
 # The match-between-runs library, and with --output_level 3 its plots, in the experiment folder
@@ -961,7 +936,7 @@ def prepare_library(experiment, spectrumLibrary, memmap_dir, mass_tag, SILAC, li
     """Build the frozen target + decoy search library from load_library's targets.
 
     Adds decoys, tags every entry with *mass_tag* and *SILAC* (from
-    resolve_tags), expands isotopes (--iso) or finalizes the spectra, sets
+    settle), expands isotopes (--iso) or finalizes the spectra, sets
     top_n, and freezes the result.  Nothing here depends on a run, and nothing
     after it writes to the library: per-run changes live in
     calibrate_library's return values.  Large non-iso libraries are
@@ -1052,7 +1027,7 @@ def first_search(experiment, DIAspectra, spectrumLibrary, mass_tag, SILAC, resul
         dino_features = _load_features(experiment, runState.file_name.replace("\\","/"))
         funcs, updated_targets, elution_fwhm = MZRTfit_timeplex(DIAspectra, target_view, dino_features, (experiment.ppm * 1e-6), results_folder=results_folder_path,
                                         ms2=experiment.ms2_align, runState=runState,
-                                        output_level=experiment.output_level)
+                                        experiment=experiment, output_level=experiment.output_level)
         del dino_features
         # Timeplex path doesn't compute elution SD yet — use the historical default.
         vote_sigma = 1.0
@@ -1349,6 +1324,7 @@ def main_search(experiment, DIAspectra, spectrumLibrary, rt_mz, in_window, resul
                        im_tol=runState.opt_im_precision,
                        im_accuracy=_im_accuracy,
                        file_name=runState.file_name,
+                       experiment=experiment,
                        mz_tol=runState.opt_ms2_tol,
                        ms1_spectra=DIAspectra.ms1scans,
                        decoy=True,

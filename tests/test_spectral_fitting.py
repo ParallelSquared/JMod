@@ -670,27 +670,22 @@ class TestResponsibilityEntropyAngle:
 
 
 class TestPlexSize:
-    """--max_candidates is per channel: the cap is multiplied by plex_size()."""
+    """--max_candidates is per channel: the cap is multiplied by plex_size(experiment)."""
 
-    def test_label_free_is_one(self, monkeypatch):
-        import src.config as config
-        monkeypatch.setattr(config, "tag", None, raising=False)
-        monkeypatch.setattr(config, "SILAC", None, raising=False)
-        assert plex_size() == 1
+    @staticmethod
+    def _experiment(mass_tag=None, silac_label=None):
+        from types import SimpleNamespace
+        return SimpleNamespace(mass_tag=mass_tag, silac_label=silac_label)
 
-    def test_counts_the_decoy_channel(self, monkeypatch):
-        import src.config as config
+    def test_label_free_is_one(self):
+        assert plex_size(self._experiment()) == 1
+
+    def test_counts_the_decoy_channel(self):
         from src.mass_tags import available_tags, set_config_tag, resolve_decoy_channel
         tag = set_config_tag(available_tags, "PSMtag_9plex", None)
-        monkeypatch.setattr(config, "SILAC", None, raising=False)
-        monkeypatch.setattr(config, "tag", tag, raising=False)
-        assert plex_size() == 9
-        monkeypatch.setattr(config, "tag", resolve_decoy_channel(tag, "auto"), raising=False)
-        assert plex_size() == 10
+        assert plex_size(self._experiment(tag)) == 9
+        assert plex_size(self._experiment(resolve_decoy_channel(tag, "auto"))) == 10
 
-    def test_tag_and_silac_multiply(self, monkeypatch):
-        import src.config as config
+    def test_tag_and_silac_multiply(self):
         from types import SimpleNamespace
-        monkeypatch.setattr(config, "tag", SimpleNamespace(n_channels=3), raising=False)
-        monkeypatch.setattr(config, "SILAC", SimpleNamespace(n_channels=2), raising=False)
-        assert plex_size() == 6
+        assert plex_size(self._experiment(SimpleNamespace(n_channels=3), SimpleNamespace(n_channels=2))) == 6

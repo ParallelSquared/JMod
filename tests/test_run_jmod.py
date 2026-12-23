@@ -14,6 +14,11 @@ import polars as pl
 import types
 from src.utils.io.read_output import MainSearchFiles, MainSearchRows
 from tests.models.test_experiment import make_experiment
+from src.mass_tags import available_tags, set_config_tag, tag_library
+from src.models.experiment import settle
+from src.models.spec_lib.library_store import SpectrumLibraryStore
+from src.utils.chem import mass
+from src.utils.misc_functions import frag_to_peak
 
 
 @pytest.fixture
@@ -29,9 +34,7 @@ def experiment(monkeypatch, tmp_path, combined):
     monkeypatch.setattr(config.args, "config_json", None)
     monkeypatch.setattr(run_jmod, "set_log_filepath", lambda path: None)
     monkeypatch.setattr(run_jmod, "_log_jmod_version", lambda experiment_dir: None)
-    monkeypatch.setattr(run_jmod, "resolve_tags", lambda experiment: (None, None))
-    monkeypatch.setattr(run_jmod, "build_library",
-                        lambda *args: (SimpleNamespace(target_decoy_ratio=1.0), None))
+    monkeypatch.setattr(run_jmod, "build_library", lambda *args: SimpleNamespace(target_decoy_ratio=1.0))
     return run_jmod
 
 
@@ -316,7 +319,7 @@ class TestMatchBetweenRuns:
 
         def build_mbr_library(experiment, combined_ids, first_pass_runs, *rest):
             mbr_inputs.append((combined_ids, experiment.experiment_dir))
-            return SimpleNamespace(target_decoy_ratio=1.0), None
+            return SimpleNamespace(target_decoy_ratio=1.0)
 
         monkeypatch.setattr(experiment, "process_run", process_run)
         monkeypatch.setattr(experiment, "build_mbr_library", build_mbr_library)
@@ -335,29 +338,28 @@ class TestMatchBetweenRuns:
         assert not (tmp_path / "experiment" / "mbr_library").exists()
 
     def test_the_mbr_library_is_built_with_a_tag_that_has_no_decoy_channel(self, experiment, monkeypatch):
-        """The MBR pass reads the input library again, so its tag is taken fresh
-        from the settings: the first pass's tag carries the channel JMod invented,
-        which no library is tagged with.  The decoy channel is made again after."""
+        """The MBR pass reads the input library again, so it is read with the tag
+        without the channel JMod invented, which no library is tagged with; the
+        entries are then tagged with the tag that has it."""
+        from src.models.experiment import settle
         monkeypatch.setattr(config.args, "tag", "PSMtag_5plex")
         monkeypatch.setattr(config.args, "channels", "0,4,8,12")
         monkeypatch.setattr(config.args, "decoy_channel", "auto")
-        first_pass_tag = experiment.resolve_decoy_channel(
-            experiment.set_config_tag(experiment.available_tags, "PSMtag_5plex", "0,4,8,12"), "auto")
-        assert first_pass_tag.decoy_channel == "16"
+        settled = settle(config.args, "dir")
 
-        seen = []
+        read_with, tagged_with = [], []
         monkeypatch.setattr(experiment, "write_mbr_library",
-                            lambda experiment, combined_ids, runs, mass_tag, *rest: seen.append(mass_tag) or "path")
+                            lambda experiment, combined_ids, runs, mass_tag, *rest: read_with.append(mass_tag) or "path")
         monkeypatch.setattr(experiment, "load_library", lambda path, *rest, **kw: (None, False, None))
-        monkeypatch.setattr(experiment, "prepare_library", lambda *args: SimpleNamespace())
-        settled = make_experiment(tag="PSMtag_5plex", channels="0,4,8,12", decoy_channel="auto", experiment_dir="dir")
-        _, mbr_tag = experiment.build_mbr_library(settled, "ids", {}, None, None, "memmap_dir")
+        monkeypatch.setattr(experiment, "prepare_library",
+                            lambda experiment, targets, memmap_dir, mass_tag, *rest: tagged_with.append(mass_tag))
+        experiment.build_mbr_library(settled, "ids", {}, None, "memmap_dir")
 
-        assert seen[0].decoy_channel is None                    # fresh for the library read
-        assert seen[0].channel_names == ["0", "4", "8", "12"]
-        assert "PSMtag_5plex-16" in seen[0].mass_dict           # the tag's own 16, not the decoy
-        assert mbr_tag.decoy_channel == "16"                    # remade for the tagging
-        assert mbr_tag.mass_dict["PSMtag_5plex-16"] == pytest.approx(first_pass_tag.mass_dict["PSMtag_5plex-16"])
+        assert read_with[0].decoy_channel is None
+        assert read_with[0].channel_names == ["0", "4", "8", "12"]
+        assert "PSMtag_5plex-16" in read_with[0].mass_dict       # the tag's own 16, not the decoy
+        assert tagged_with[0].decoy_channel == "16"              # the tag with the decoy channel
+        assert tagged_with[0].channel_names == ["0", "4", "8", "12", "16"]
 
     def test_single_file_skips_mbr(self, experiment, mbr_experiment, monkeypatch, app_log, tmp_path):
         monkeypatch.setattr(config.args, "mzml", ["a.mzML"])
@@ -377,7 +379,6 @@ def finished(request, monkeypatch, tmp_path, combined):
     monkeypatch.setattr(config, "cli_args", {})
     monkeypatch.setattr(run_jmod, "set_log_filepath", lambda path: None)
     monkeypatch.setattr(run_jmod, "_log_jmod_version", lambda experiment_dir: None)
-    monkeypatch.setattr(run_jmod, "resolve_tags", lambda experiment: (None, None))
     library_inputs = []
     monkeypatch.setattr(run_jmod, "write_mbr_library",
                         lambda experiment, ids, runs, *tags: library_inputs.append((ids, experiment.speclib))
@@ -550,6 +551,90 @@ class TestLoadLibrary:
                             lambda lib_file, mod_edits, keep_decoys: (None, True, 150.0, "Foo"))
         with pytest.raises(JModError, match=r"no mass for \(Foo\).*--define_mod Foo,MASS"):
             run_jmod.load_library("lib.tsv", None, None)
+
+
+class TestPretaggedLibrary:
+    """A library labelled with one channel of a tag, searched with other channels
+    of it: the library's channel (searched or not) is found, and the library is
+    relabelled to the channels searched."""
+    TAG = "PSMtag_9plex"
+    PEPTIDES = ["PEPTIDEK", "ELVISLIVESK", "AAGGSSDDK"]
+
+    @classmethod
+    def _untagged(cls):
+        """A new untagged library of three peptides (tag_library consumes its input)."""
+        entries = {}
+        for seq in cls.PEPTIDES:
+            frags = {"y3_1": [350.2, 1.0], "b2_1": [200.1, 0.5], "y4_1": [450.3, 0.7]}
+            spectrum, ordered_frags = frag_to_peak(frags, return_frags=True)
+            prec_mz = (mass.fast_mass(seq) + 2 * 1.00727647) / 2
+            entries[(seq, 2.0)] = {"mod_seq": seq, "seq": seq, "prec_mz": prec_mz, "prec_z": 2.0, "iRT": 10.0,
+                                   "frags": frags, "spectrum": spectrum, "ordered_frags": ordered_frags,
+                                   "UniprotID": "P1", "protein_group": "P1"}
+        return SpectrumLibraryStore.from_dict(entries)
+
+    @classmethod
+    def _labelled_with_channel_0(cls, tmp_path):
+        """The path of a library as someone would have made it, labelled with channel 0 only."""
+        library = tag_library(cls._untagged(), set_config_tag(available_tags, cls.TAG, "0"))
+        path = tmp_path / "lib_d0.parquet"
+        library.to_diann_df().write_parquet(path)
+        return str(path)
+
+    @classmethod
+    def _searched(cls, monkeypatch, tmp_path, channels):
+        """The searched library for *channels* of the tag, built as run_experiment builds it."""
+        library_path = cls._labelled_with_channel_0(tmp_path)
+        monkeypatch.setattr(config.args, "tag", cls.TAG)
+        monkeypatch.setattr(config.args, "channels", channels)
+        monkeypatch.setattr(config.args, "decoy_channel", "auto")
+        experiment = settle(config.args)
+        targets, tagged, source_channel = run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None)
+        searched = run_jmod.prepare_library(experiment, targets, str(tmp_path / "mmap"), experiment.mass_tag,
+                                            experiment.silac_label, tagged, source_channel)
+        return experiment, tagged, source_channel, searched
+
+    @classmethod
+    def _by_channel(cls, library, channel):
+        """{untagged sequence: prec_mz} of the library's targets carrying *channel*."""
+        marker = f"({cls.TAG}-{channel})"
+        return {seq.replace(marker, ""): mz
+                for seq, mz in zip(library.mod_seq[:library.n_targets], library.prec_mz[:library.n_targets])
+                if marker in seq}
+
+    def test_the_librarys_channel_is_found_though_it_is_not_searched(self, monkeypatch, tmp_path):
+        _, tagged, source_channel, _ = self._searched(monkeypatch, tmp_path, "2")
+        assert tagged and source_channel == f"{self.TAG}-0"
+
+    def test_searching_channel_2_only_gives_the_channel_2_library(self, monkeypatch, tmp_path):
+        experiment, _, _, searched = self._searched(monkeypatch, tmp_path, "2")
+        assert experiment.mass_tag.channel_names == ["2"] and experiment.mass_tag.decoy_channel is None
+        reference = tag_library(self._untagged(), set_config_tag(available_tags, self.TAG, "2"))
+        got, expected = self._by_channel(searched, "2"), self._by_channel(reference, "2")
+        assert set(got) == set(expected) == set(self.PEPTIDES)
+        # not exact: the library was tagged with channel 0, and stored in float32
+        assert [got[seq] for seq in self.PEPTIDES] == pytest.approx([expected[seq] for seq in self.PEPTIDES], abs=1e-3)
+        assert not self._by_channel(searched, "0")               # the library's own channel is not searched
+
+    def test_two_channels_neither_the_librarys_each_get_every_peptide(self, monkeypatch, tmp_path):
+        experiment, _, _, searched = self._searched(monkeypatch, tmp_path, "2,6")
+        reference = tag_library(self._untagged(), set_config_tag(available_tags, self.TAG, "2,6"))
+        for channel in ("2", "6"):
+            got, expected = self._by_channel(searched, channel), self._by_channel(reference, channel)
+            assert set(got) == set(self.PEPTIDES)
+            assert [got[seq] for seq in self.PEPTIDES] == pytest.approx([expected[seq] for seq in self.PEPTIDES],
+                                                                        abs=1e-3)
+        # the decoy channel is searched like the others: a channel the library does not carry
+        assert experiment.mass_tag.decoy_channel == "10" and set(self._by_channel(searched, "10")) == set(self.PEPTIDES)
+
+    def test_a_tag_far_from_every_channel_is_refused(self, monkeypatch, tmp_path):
+        """A library tagged with something that is not this tag: its mass is no channel's."""
+        library_path = self._labelled_with_channel_0(tmp_path)
+        monkeypatch.setattr(config.args, "tag", "mTRAQ")
+        monkeypatch.setattr(config.args, "channels", None)
+        experiment = settle(config.args)
+        with pytest.raises(JModError, match="it is not this tag"):
+            run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None)
 
 
 class TestInspectLibrary:

@@ -17,6 +17,7 @@
 import copy
 
 from src.default_dict import default_dict
+from src.mass_tags import available_tags, resolve_decoy_channel, set_config_tag
 from src.utils.errors import JModError
 
 
@@ -34,9 +35,18 @@ class Experiment:
     --bruker_sdk_path is only what was asked for), and from_GUI is whether the
     GUI started the experiment, which switches on the progress lines meant for
     its panel.
+
+    mass_tag and silac_label are the labels themselves, or None for none, not
+    the names the options --tag and --SILAC give.  mass_tag is the tag searched,
+    its decoy channel (--decoy_channel) included; mass_tag_without_decoy is the
+    same tag before that channel was added, which a library's own tag is matched
+    against (run_jmod.load_library).
     """
     # Not options: what the experiment adds to them
-    WORKED_OUT = ("experiment_dir", "temp_folder", "bruker_sdk", "from_GUI")
+    WORKED_OUT = ("experiment_dir", "temp_folder", "bruker_sdk", "from_GUI", "mass_tag",
+                  "mass_tag_without_decoy", "silac_label")
+    # The options the labels were made from: changing one would leave them as they were
+    LABEL_OPTIONS = ("tag", "channels", "decoy_channel", "SILAC")
 
     def __init__(self, **values):
         unknown = set(values) - set(default_dict) - set(self.WORKED_OUT)
@@ -57,7 +67,11 @@ class Experiment:
         raise AttributeError(f"{name!r} is not an Experiment setting")
 
     def replace(self, **changes):
-        """A copy with *changes*; this one is left as it was."""
+        """A copy with *changes*; this one is left as it was.  Not the options
+        the labels are made from (LABEL_OPTIONS): that is settle's."""
+        stale = sorted(set(changes) & set(self.LABEL_OPTIONS))
+        if stale:
+            raise JModError(f"Experiment.replace cannot change {stale}: the labels are made from them in settle")
         return Experiment(**{**vars(self), **changes})
 
     def options(self):
@@ -66,9 +80,26 @@ class Experiment:
         return {name: getattr(self, name) for name in default_dict}
 
 
+def silac_label(name):
+    """The SILAC label named *name* (--SILAC), or None for none.  Raises when
+    it is not an available label."""
+    if not name or name == "None":
+        return None
+    if name not in available_tags:
+        raise JModError(f"SILAC '{name}' not found in available tags: {list(available_tags.keys())}")
+    return available_tags[name]
+
+
 def settle(args, experiment_dir=None, temp_folder=None, bruker_sdk=None, from_GUI=False):
     """The Experiment for the options *args* (config.args after config.setup),
     copied, with the folders and Bruker SDK path the experiment uses (None
-    where it has none)."""
-    return Experiment(**{**copy.deepcopy(vars(args)), "experiment_dir": experiment_dir,
-                         "temp_folder": temp_folder, "bruker_sdk": bruker_sdk, "from_GUI": from_GUI})
+    where it has none), and the labels they name looked up: the tag, its decoy
+    channel made (mass_tags.resolve_decoy_channel), and the SILAC label.
+    Raises when a label named is not an available one."""
+    options = copy.deepcopy(vars(args))
+    mass_tag_without_decoy = set_config_tag(available_tags, options["tag"], options["channels"])
+    return Experiment(**{**options, "experiment_dir": experiment_dir, "temp_folder": temp_folder,
+                         "bruker_sdk": bruker_sdk, "from_GUI": from_GUI,
+                         "mass_tag_without_decoy": mass_tag_without_decoy,
+                         "mass_tag": resolve_decoy_channel(mass_tag_without_decoy, options["decoy_channel"]),
+                         "silac_label": silac_label(options["SILAC"])})

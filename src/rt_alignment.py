@@ -2911,7 +2911,7 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
         save_figure(results_folder+"/MZdiff.png")
 """
 
-def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,output_level,ms1=False,results_folder=None,ms2=False):
+def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,output_level,ms1=False,results_folder=None,ms2=False):
     """
     Perform a preliminary search of the timeplex spectra to align the library mz and RT values
 
@@ -3139,7 +3139,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ou
         ## use observed rt for calibration.  The library key is already the
         ## modified sequence, so i[0] is it.
         grouped_df = pd.DataFrame({'mod_seq':[i[0] for i in t_seqs[0]],"RT":[i[0] for i in t_vals[0]]})[diff_bool]
-        rt_model, holdout = JmodRTPredictor.calibrate(grouped_df, tag=config.tag)
+        rt_model, holdout = JmodRTPredictor.calibrate(grouped_df, tag=experiment.mass_tag)
         if output_level >= 3:
             rt_model.qc_plot(holdout, results_folder)
 

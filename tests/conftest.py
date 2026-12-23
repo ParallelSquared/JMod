@@ -39,14 +39,12 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 try:
     import src.config as config
     # Override any problematic attributes
-    config.tag = None
     if not hasattr(config, 'diann_mods'):
         config.diann_mods = {}
 except Exception as e:
     # If config still fails, create a complete mock
     logger.warning(f"Warning: Could not import config, using mock: {e}")
     config = Mock()
-    config.tag = None
     config.diann_mods = {}
     config.args = Mock()
     config.args.tag = None
@@ -70,13 +68,6 @@ def app_log():
     logger.addHandler(handler)
     yield records
     logger.removeHandler(handler)
-
-@pytest.fixture(autouse=True)
-def reset_config():
-    """Reset config for each test"""
-    config.tag = None
-    yield
-    config.tag = None
 
 @pytest.fixture
 def diann_rules():
