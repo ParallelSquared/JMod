@@ -266,9 +266,9 @@ def _features(ids, list_cols, library, mass_tag, fdr_threshold):
     return build_channel_features(ids, list_cols, _dc(), _scan_cycles(), library, mass_tag, fdr_threshold)
 
 
-def _write(ids, list_cols, library, mass_tag, results_folder, fdr_threshold):
+def _write(ids, list_cols, library, mass_tag, results_folder, fdr_threshold, output_level=1):
     return run_channel_fdr(ids, list_cols, _dc(), _Spectra(), library, mass_tag, results_folder,
-                                  fdr_threshold)
+                           fdr_threshold, output_level=output_level)
 
 
 class TestBuildChannelFeatures:
@@ -636,15 +636,10 @@ class TestRepeatedFragmentIdentities:
 
 
 class TestWriteChannelFeatures:
-    @pytest.fixture
-    def debug(self, monkeypatch):
-        from src import config
-        monkeypatch.setattr(config.args, "output_level", 3)
-
-    def test_written_to_the_runs_debug_files(self, tmp_path, debug):
+    def test_written_to_the_runs_debug_files(self, tmp_path):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
-        _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
+        _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01, output_level=3)
         written = pl.read_parquet(tmp_path / DEBUG_FILES / FEATURE_FILE)
         assert written["n_chan_frags"].to_list() == [1]
 
@@ -654,11 +649,11 @@ class TestWriteChannelFeatures:
                                       available_tags["PSMtag_5plex"], str(tmp_path), 0.01) is None
         assert not os.listdir(tmp_path)
 
-    def test_too_few_decoys_for_a_fit_leaves_the_scores_null(self, tmp_path, debug):
+    def test_too_few_decoys_for_a_fit_leaves_the_scores_null(self, tmp_path):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001),
                     ("(PSMtag_5plex-20)PEPTIDER", 20, False, True, 0.001)])
-        _write(ids, _list_cols([(["b2_1"], [1.0])] * 2), _store(), tag, str(tmp_path), 0.01)
+        _write(ids, _list_cols([(["b2_1"], [1.0])] * 2), _store(), tag, str(tmp_path), 0.01, output_level=3)
         written = pl.read_parquet(tmp_path / DEBUG_FILES / FEATURE_FILE)
         assert written["ChannelScore"].to_list() == [None, None]
         assert written["Channel_Qvalue"].to_list() == [None, None]
@@ -680,18 +675,16 @@ class TestWriteChannelFeatures:
                     "traceproduct_from_max", "traceproduct_from_min"]
         assert model_columns(pl.DataFrame({c: [1.0] for c in kept + left_out})) == kept
 
-    def test_the_table_only_with_debug(self, tmp_path, monkeypatch):
-        from src import config
-        monkeypatch.setattr(config.args, "output_level", 1)
+    def test_the_table_only_at_output_level_3(self, tmp_path):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
         assert _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01) is not None
         assert not os.listdir(tmp_path)
 
-    def test_only_the_table_without_a_fit(self, tmp_path, debug):
+    def test_only_the_table_without_a_fit(self, tmp_path):
         tag = available_tags["PSMtag_5plex"].with_decoy_channel()
         ids = _ids([("(PSMtag_5plex-0)PEPTIDER", 0, False, False, 0.001)])
-        _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01)
+        _write(ids, _list_cols([(["b2_1"], [1.0])]), _store(), tag, str(tmp_path), 0.01, output_level=3)
         # no fit, so no importance, IDs vs q-value or scores to plot: only the table, in debug/
         assert os.listdir(tmp_path) == [DEBUG_FILES]
         assert os.listdir(tmp_path / DEBUG_FILES) == [FEATURE_FILE]

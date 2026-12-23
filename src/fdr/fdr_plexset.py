@@ -46,7 +46,6 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-from src import config
 from src import constants
 from src.utils.figures import debug_files_folder
 from src.utils.logger import logger
@@ -495,9 +494,9 @@ def fit_plex_scoring(features, columns, target_decoy_ratio, model_type=None):
                                name="Plex-set scoring", unit="target plex set")
 
 
-def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, scan_coeffs=None,
+def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, output_level, scan_coeffs=None,
                      scan_cycles=None):
-    """The plex-set scoring for one run: with --output_level 3, FEATURE_FILE (the feature
+    """The plex-set scoring for one run: with *output_level* 3, FEATURE_FILE (the feature
     table, with PredVal and Qvalue) into the run's debug files; and the scoring report
     (report.write_scoring_report) into *results_folder*.
 
@@ -522,8 +521,9 @@ def run_plex_scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, sc
         score_by_set[sets], q_by_set[sets] = score, q
         features = features.with_columns(pl.Series("PredVal", score, dtype=pl.Float64),
                                          pl.Series("Qvalue", q, dtype=pl.Float64))
-        write_scoring_report(features, importance, results_folder, fdr_threshold, unit="plex set")
-    if config.debug():
+        write_scoring_report(features, importance, results_folder, fdr_threshold, unit="plex set",
+                             output_level=output_level)
+    if output_level >= 3:
         features.drop("__set").write_parquet(os.path.join(debug_files_folder(results_folder), FEATURE_FILE))
     return (pd.Series(score_by_set[group], index=rows.index),
             pd.Series(q_by_set[group], index=rows.index))

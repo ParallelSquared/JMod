@@ -223,18 +223,6 @@ def setup(GUI_config_json=None):
     args.speclib = args.speclib.replace("\\", "/")
 
 
-def full_output():
-    """Whether each run writes its full tables too (all_precursors_full.parquet,
-    search_candidates.parquet): --output_level 2 or 3."""
-    return int(args.output_level) >= 2
-
-
-def debug():
-    """Whether each run writes its debug files and diagnostic figures, into
-    <run>/debug/: --output_level 3."""
-    return int(args.output_level) >= 3
-
-
 def _data_files_in(folder):
     """The mass spec data files directly in *folder*, sorted by name.
 

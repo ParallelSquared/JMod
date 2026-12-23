@@ -74,8 +74,7 @@ def test_the_id_tables(tmp_path, monkeypatch, level):
                         "plex_Area": [10.0, 5.0, 0.0], "plexfitMS1_p": [0.9, 0.9, 0.1], "plex_snr": [5.0, 5.0, 0.0]})
     codes = encode_frag_names(["y5_1", "b3_1"]).tolist()
     list_cols = pl.DataFrame({"__fdc_idx": [0, 1, 2], "frag_names": [codes] * 3})
-    monkeypatch.setattr(write_results_module.config.args, "output_level", level)
-    write_results(ids, list_cols, str(tmp_path))
+    write_results(ids, list_cols, str(tmp_path), output_level=level)
 
     # Straight into the run folder, no subfolders
     assert sorted(os.listdir(tmp_path)) == ["all_precursors.parquet", "all_precursors_full.parquet", "filtered_IDs.parquet"]
@@ -92,12 +91,11 @@ def test_the_id_tables(tmp_path, monkeypatch, level):
     assert "plex_snr" in filtered.columns and "plexfitMS1_p" not in filtered.columns
 
 
-def test_at_output_level_1_only_the_two_id_tables(tmp_path, monkeypatch):
+def test_at_output_level_1_only_the_two_id_tables(tmp_path):
     from src.utils.io.write_results import write_results
-    monkeypatch.setattr(write_results_module.config.args, "output_level", 1)
     ids = pd.DataFrame({"__fdc_idx": [0], "seq": ["AK"], "untag_prec": ["AK_2"], "is_decoy": [False],
                         "is_decoy_channel": [False], "Qvalue": [0.001]})
-    write_results(ids, None, str(tmp_path))       # its list columns are not needed, nor read
+    write_results(ids, None, str(tmp_path), output_level=1)       # its list columns are not needed, nor read
     assert sorted(os.listdir(tmp_path)) == ["all_precursors.parquet", "filtered_IDs.parquet"]
 
 

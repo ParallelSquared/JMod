@@ -28,7 +28,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 
-from src import config
 from src.utils.figures import BLUE, debug_folder, panel, save_figure
 from src.utils.logger import logger
 
@@ -46,23 +45,23 @@ IMPORTANCE_COLUMN = "share_of_total_gain"
 IMPORTANCE_SPREAD_COLUMN = "share_of_total_gain_sd"
 
 
-def write_scoring_report(table, importance, folder, fdr_threshold, unit):
+def write_scoring_report(table, importance, folder, fdr_threshold, unit, output_level):
     """The scoring's figures for one run into *folder*, the run's results
     folder (for its report, run_report): the feature importance
     (report.plot_feature_importance) and the score of the targets and the
-    decoys; with --output_level 3 also the IDs against Qvalue and the top features'
+    decoys; with *output_level* 3 also the IDs against Qvalue and the top features'
     distributions, into the run's debug_folder.  *table* is one row per scored
     *unit* ("precursor" or "plex set"): its is_decoy, PredVal, Qvalue and
     features; *importance* model.feature_importance's table, or None for a
     model without one (no importance plot, nor feature distributions, which are
     ranked by it)."""
-    debug = debug_folder(folder) if config.debug() else None
+    debug_dir = debug_folder(folder) if output_level >= 3 else None
     if importance is not None:
         plot_feature_importance(importance, folder)
-        if debug:
-            plot_feature_distributions(table, importance, debug, fdr_threshold, unit=unit)
-    if debug:
-        plot_ids_vs_qvalue(table, debug, fdr_threshold, unit=unit)
+        if debug_dir:
+            plot_feature_distributions(table, importance, debug_dir, fdr_threshold, unit=unit)
+    if debug_dir:
+        plot_ids_vs_qvalue(table, debug_dir, fdr_threshold, unit=unit)
     plot_score(table, folder, fdr_threshold, unit=unit)
     logger.info(f"Target {unit}s at {fdr_threshold:g} FDR: {target_count(table, fdr_threshold)}")
 

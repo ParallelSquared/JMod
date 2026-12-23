@@ -420,20 +420,19 @@ class TestMbrPlots:
         monkeypatch.setattr(run_jmod, "mbr_library_rts", mbr_library_rts)
         return calls
 
-    def test_not_drawn_without_debug(self, drawn, tmp_path, monkeypatch):
-        monkeypatch.setattr(config.args, "output_level", 1)
-        assert run_jmod._mbr_library_rts(make_experiment(experiment_dir=str(tmp_path)), "ids", None) == "rts"
+    def test_not_drawn_below_output_level_3(self, drawn, tmp_path):
+        experiment = make_experiment(experiment_dir=str(tmp_path), output_level=1)
+        assert run_jmod._mbr_library_rts(experiment, "ids", None) == "rts"
         assert drawn == [False] and os.listdir(tmp_path) == []
 
-    def test_with_debug_they_are_mbr_pdf(self, drawn, tmp_path, monkeypatch):
-        monkeypatch.setattr(config.args, "output_level", 3)
-        assert run_jmod._mbr_library_rts(make_experiment(experiment_dir=str(tmp_path)), "ids", None) == "rts"
+    def test_at_output_level_3_they_are_mbr_pdf(self, drawn, tmp_path):
+        experiment = make_experiment(experiment_dir=str(tmp_path), output_level=3)
+        assert run_jmod._mbr_library_rts(experiment, "ids", None) == "rts"
         assert drawn == [True] and os.listdir(tmp_path) == [run_jmod.MBR_PLOTS]
 
-    def test_an_earlier_one_is_kept(self, drawn, tmp_path, monkeypatch):
-        monkeypatch.setattr(config.args, "output_level", 3)
+    def test_an_earlier_one_is_kept(self, drawn, tmp_path):
         (tmp_path / run_jmod.MBR_PLOTS).write_text("earlier")
-        run_jmod._mbr_library_rts(make_experiment(experiment_dir=str(tmp_path)), "ids", None)
+        run_jmod._mbr_library_rts(make_experiment(experiment_dir=str(tmp_path), output_level=3), "ids", None)
         assert (tmp_path / run_jmod.MBR_PLOTS).read_text() == "earlier"
         assert len(list(tmp_path.glob("mbr_*.pdf"))) == 1
 
@@ -939,7 +938,7 @@ def test_score_and_report_plexset_scoring_reads_the_main_search_rows(tmp_path, m
                         lambda fdc=None, **kwargs: pd.DataFrame(index=range(len(fdc))))
     seen = {}
 
-    def scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, scan_coeffs=None,
+    def scoring(rows, target_decoy_ratio, results_folder, fdr_threshold, output_level, scan_coeffs=None,
                 scan_cycles=None):
         seen["scan_coeffs"] = scan_coeffs
         seen["features"] = fdr_plexset.set_features(rows, scan_coeffs, scan_cycles)

@@ -342,8 +342,7 @@ class TestRunPlexScoring:
                 {"share_of_total_gain": [1.0], "share_of_total_gain_sd": [0.0]}, index=pd.Index(["x"], name="feature"))
 
         monkeypatch.setattr(fdr_plexset, "fit_plex_scoring", fitted)
-        monkeypatch.setattr(config.args, "output_level", 3)
-        score, q = run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
+        score, q = run_plex_scoring(rows, 1.0, str(tmp_path), 0.01, output_level=3)
         # A's decoy channel row gets A's values; C, seen only in the decoy channel, has none
         assert score.tolist()[:3] == [0.0, 0.0, 1.0]
         assert np.isnan(score.iloc[3]) and np.isnan(q.iloc[3])
@@ -356,15 +355,13 @@ class TestRunPlexScoring:
 
     def test_nothing_fitted_leaves_nan_and_still_writes_the_table(self, tmp_path, monkeypatch):
         rows = _rows(untag_prec=["A_2", "B_2"], is_decoy=[False, True], PredVal=[0.9, 0.5])
-        monkeypatch.setattr(config.args, "output_level", 3)
-        score, q = run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
+        score, q = run_plex_scoring(rows, 1.0, str(tmp_path), 0.01, output_level=3)
         assert score.isna().all() and q.isna().all()
         assert os.path.exists(os.path.join(tmp_path, DEBUG_FILES, FEATURE_FILE))
 
-    def test_the_table_only_with_debug(self, tmp_path, monkeypatch):
+    def test_the_table_only_at_output_level_3(self, tmp_path):
         rows = _rows(untag_prec=["A_2", "B_2"], is_decoy=[False, True], PredVal=[0.9, 0.5])
-        monkeypatch.setattr(config.args, "output_level", 1)
-        run_plex_scoring(rows, 1.0, str(tmp_path), 0.01)
+        run_plex_scoring(rows, 1.0, str(tmp_path), 0.01, output_level=1)
         assert not os.listdir(tmp_path)
 
 
@@ -448,18 +445,17 @@ class TestScoringReportFigures:
     Qvalue and the top features' distributions only at --output_level 3, in
     debug/plots/."""
 
-    def _write(self, tmp_path, debug, monkeypatch):
-        monkeypatch.setattr(config.args, "output_level", 3 if debug else 1)
+    def _write(self, tmp_path, output_level):
         features = TestPlotFeatureDistributions._features().with_columns(
             PredVal=pl.Series(np.linspace(0, 1, 40)))
         write_scoring_report(features, TestPlotFeatureDistributions._importance("good", "sparse"),
-                             str(tmp_path), 0.01, unit="plex set")
+                             str(tmp_path), 0.01, unit="plex set", output_level=output_level)
 
-    def test_without_debug(self, tmp_path, monkeypatch):
-        self._write(tmp_path, False, monkeypatch)
+    def test_below_output_level_3(self, tmp_path):
+        self._write(tmp_path, 1)
         assert set(os.listdir(tmp_path)) == {IMPORTANCE_PLOT, SCORE_PLOT}
 
-    def test_with_debug(self, tmp_path, monkeypatch):
-        self._write(tmp_path, True, monkeypatch)
+    def test_at_output_level_3(self, tmp_path):
+        self._write(tmp_path, 3)
         assert set(os.listdir(tmp_path)) == {IMPORTANCE_PLOT, SCORE_PLOT, "debug"}
         assert set(os.listdir(tmp_path / "debug" / "plots")) == {IDS_PLOT, ECDF_PLOT, HIST_PLOT}

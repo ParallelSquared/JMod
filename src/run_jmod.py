@@ -866,7 +866,7 @@ def _mbr_library_rts(experiment, combined_ids, decoy_ids):
     """mbr_library_rts at the run's FDR.  With --output_level 3 its plots are pages of
     <experiment folder>/MBR_PLOTS (datestamped if one is there already); without,
     they are not drawn."""
-    if not config.debug():
+    if experiment.output_level < 3:
         return mbr_library_rts(combined_ids, experiment.fdr, decoy_ids=decoy_ids)
     out = datestamped(os.path.join(experiment.experiment_dir, MBR_PLOTS))
     part = out + ".part"
@@ -1051,7 +1051,8 @@ def first_search(experiment, DIAspectra, spectrumLibrary, mass_tag, SILAC, resul
         # Only the timeplex first search uses MS1 features: it starts from them
         dino_features = _load_features(experiment, runState.file_name.replace("\\","/"))
         funcs, updated_targets, elution_fwhm = MZRTfit_timeplex(DIAspectra, target_view, dino_features, (experiment.ppm * 1e-6), results_folder=results_folder_path,
-                                        ms2=experiment.ms2_align, runState=runState)
+                                        ms2=experiment.ms2_align, runState=runState,
+                                        output_level=experiment.output_level)
         del dino_features
         # Timeplex path doesn't compute elution SD yet — use the historical default.
         vote_sigma = 1.0
@@ -1065,6 +1066,7 @@ def first_search(experiment, DIAspectra, spectrumLibrary, mass_tag, SILAC, resul
             results_folder=results_folder_path,
             ms2=experiment.ms2_align, mass_tag=mass_tag, SILAC=SILAC,
             return_rt_models=experiment.predict_decoys, runState=runState,
+            output_level=experiment.output_level,
         )
 
     del target_view
@@ -1444,17 +1446,19 @@ def score_and_report(experiment, decoylib_search_path, DIAspectra, spectrumLibra
                                                        rt_sigma=rt_sigma, im_scale=im_scale)
     ids = add_row_features(ids, list_cols, DIAspectra, spectrumLibrary, mass_tag, SILAC, timeplex,
                            elution_fwhm, im_tol, runState.opt_ms2_tol)
-    ids = score_ids(ids, DIAspectra, scans, mass_tag, SILAC, ratio, results_folder)
+    ids = score_ids(ids, DIAspectra, scans, mass_tag, SILAC, ratio, results_folder,
+                    output_level=experiment.output_level)
     ids, scans, channel_ids = quantify_ms1(ids, large_prec, scans, mass_tag, SILAC, DIAspectra,
                                            runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
-    ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder)
+    ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder,
+                      output_level=experiment.output_level)
     del channel_ids
     ids = protein_fdr(ids, experiment.fdr, mode=experiment.protein_groups, target_decoy_ratio=ratio)
     ids = add_ms1_quality(ids)
     report_id_counts(ids, results_folder)
     write_id_plots(ids, results_folder)
-    write_results(ids, list_cols, results_folder)
-    if config.full_output():
+    write_results(ids, list_cols, results_folder, output_level=experiment.output_level)
+    if experiment.output_level >= 2:
         merge_main_search(decoylib_search_path, os.path.join(runState.results_folder, SEARCH_CANDIDATES))
 
 

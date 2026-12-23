@@ -20,10 +20,6 @@ class TestOutputLevel:
     def test_1_by_default(self):
         assert config.parser.parse_args([]).output_level == 1
 
-    @pytest.mark.parametrize("level, full, debug", [(1, False, False), (2, True, False), (3, True, True)])
-    def test_what_each_level_writes(self, monkeypatch, level, full, debug):
-        monkeypatch.setattr(config.args, "output_level", level)
-        assert (config.full_output(), config.debug()) == (full, debug)
 
 
 class TestDataFileFlag:

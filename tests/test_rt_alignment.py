@@ -357,11 +357,10 @@ class TestEmpiricalFit:
     def teardown_class(cls):
         cls.temp_dir.cleanup()
 
-    @pytest.mark.parametrize("debug", [False, True])
-    def test_percentile_plots_only_with_debug(self, tmp_path, monkeypatch, debug):
-        monkeypatch.setattr(config.args, "output_level", 3 if debug else 1)
+    @pytest.mark.parametrize("output_level", [1, 2, 3])
+    def test_percentile_plots_only_at_output_level_3(self, tmp_path, output_level):
         try:
-            empirical_fit(self.output_df, str(tmp_path))
+            empirical_fit(self.output_df, output_level, str(tmp_path))
         except RuntimeError as e:
             if "Optimal parameters not found" in str(e):
                 pytest.skip("")
@@ -370,7 +369,7 @@ class TestEmpiricalFit:
         assert not [n for n in os.listdir(tmp_path) if n.endswith(".png")]
         debug_dir = tmp_path / "debug" / "plots"
         written = os.listdir(debug_dir) if debug_dir.exists() else []
-        assert bool(written) == debug
+        assert bool(written) == (output_level == 3)
         assert all(n.startswith(("Percentile_", "rt_residuals_p")) for n in written)
 
     def test_empirical_fit_runs_without_error(self):
@@ -378,6 +377,7 @@ class TestEmpiricalFit:
         try:
             cor_filter, emp_rt_spl = empirical_fit(
                 self.output_df,
+                1,
                 self.test_results_dir
             )
 
@@ -415,7 +415,7 @@ def test_empirical_fit_uses_the_cleanest_percentile_when_none_converges(monkeypa
     from src import config
     monkeypatch.setattr(constants, "max_num_prelim_search", 12_000)
 
-    cor_filter, _ = empirical_fit(df, results_folder=None)
+    cor_filter, _ = empirical_fit(df, 1, results_folder=None)
 
     assert cor_filter.sum() > 800
     assert q[cor_filter].min() > 0.98          # the top-2% set, not 97 or lower

@@ -198,11 +198,11 @@ def write_full_parquet(df, path):
     pq.write_table(pa.Table.from_arrays(arrays, names=[str(c) for c in df.columns]), path)
 
 
-def write_results(fdx_quant, fdc_list_cols, results_folder):
+def write_results(fdx_quant, fdc_list_cols, results_folder, output_level):
     """Into *results_folder*: ALL_PRECURSORS, every scored precursor (targets and
     decoys, at any q-value, the decoy channel flagged by is_decoy_channel), and
     FILTERED_IDS, the run's IDs (filtered_ids), both with ID_COLUMNS.  With full
-    output (config.full_output), ALL_PRECURSORS_FULL too: every scored precursor with
+    output (*output_level* 2 or 3), ALL_PRECURSORS_FULL too: every scored precursor with
     every column, its list columns (*fdc_list_cols*) joined back on, which is
     done only then."""
     logger.info("")
@@ -211,7 +211,7 @@ def write_results(fdx_quant, fdc_list_cols, results_folder):
     fdx_quant[columns].to_parquet(os.path.join(results_folder, ALL_PRECURSORS), index=False)
     fdx_quant.loc[filtered_ids(fdx_quant), columns].to_parquet(os.path.join(results_folder, FILTERED_IDS),
                                                                index=False)
-    if config.full_output():
+    if output_level >= 2:
         # Parquet: it writes faster and far smaller than CSV, and the fragment
         # list columns stay lists
         full = fdx_quant.merge(fdc_list_cols.to_pandas(), on="__fdc_idx", how="left").drop(columns=["__fdc_idx"])

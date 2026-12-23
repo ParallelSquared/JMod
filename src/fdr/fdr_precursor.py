@@ -61,7 +61,7 @@ XGB_MAX_DEPTH = 10
 XGB_ROUNDS = 500
 
 
-def score_precursors(fdc, target_decoy_ratio, model_type="rf", fdr_t=None, folder=None):
+def score_precursors(fdc, target_decoy_ratio, output_level, model_type="rf", fdr_t=None, folder=None):
     """
     Parameters
     ----------
@@ -149,6 +149,6 @@ def score_precursors(fdc, target_decoy_ratio, model_type="rf", fdr_t=None, folde
         from src.fdr.report import write_scoring_report
         table = pl.from_pandas(X.rename(columns=str).reset_index(drop=True)).with_columns(
             pl.Series("is_decoy", is_decoy), pl.Series("PredVal", output), pl.Series("Qvalue", qvalues))
-        write_scoring_report(table, importance, folder, fdr_t, unit="precursor")
+        write_scoring_report(table, importance, folder, fdr_t, unit="precursor", output_level=output_level)
 
     return fdc
