@@ -57,34 +57,20 @@ def _find_run_folder(output_dir):
 
 
 def _run_experiment(config, temp_dir):
-    """Write *config* as a config JSON in *temp_dir* and run JMod on it.
-
-    config.args and config's module settings outlive an experiment, so they
-    are reset to the defaults first and restored afterwards: no fixture's
-    settings (SILAC, --mbr) carry over into the next
-    fixture, or into the unit tests that run after these.  Returns (the config
-    JSON's path, the exit code or None).
+    """Write *config* as a config JSON in *temp_dir* and run JMod on it, as
+    --config_json.  Returns (the config JSON's path, the exit code or None).
     """
     temp_config_path = os.path.join(temp_dir, 'test_config.json')
     with open(temp_config_path, 'w') as f:
         json.dump(config, f)
 
     from src.run_jmod import main
-    import src.config as config_module
 
-    saved_args = dict(vars(config_module.args))
-    saved_settings = dict(vars(config_module))
-    vars(config_module.args).update(vars(config_module.parser.parse_args([])))
-    config_module.args.config_json = temp_config_path
     exit_code = None
     try:
-        main()
+        main(["--config_json", temp_config_path])
     except SystemExit as e:
         exit_code = e.code
-    finally:
-        vars(config_module.args).clear()
-        vars(config_module.args).update(saved_args)
-        vars(config_module).update(saved_settings)
     return temp_config_path, exit_code
 
 

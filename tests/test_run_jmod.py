@@ -13,7 +13,8 @@ import pandas as pd
 import polars as pl
 import types
 from src.utils.io.read_output import MainSearchFiles, MainSearchRows
-from tests.models.test_experiment import make_experiment
+from tests.models.test_experiment import make_experiment, options
+from src.default_dict import default_dict
 from src.mass_tags import available_tags, set_config_tag, tag_library
 from src.models.experiment import settle
 from src.models.spec_lib.library_store import SpectrumLibraryStore
@@ -21,17 +22,38 @@ from src.utils.chem import mass
 from src.utils.misc_functions import frag_to_peak
 
 
+def command_line(typed):
+    """*typed* (options by name) as a command line: each by its first flag in
+    default_dict, a list once per value, True as the flag alone, None not at all."""
+    argv = []
+    for name, value in typed.items():
+        flag = default_dict[name]["flags"][0]
+        for one in (value if isinstance(value, list) else [value]):
+            if one is True:
+                argv.append(flag)
+            elif one is not None:
+                argv += [flag, str(one)]
+    return argv
+
+
 @pytest.fixture
-def experiment(monkeypatch, tmp_path, combined):
-    """main() over two data files, with the library build stubbed out.
+def command(tmp_path):
+    """The options typed for main() over two data files, by name; a test
+    changes them before calling main."""
+    return {"mzml": ["a.mzML", "b.mzML"], "speclib": "lib.tsv",
+            "output_folder": str(tmp_path / "experiment"),   # made by main()
+            "temp_dir": str(tmp_path / "temp")}
+
+
+@pytest.fixture
+def experiment(monkeypatch, command, combined):
+    """run_jmod, its main() run on the command line *command* gives, with the
+    library build stubbed out.
 
     Each test supplies its own process_run.
     """
-    monkeypatch.setattr(config.args, "mzml", ["a.mzML", "b.mzML"])
-    monkeypatch.setattr(config.args, "speclib", "lib.tsv")
-    monkeypatch.setattr(config.args, "output_folder", str(tmp_path / "experiment"))   # made by main()
-    monkeypatch.setattr(config.args, "temp_dir", str(tmp_path / "temp"))
-    monkeypatch.setattr(config.args, "config_json", None)
+    main = run_jmod.main
+    monkeypatch.setattr(run_jmod, "main", lambda: main(command_line(command)))
     monkeypatch.setattr(run_jmod, "set_log_filepath", lambda path: None)
     monkeypatch.setattr(run_jmod, "_log_jmod_version", lambda experiment_dir: None)
     monkeypatch.setattr(run_jmod, "build_library", lambda *args: SimpleNamespace(target_decoy_ratio=1.0))
@@ -145,8 +167,8 @@ class TestExperimentFolder:
         assert parents == [str(tmp_path / "experiment")] * 2  # the runs' results folders go in it
         assert (tmp_path / "experiment" / "JMod_config.json").is_file()
 
-    def test_a_missing_output_folder_is_made_with_its_parents(self, experiment, monkeypatch, tmp_path):
-        monkeypatch.setattr(config.args, "output_folder", str(tmp_path / "new" / "my_experiment"))
+    def test_a_missing_output_folder_is_made_with_its_parents(self, experiment, command, monkeypatch, tmp_path):
+        command["output_folder"] = str(tmp_path / "new" / "my_experiment")
         monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         assert (tmp_path / "new" / "my_experiment" / "JMod_config.json").is_file()
@@ -185,13 +207,13 @@ class TestExperimentFolder:
         (stamped,) = (tmp_path / "experiment").glob("JMod_Results_*")
         assert (stamped / "JMod_config.json").is_file()
 
-    def test_without_an_output_folder_jmod_results_goes_in_the_data_files_folder(self, experiment, monkeypatch,
-                                                                                 tmp_path):
+    def test_without_an_output_folder_jmod_results_goes_in_the_data_files_folder(self, experiment, command,
+                                                                                 monkeypatch, tmp_path):
         data = tmp_path / "data"
         data.mkdir()
         (data / "a.mzML").write_text("")
-        monkeypatch.setattr(config.args, "output_folder", None)
-        monkeypatch.setattr(config.args, "mzml", [str(data / "a.mzML")])
+        command["output_folder"] = None
+        command["mzml"] = [str(data / "a.mzML")]
         monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         assert (data / "JMod_Results" / "JMod_config.json").is_file()
@@ -200,28 +222,29 @@ class TestExperimentFolder:
 class TestExperimentConfig:
     def test_config_lists_every_data_file_by_its_absolute_path(self, experiment, monkeypatch, tmp_path):
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
+        searched = []
+        monkeypatch.setattr(experiment, "process_run",
+                            lambda experiment, runState, *rest: searched.append(runState.file_name) or _finish(runState))
         experiment.main()
         written = json.loads((tmp_path / "experiment" / "JMod_config.json").read_text())
         here = tmp_path.as_posix()
         assert written["mzml"] == [f"{here}/a.mzML", f"{here}/b.mzML"]
         assert written["speclib"] == f"{here}/lib.tsv"
-        assert config.args.mzml == ["a.mzML", "b.mzML"]  # the run itself uses them as given
+        assert searched == ["a.mzML", "b.mzML"]  # the runs themselves use them as given
 
     def test_each_runs_config_names_its_file_by_its_absolute_path(self, monkeypatch, tmp_path):
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(config.args, "speclib", "../lib.tsv")
         runState = SimpleNamespace(file_name="a.mzML", results_folder=str(tmp_path))
         run_jmod._write_run_config(make_experiment(speclib="../lib.tsv"), runState)
         written = json.loads((tmp_path / "config.json").read_text())   # at the top of the run folder
         assert written["mzml"] == f"{tmp_path.as_posix()}/a.mzML"
         assert written["speclib"] == f"{tmp_path.parent.as_posix()}/lib.tsv"
 
-    def test_folder_is_recorded_as_its_files(self, experiment, monkeypatch, tmp_path):
+    def test_folder_is_recorded_as_its_files(self, experiment, command, monkeypatch, tmp_path):
         folder = tmp_path / "data"
         folder.mkdir()
         (folder / "c.mzML").write_text("")
-        monkeypatch.setattr(config.args, "mzml_folder", str(folder))
+        command["mzml_folder"] = str(folder)
         monkeypatch.setattr(experiment, "process_run", lambda experiment, runState, *rest: _finish(runState))
         experiment.main()
         written = json.loads((tmp_path / "experiment" / "JMod_config.json").read_text())
@@ -306,10 +329,10 @@ class TestCombinedResults:
 
 class TestMatchBetweenRuns:
     @pytest.fixture
-    def mbr_experiment(self, experiment, monkeypatch):
+    def mbr_experiment(self, experiment, command, monkeypatch):
         """The two-file experiment with --mbr, recording each run's results
         parent and use_emp_rt, and the input to build_mbr_library."""
-        monkeypatch.setattr(config.args, "mbr", True)
+        command["mbr"] = True
         runs, mbr_inputs = [], []
 
         def process_run(experiment, runState, *rest):
@@ -336,22 +359,12 @@ class TestMatchBetweenRuns:
         assert mbr_experiment.mbr_inputs == [("combined IDs", experiment_dir)]
         assert not (tmp_path / "experiment" / "mbr_library").exists()
 
-    def test_the_final_pass_leaves_the_options_as_they_were(self, experiment, mbr_experiment, monkeypatch):
-        """use_emp_rt is set on the final pass's own Experiment, not in config.args,
-        so nothing after the final pass searches with it."""
-        monkeypatch.setattr(config.args, "use_emp_rt", False)
-        experiment.main()
-        assert config.args.use_emp_rt is False
-
     def test_the_mbr_library_is_built_with_a_tag_that_has_no_decoy_channel(self, experiment, monkeypatch):
         """The MBR pass reads the input library again, so it is read with the tag
         without the channel JMod invented, which no library is tagged with; the
         entries are then tagged with the tag that has it."""
         from src.models.experiment import settle
-        monkeypatch.setattr(config.args, "tag", "PSMtag_5plex")
-        monkeypatch.setattr(config.args, "channels", "0,4,8,12")
-        monkeypatch.setattr(config.args, "decoy_channel", "auto")
-        settled = settle(config.args, "dir")
+        settled = settle(options(tag="PSMtag_5plex", channels="0,4,8,12", decoy_channel="auto"), "dir")
 
         read_with, tagged_with = [], []
         monkeypatch.setattr(experiment, "write_mbr_library",
@@ -367,8 +380,8 @@ class TestMatchBetweenRuns:
         assert tagged_with[0].decoy_channel == "16"              # the tag with the decoy channel
         assert tagged_with[0].channel_names == ["0", "4", "8", "12", "16"]
 
-    def test_single_file_skips_mbr(self, experiment, mbr_experiment, monkeypatch, app_log, tmp_path):
-        monkeypatch.setattr(config.args, "mzml", ["a.mzML"])
+    def test_single_file_skips_mbr(self, experiment, command, mbr_experiment, monkeypatch, app_log, tmp_path):
+        command["mzml"] = ["a.mzML"]
         experiment.main()
         assert mbr_experiment.runs == [("a.mzML", str(tmp_path / "experiment"), False)]
         assert any("skipping match between runs" in r.getMessage() for r in app_log)
@@ -380,9 +393,6 @@ def finished(request, monkeypatch, tmp_path, combined):
     --combine_results; the library step recorded instead of run.  Tests add
     the experiment's files.  Its runs are written as JMod writes them now, and
     as older JMod did, into each run's outputs/ folder with a longer params.txt."""
-    for name in ("config_json", "speclib", "mzml", "make_library", "combine_results"):
-        monkeypatch.setattr(config.args, name, getattr(config.args, name))  # restored after
-    monkeypatch.setattr(config, "cli_args", {})
     monkeypatch.setattr(run_jmod, "set_log_filepath", lambda path: None)
     monkeypatch.setattr(run_jmod, "_log_jmod_version", lambda experiment_dir: None)
     library_inputs = []
@@ -444,6 +454,11 @@ class TestMbrPlots:
         assert len(list(tmp_path.glob("mbr_*.pdf"))) == 1
 
 
+def _make_library(experiment_dir, *argv):
+    """run_make_library for --make_library *experiment_dir*, and *argv* typed too."""
+    run_jmod.run_make_library(*config.parse_args(["--make_library", str(experiment_dir), *argv]))
+
+
 class TestMakeLibrary:
     """--make_library builds a finished experiment's MBR library, without searching."""
 
@@ -451,8 +466,7 @@ class TestMakeLibrary:
         import polars as pl
         ids = pl.DataFrame({"untag_prec": ["AAA_2"], "run_idx": [1]})
         ids.write_parquet(finished.dir / "combined_filtered_IDs.parquet")
-        monkeypatch.setattr(config.args, "make_library", str(finished.dir))
-        run_jmod.main()
+        run_jmod.main(["--make_library", str(finished.dir)])
         assert finished.combined == []  # nothing recombined
         assert [i.equals(ids) for i, _ in finished.library_inputs] == [True]
         assert not (finished.dir / "mbr_library").exists()  # the library goes in the experiment folder
@@ -460,7 +474,7 @@ class TestMakeLibrary:
     def test_an_older_experiment_is_combined_first_from_its_runs(self, finished):
         # No JMod_config.json and no experiment report: the settings are a run's,
         # the runs go by name, and the ratio is the library's from params.txt
-        run_jmod.run_make_library(str(finished.dir))
+        _make_library(finished.dir)
         (run_folders, experiment_dir, ratio, _), = finished.combined
         assert run_folders == {1: str(finished.dir / "a_results"), 2: str(finished.dir / "b_results")}
         assert (experiment_dir, ratio) == (str(finished.dir), 0.95)
@@ -469,21 +483,20 @@ class TestMakeLibrary:
     def test_runs_are_numbered_in_the_order_of_the_data_files(self, finished):
         (finished.dir / "JMod_config.json").write_text(json.dumps({"speclib": str(finished.library),
                                                                   "mzml": ["b.mzML", "a.mzML"]}))
-        run_jmod.run_make_library(str(finished.dir))
+        _make_library(finished.dir)
         (run_folders, *_), = finished.combined
         assert run_folders == {1: str(finished.dir / "b_results"), 2: str(finished.dir / "a_results")}
 
-    def test_a_moved_library_is_given_on_the_command_line(self, finished, monkeypatch, tmp_path):
+    def test_a_moved_library_is_given_on_the_command_line(self, finished, tmp_path):
         moved = tmp_path / "moved.tsv"
         moved.write_text("")
-        monkeypatch.setattr(config, "cli_args", {"speclib": str(moved)})
-        run_jmod.run_make_library(str(finished.dir))
+        _make_library(finished.dir, "-l", str(moved))
         assert [speclib for _, speclib in finished.library_inputs] == [str(moved).replace("\\", "/")]
 
     def test_a_missing_library_stops_before_anything_is_combined(self, finished):
         finished.library.unlink()
         with pytest.raises(JModError, match="Spectral library not found"):
-            run_jmod.run_make_library(str(finished.dir))
+            _make_library(finished.dir)
         assert finished.combined == [] and not (finished.dir / "mbr_library").exists()
 
 
@@ -538,15 +551,14 @@ class TestCombineResults:
 
     def test_the_runs_are_combined_again_even_with_combined_ids(self, finished, monkeypatch):
         (finished.dir / "combined_filtered_IDs.parquet").write_text("an earlier combination")
-        monkeypatch.setattr(config.args, "combine_results", str(finished.dir))
-        run_jmod.main()
+        run_jmod.main(["--combine_results", str(finished.dir)])
         (run_folders, experiment_dir, ratio, _), = finished.combined
         assert run_folders == {1: str(finished.dir / "a_results"), 2: str(finished.dir / "b_results")}
         assert (experiment_dir, ratio) == (str(finished.dir), 0.95)
 
     def test_no_library_is_read_or_made(self, finished):
         finished.library.unlink()  # the library the runs were searched with is not needed
-        run_jmod.run_combine_results(str(finished.dir))
+        run_jmod.run_combine_results(config.parse_args(["--combine_results", str(finished.dir)])[0])
         assert len(finished.combined) == 1
         assert finished.library_inputs == [] and not (finished.dir / "mbr_library").exists()
 
@@ -591,10 +603,7 @@ class TestPretaggedLibrary:
     def _searched(cls, monkeypatch, tmp_path, channels):
         """The searched library for *channels* of the tag, built as run_experiment builds it."""
         library_path = cls._labelled_with_channel_0(tmp_path)
-        monkeypatch.setattr(config.args, "tag", cls.TAG)
-        monkeypatch.setattr(config.args, "channels", channels)
-        monkeypatch.setattr(config.args, "decoy_channel", "auto")
-        experiment = settle(config.args)
+        experiment = settle(options(tag=cls.TAG, channels=channels, decoy_channel="auto"))
         targets, tagged, source_channel = run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None,
                                                                 experiment.mods)
         searched = run_jmod.prepare_library(experiment, targets, str(tmp_path / "mmap"), experiment.mass_tag,
@@ -637,9 +646,7 @@ class TestPretaggedLibrary:
     def test_a_tag_far_from_every_channel_is_refused(self, monkeypatch, tmp_path):
         """A library tagged with something that is not this tag: its mass is no channel's."""
         library_path = self._labelled_with_channel_0(tmp_path)
-        monkeypatch.setattr(config.args, "tag", "mTRAQ")
-        monkeypatch.setattr(config.args, "channels", None)
-        experiment = settle(config.args)
+        experiment = settle(options(tag="mTRAQ", channels=None))
         with pytest.raises(JModError, match="it is not this tag"):
             run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None, experiment.mods)
 
@@ -647,10 +654,7 @@ class TestPretaggedLibrary:
 class TestInspectLibrary:
     def test_the_report_is_logged(self, monkeypatch, app_log):
         from tests.models.spec_lib.test_library_store import FIXTURE_DIR
-        monkeypatch.setattr(config.args, "inspect_library", os.path.join(FIXTURE_DIR, "library_edgecases.tsv"))
-        monkeypatch.setattr(config.args, "tag", "None")
-        monkeypatch.setattr(config.args, "SILAC", None)
-        run_jmod.main()
+        run_jmod.main(["--inspect_library", os.path.join(FIXTURE_DIR, "library_edgecases.tsv")])
         messages = [r.getMessage() for r in app_log]
         assert any(m.startswith("Modification") for m in messages)
         assert not _errors(app_log)
@@ -768,7 +772,6 @@ def _score_and_report(monkeypatch, search_file, spectra, library, mass_tag=None,
     from src import run_jmod
     merged = []
     monkeypatch.setattr(run_jmod, "merge_main_search", lambda *args: merged.append(args))
-    monkeypatch.setattr(config.args, "output_level", 2 if full_output else 1)
     run_state = types.SimpleNamespace(results_folder=os.path.dirname(os.path.dirname(str(search_file))),
                                       opt_ms1_tol=20e-6, opt_ms2_tol=10e-6, opt_rt_tol=1.0, opt_im_precision=0.01,
                                       opt_im_accuracy=None, target_decoy_ratio=1.0)

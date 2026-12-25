@@ -1821,7 +1821,7 @@ def ms2_tolerance(file_name, ms1_tol, mz_tol):
     # instead of borrowing the MS1 one, for every input type, and drop this gate.
     # TODO: on .d input a user-set MS2 tolerance (--ppm 15) is silently ignored;
     # only --ms1_ppm reaches MS2, and it sets MS1 too.  Let an explicit --ppm win
-    # here (config.cli_args holds the typed options), or at least warn that it is
+    # here (config.parse_args gives the typed options), or at least warn that it is
     # ignored.
     if file_name.rstrip("/\\").lower().endswith(".d"):
         ms2_ppm = round(float(ms1_tol) * 1e6, 5)

@@ -1,7 +1,3 @@
-"""
-Alternative conftest.py that avoids the config import issue
-This approach modifies sys.argv before any imports
-"""
 #  Copyright (c) 2026 Parallel Squared Technology Institute
 #
 #  Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,31 +19,11 @@ os.environ['NUMBA_DISABLE_JIT'] = '1'
 
 import pytest
 import sys
-from unittest.mock import Mock, patch
-from src.utils.logger import logger
-
-# Save original argv
-original_argv = sys.argv.copy()
-
-# Set minimal argv to prevent argparse issues
-sys.argv = ['pytest']
 
 # Add the parent directory to the path so we can import JMod modules
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-# Now we can safely import config without argparse errors
-try:
-    import src.config as config
-except Exception as e:
-    # If config still fails, create a complete mock
-    logger.warning(f"Warning: Could not import config, using mock: {e}")
-    config = Mock()
-    config.args = Mock()
-    config.args.tag = None
-    sys.modules['config'] = config
-
-# Restore original argv
-sys.argv = original_argv
+from src.utils.logger import logger
 
 @pytest.fixture
 def app_log():

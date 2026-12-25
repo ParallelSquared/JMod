@@ -62,36 +62,44 @@ from src.multi_run import (combine_runs, first_pass_decoy_ids, library_untag_pre
 from src.utils.logger import logger, set_log_filepath
 
 
-def main(GUI_config_json=None):
+def main(argv=None, GUI_config_json=None):
     """Run JMod on every mass spec file in the configuration, or with
     --make_library only build an earlier experiment's MBR library, with
     --combine_results only combine its runs again, or with --inspect_library
-    only report a library's modifications."""
+    only report a library's modifications.  *argv* is the command line
+    (sys.argv[1:] when None); the GUI gives an empty one and its experiment's
+    config JSON, *GUI_config_json*."""
     try:
         # Before any worker thread calls numba (see numba_threads)
         prime_type_cache()
-        if config.args.inspect_library:
-            run_inspect_library(config.args.inspect_library)
-        elif config.args.make_library:
-            run_make_library(config.args.make_library)
-        elif config.args.combine_results:
-            run_combine_results(config.args.combine_results)
+        args, typed = config.parse_args(argv)
+        if args.inspect_library:
+            run_inspect_library(args)
+        elif args.make_library:
+            run_make_library(args, typed)
+        elif args.combine_results:
+            run_combine_results(args)
         else:
-            run_experiment(GUI_config_json)
+            run_experiment(args, typed, GUI_config_json)
     except Exception as e:
         report_error(e, "JMod stopped")
 
 
-def run_experiment(GUI_config_json=None):
+def run_experiment(args, typed, GUI_config_json=None):
     """Set up the experiment, build the library once, and run every mass spec file.
+
+    *args* and *typed* are the command line's options (config.parse_args);
+    *GUI_config_json*, when the GUI started the experiment, is its config JSON.
 
     With --mbr every file is searched twice: a first pass against the input
     library, written to first_pass/, then the final pass against a
     match-between-runs library built from the first pass's IDs.
     """
-    config.setup(GUI_config_json)
-    experiment = settle(config.args, from_GUI=config.ran_from_GUI)
-    experiment_dir = _start_experiment_log(experiment)
+    if GUI_config_json:
+        args.config_json = GUI_config_json
+    warnings = config.setup(args, typed)
+    experiment = settle(args, from_GUI=GUI_config_json is not None)
+    experiment_dir = _start_experiment_log(experiment, typed, warnings)
     _write_experiment_config(experiment_dir, experiment)
     # Files written and read back mid-run go here, on local disk, not in the
     # output folder (see src/utils/temp_dir.py)
@@ -225,7 +233,7 @@ def _match_between_runs(experiment, combined_ids, first_pass_runs, mass_tag, SIL
     _combine(experiment_mbr, completed_run_folders, experiment.experiment_dir, target_decoy_ratio)
 
 
-def run_make_library(experiment_dir):
+def run_make_library(args, typed):
     """--make_library: build the match-between-runs library of an experiment
     that has already run, without searching anything.
 
@@ -236,14 +244,17 @@ def run_make_library(experiment_dir):
     which is made from the run folders first if the experiment has none.  The
     library goes in the experiment folder, as with --mbr (write_mbr_library);
     one run gives a library of its own IDs at their RTs.  The log is a
-    JMod_log.log in *experiment_dir*, datestamped beside the experiment's own.
+    JMod_log.log in the experiment folder (--make_library), datestamped beside
+    the experiment's own.  *args* and *typed* are the command line's options
+    (config.parse_args).
     """
+    experiment_dir = args.make_library
     if not os.path.isdir(experiment_dir):
         raise JModError(f"Experiment folder not found: {experiment_dir}")
     run_folders = _completed_run_folders(experiment_dir)
-    config.args.config_json = _experiment_settings_json(experiment_dir, run_folders)
-    config.setup()
-    experiment = settle(config.args, experiment_dir)
+    args.config_json = _experiment_settings_json(experiment_dir, run_folders)
+    warnings = config.setup(args, typed)
+    experiment = settle(args, experiment_dir)
     # The library is only read after the runs are combined and aligned: check
     # it is there before any of that
     if not os.path.isfile(experiment.speclib):
@@ -254,7 +265,7 @@ def run_make_library(experiment_dir):
     set_log_filepath(datestamped(os.path.join(experiment_dir, "JMod_log.log")))
     logger.info(f"Match between runs for {os.path.abspath(experiment_dir)}")
     logger.info(f"Settings from {experiment.config_json}")
-    for warning in config.config_warnings:
+    for warning in warnings:
         logger.warning(warning)
     logger.info(f"Library: {experiment.speclib}")
     logger.info(f"{len(run_folders)} completed run(s)")
@@ -268,35 +279,39 @@ def run_make_library(experiment_dir):
     logger.info(f"Search with it: -l {os.path.abspath(mbr_lib_path)} --use_emp_rt")
 
 
-def run_inspect_library(lib_file):
-    """--inspect_library: log *lib_file*'s modifications, what the
+def run_inspect_library(args):
+    """--inspect_library: log the library's modifications, what the
     --strip_mod / --add_fixed_mod / --add_variable_mod given would do to them,
-    and what would stop JMod loading it with the --tag given.  Reads the
-    library only; no folder or log file is made."""
-    experiment = settle(config.args)
+    and what would stop JMod loading it with the --tag given.  *args* are the
+    command line's options (config.parse_args).  Reads the library only; no
+    folder or log file is made."""
+    experiment = settle(args)
     log_labels(experiment)
     mass_tag = experiment.mass_tag_without_decoy
-    for line in spec_lib.format_library_report(spec_lib.inspect_library(lib_file, mass_tag, experiment.mod_edits)):
+    for line in spec_lib.format_library_report(spec_lib.inspect_library(experiment.inspect_library, mass_tag,
+                                                                        experiment.mod_edits)):
         logger.info(line)
 
 
-def run_combine_results(experiment_dir):
+def run_combine_results(args):
     """--combine_results: combine an experiment's finished runs again, without
     searching anything or reading the library: combined_filtered_IDs.parquet,
     experiment_report.pdf and experiment_qc_report.pdf (combine_runs), each
     datestamped beside any earlier ones.
 
     The runs are found and the library's target/decoy ratio read as for
-    --make_library.  The log is a JMod_log.log in *experiment_dir*,
-    datestamped beside the experiment's own.
+    --make_library.  The log is a JMod_log.log in the experiment folder
+    (--combine_results), datestamped beside the experiment's own.  *args* are
+    the command line's options (config.parse_args).
     """
+    experiment_dir = args.combine_results
     if not os.path.isdir(experiment_dir):
         raise JModError(f"Experiment folder not found: {experiment_dir}")
     run_folders = _completed_run_folders(experiment_dir)
     set_log_filepath(datestamped(os.path.join(experiment_dir, "JMod_log.log")))
     logger.info(f"Combining the results of {os.path.abspath(experiment_dir)}", extra={"highlight": True})
     logger.info(f"{len(run_folders)} completed run(s)")
-    experiment = settle(config.args, experiment_dir)
+    experiment = settle(args, experiment_dir)
     combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders), experiment.fdr,
                  protein_mode=experiment.protein_groups)
     logger.info("")
@@ -479,7 +494,7 @@ def experiment_folder(wanted):
     return (inside if _is_empty_or_missing(inside) else datestamped(inside)), f"{wanted} already holds other files"
 
 
-def _start_experiment_log(experiment):
+def _start_experiment_log(experiment, typed, warnings):
     """Create the experiment folder, open the log there, and record the configuration.
 
     Everything the experiment makes goes in one folder: the log, the
@@ -487,7 +502,8 @@ def _start_experiment_log(experiment):
     needed, first_pass/, the MBR library (and with --output_level 3 its plots) and a
     memory-mapped library.  Where, from
     the output folder (-o, or the GUI's), or the first data file's folder when
-    there is none: see experiment_folder.  Returns it.
+    there is none: see experiment_folder.  *typed* are the options typed on the
+    command line and *warnings* the config JSON's (config.setup).  Returns it.
     """
     if experiment.output_folder is not None:
         wanted = experiment.output_folder
@@ -507,10 +523,10 @@ def _start_experiment_log(experiment):
         logger.info(f"Loaded configuration from GUI")
     elif experiment.config_json:
         logger.info(f"Loaded configuration from {experiment.config_json}")
-        overrides = {k: v for k, v in config.cli_args.items() if k != "config_json"}
+        overrides = {k: v for k, v in typed.items() if k != "config_json"}
         if overrides:
             logger.info(f"Command-line options overriding the config JSON: {overrides}")
-    for warning in config.config_warnings:
+    for warning in warnings:
         logger.warning(warning)
 
     # Log the configuration that will be used

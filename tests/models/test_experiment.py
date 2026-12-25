@@ -10,6 +10,14 @@ from src.models.spec_lib.spec_lib import mod_table, parse_mod_edits
 from src.utils.errors import JModError
 
 
+def options(**changes):
+    """config.parse_args' options for an empty command line, with *changes*:
+    what settle is given."""
+    args, _ = config.parse_args([])
+    vars(args).update(changes)
+    return args
+
+
 def make_experiment(**changes):
     """An Experiment of the default options (config.parser's) with *changes*:
     options by name, or what the experiment adds to them (experiment_dir,
@@ -86,90 +94,77 @@ class TestExperiment:
 
 
 class TestSettle:
-    def test_the_options_are_copied(self, monkeypatch):
-        monkeypatch.setattr(config.args, "mzml", ["a.mzML"])
-        experiment = settle(config.args)
-        config.args.mzml.append("b.mzML")
+    def test_the_options_are_copied(self):
+        args = options(mzml=["a.mzML"])
+        experiment = settle(args)
+        args.mzml.append("b.mzML")
         assert experiment.mzml == ["a.mzML"]
 
     def test_the_options_are_the_args(self):
-        experiment = settle(config.args)
-        assert all(getattr(experiment, name) == value for name, value in vars(config.args).items())
+        args = options()
+        experiment = settle(args)
+        assert all(getattr(experiment, name) == value for name, value in vars(args).items())
 
     def test_the_experiments_folders_and_flags(self):
-        experiment = settle(config.args, "experiment", "temp", "timsdata.dll", from_GUI=True)
+        experiment = settle(options(), "experiment", "temp", "timsdata.dll", from_GUI=True)
         assert (experiment.experiment_dir, experiment.temp_folder, experiment.bruker_sdk,
                 experiment.from_GUI) == ("experiment", "temp", "timsdata.dll", True)
 
     def test_a_folder_not_given_is_none(self):
-        experiment = settle(config.args)
+        experiment = settle(options())
         assert (experiment.experiment_dir, experiment.temp_folder, experiment.bruker_sdk,
                 experiment.from_GUI) == (None, None, None, False)
 
 
 class TestSettleLabels:
-    def test_the_tag_is_searched_with_its_decoy_channel_and_kept_without(self, monkeypatch):
-        monkeypatch.setattr(config.args, "tag", "PSMtag_5plex")
-        monkeypatch.setattr(config.args, "channels", "0,4,8,12")
-        monkeypatch.setattr(config.args, "decoy_channel", "auto")
-        experiment = settle(config.args)
+    def test_the_tag_is_searched_with_its_decoy_channel_and_kept_without(self):
+        experiment = settle(options(tag="PSMtag_5plex", channels="0,4,8,12", decoy_channel="auto"))
         assert experiment.mass_tag.decoy_channel == "16"
         assert experiment.mass_tag.channel_names == ["0", "4", "8", "12", "16"]
         assert experiment.mass_tag_without_decoy.decoy_channel is None
         assert experiment.mass_tag_without_decoy.channel_names == ["0", "4", "8", "12"]
         assert experiment.tag == "PSMtag_5plex"   # the option stays the name given
 
-    def test_no_decoy_channel_when_none_is_asked_for(self, monkeypatch):
-        monkeypatch.setattr(config.args, "tag", "PSMtag_5plex")
-        monkeypatch.setattr(config.args, "decoy_channel", "none")
-        experiment = settle(config.args)
+    def test_no_decoy_channel_when_none_is_asked_for(self):
+        experiment = settle(options(tag="PSMtag_5plex", decoy_channel="none"))
         assert experiment.mass_tag.decoy_channel is None
         assert experiment.mass_tag.channel_names == experiment.mass_tag_without_decoy.channel_names
 
-    def test_no_labels(self, monkeypatch):
-        monkeypatch.setattr(config.args, "tag", "None")
-        monkeypatch.setattr(config.args, "SILAC", None)
-        experiment = settle(config.args)
+    def test_no_labels(self):
+        experiment = settle(options(tag="None", SILAC=None))
         assert (experiment.mass_tag, experiment.mass_tag_without_decoy, experiment.silac_label) == (None, None, None)
 
-    def test_a_silac_label(self, monkeypatch):
+    def test_a_silac_label(self):
         from src.mass_tags import available_tags
-        monkeypatch.setattr(config.args, "SILAC", "K_6C13")
-        assert settle(config.args).silac_label is available_tags["K_6C13"]
+        assert settle(options(SILAC="K_6C13")).silac_label is available_tags["K_6C13"]
 
-    def test_a_silac_that_is_not_available_raises(self, monkeypatch):
-        monkeypatch.setattr(config.args, "SILAC", "not_a_label")
+    def test_a_silac_that_is_not_available_raises(self):
         with pytest.raises(JModError, match="SILAC 'not_a_label' not found"):
-            settle(config.args)
+            settle(options(SILAC="not_a_label"))
 
-    def test_a_tag_that_is_not_available_raises(self, monkeypatch):
-        monkeypatch.setattr(config.args, "tag", "not_a_tag")
+    def test_a_tag_that_is_not_available_raises(self):
         with pytest.raises(JModError, match="Tag 'not_a_tag' not in available tags"):
-            settle(config.args)
+            settle(options(tag="not_a_tag"))
 
 
 class TestSettleMods:
-    def test_the_mod_table_is_jmods_with_the_edits_masses(self, monkeypatch):
-        monkeypatch.setattr(config.args, "add_fixed_mod", ["Label,8.0120,n"])
-        monkeypatch.setattr(config.args, "strip_mod", ["DimethylNter,28.0313,n"])
-        experiment = settle(config.args)
+    def test_the_mod_table_is_jmods_with_the_edits_masses(self):
+        experiment = settle(options(add_fixed_mod=["Label,8.0120,n"], strip_mod=["DimethylNter,28.0313,n"]))
         assert experiment.mods["Label"] == 8.0120 and experiment.mods["DimethylNter"] == 28.0313
         assert experiment.mods["UniMod:4"] == constants.diann_mods["UniMod:4"]
         assert [spec.name for spec in experiment.mod_edits.add] == ["Label"]
 
     def test_no_edits_is_jmods_table_alone(self):
-        experiment = settle(config.args)
+        experiment = settle(options())
         assert experiment.mods == dict(constants.diann_mods) and not experiment.mod_edits
 
-    def test_the_table_is_the_experiments_own_copy(self, monkeypatch):
-        monkeypatch.setattr(config.args, "define_mod", ["MyTag,42.0106"])
-        first, second = settle(config.args), settle(config.args)
+    def test_the_table_is_the_experiments_own_copy(self):
+        args = options(define_mod=["MyTag,42.0106"])
+        first, second = settle(args), settle(args)
         first.mods["Spelled"] = 1.0
         assert "Spelled" not in second.mods and "Spelled" not in constants.diann_mods
         assert "MyTag" not in constants.diann_mods
 
-    def test_an_edit_that_is_not_valid_raises(self, monkeypatch):
-        monkeypatch.setattr(config.args, "max_variable_mods", 0)
-        monkeypatch.setattr(config.args, "add_variable_mod", ["UniMod:35,M"])
+    def test_an_edit_that_is_not_valid_raises(self):
         with pytest.raises(JModError, match="--max_variable_mods"):
-            settle(config.args)
+            settle(options(max_variable_mods=0, add_variable_mod=["UniMod:35,M"]))

@@ -1688,7 +1688,7 @@ class JModGUI(ThemedTk):
     def start_next_experiment(self):
         """
         Run the next pending experiment in a new process of its own, so nothing one
-        experiment sets (config.args, config's module values) reaches the next
+        experiment leaves in the modules it imports reaches the next
         """
         experiment_idx, tmp_filename = self._pending_experiments.pop(0)
         self.proc = multiprocessing.Process(
@@ -2107,10 +2107,9 @@ def run_main_process(tmp_filename, log_queue, experiment_idx, n_experiments):
     # main logs its own errors to this panel and returns "failed"; this only
     # catches what escapes it, such as a failure importing the pipeline
     try:
-        import src.config as config
         from src.run_jmod import main
-        config.ran_from_GUI = True  # switches on the progress lines meant for the GUI panel
-        main(tmp_filename)
+        # No command line: the experiment's settings are all in its config JSON
+        main([], tmp_filename)
     except Exception:
         logger.error("JMod stopped: unexpected error", exc_info=True)
 

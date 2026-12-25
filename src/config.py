@@ -17,7 +17,6 @@ import datetime
 import json
 import os
 from src.default_dict import default_dict
-import sys
 
 from src.utils.errors import JModError
 
@@ -53,46 +52,13 @@ _add_arguments(parser)
 _given_parser = argparse.ArgumentParser(add_help=False)
 _add_arguments(_given_parser, suppress_defaults=True)
 
-if any("ipykernel_launcher" in arg or "jupyter" in arg or "pytest" in arg for arg in sys.argv):
-    # running inside Jupyter → pass empty list
-    args = parser.parse_args([])
-    cli_args = {}
-else:
-    args = parser.parse_args()
-    cli_args = vars(_given_parser.parse_args())
-#if __name__ == "__main__":
-#    args = parser.parse_args()
-#else:
-#    # When imported, create args with defaults
-#    args = argparse.Namespace()
-#    # Set all the default values here
 
-# args.mzml = "/Volumes/Lab/Quant/CC20170118_SAM_Specter_Ecolidigest_DIA_01.mzML"
-# args.speclib = "/Volumes/Lab/Quant/SpecLibs/EcoliSpPrositLib.msp.tsv"
-# args.mzml = "/Users/kevinmcdonnell/Programming/Data/2023_10_05_lf-dia_375pg_ce24.mzml"
-# args.use_rt=True
-# args.use_features=True
-# args.mzml = "/Users/kevinmcdonnell/Programming/Data/2023_08_28_LF-DIA_E480.mzML"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/BrukerHumanPrositLib.msp.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/s6Thermo_prosit.msp.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositFrags.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/Human_Bruker_Library_PrositFrags.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/ecoli_hb_thermo_prosit.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositPepsNCE27.msp.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositPepsNCE39.msp.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositPepsNCE45.msp.tsv"
-# args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositPepsNCE51.msp.tsv"
-# logger.info(args)
-
-# Set while JMod runs.  This moves onto the Experiment object next; the fixed
-# values are in src/constants.py.
-
-ran_from_GUI = False
-
-
-# Function to load configuration from JSON
-# Warnings from the last config JSON loaded, for the experiment log (written after the JSON is loaded)
-config_warnings = []
+def parse_args(argv=None):
+    """The command line *argv* (sys.argv[1:] when None) read into options:
+    (every option at its value, typed or the default, as an argparse
+    Namespace; the options typed, by name, which win over a config JSON).
+    Exits, as argparse does, on an option it does not know."""
+    return parser.parse_args(argv), vars(_given_parser.parse_args(argv))
 
 
 def translate_old_keys(config_data, json_path):
@@ -122,12 +88,14 @@ def translate_old_keys(config_data, json_path):
 NOT_LOADED_FROM_JSON = ("config_json", "rawfilereader_path", "bruker_sdk_path")
 
 
-def load_config_from_json(json_path):
-    """Load configuration parameters from a JSON file.
+def load_config_from_json(json_path, args, typed):
+    """Load the options in the config JSON *json_path* into *args* (parse_args'
+    options), in place, and return its warnings (translate_old_keys).
 
-    Options typed on the command line win over the JSON, which wins over the
-    defaults.  Raises JModError when the file cannot be opened or parsed, so a
-    bad config stops the run instead of silently leaving the defaults in place.
+    Options typed on the command line (*typed*, by name) win over the JSON,
+    which wins over the defaults.  Raises JModError when the file cannot be
+    opened or parsed, so a bad config stops the run instead of silently leaving
+    the defaults in place.
     """
     try:
         with open(json_path, 'r') as f:
@@ -142,11 +110,8 @@ def load_config_from_json(json_path):
     except OSError as e:
         raise JModError(f"Could not open config JSON {json_path}: {e}") from e
 
-    config_warnings[:] = translate_old_keys(config_data, json_path)
+    warnings = translate_old_keys(config_data, json_path)
 
-    # Update args with values from JSON. Downstream code reads
-    # ``config.args.X`` directly, so there is no module-level alias to
-    # re-sync — mutating the Namespace is enough.
     # config_json in a JSON JMod wrote is where *that* run was loaded from, and
     # the SDK paths are where *that* computer had them: not settings for this one
     for key, value in config_data.items():
@@ -155,27 +120,25 @@ def load_config_from_json(json_path):
 
     # Options typed on the command line win over the JSON.  The data files count
     # as one setting: -i or --mzml_folder typed replace the JSON's files and folder
-    if "mzml" in cli_args or "mzml_folder" in cli_args:
+    if "mzml" in typed or "mzml_folder" in typed:
         args.mzml = None
         args.mzml_folder = None
-    for key, value in cli_args.items():
+    for key, value in typed.items():
         setattr(args, key, value)
+    return warnings
 
 
-def setup(GUI_config_json=None):
-    """Settle the configuration for an experiment.
+def setup(args, typed):
+    """Settle *args* (parse_args' options) for an experiment, in place, and
+    return the config JSON's warnings, for the experiment log.
 
-    Loads the config JSON (the GUI's, or --config_json) under any options typed
-    on the command line, derives the values that follow from others, and checks
-    the inputs are there.  Afterwards args.mzml is a list of paths and
-    args.speclib uses forward slashes.
+    Loads the config JSON (--config_json, or the GUI's) under the options typed
+    on the command line (*typed*), derives the values that follow from others,
+    and checks the inputs are there.  Afterwards args.mzml is a list of paths
+    and args.speclib uses forward slashes.
     """
-    if GUI_config_json:
-        args.config_json = GUI_config_json
-
     # Load the JSON configuration, once.  A file that cannot be read raises.
-    if args.config_json:
-        load_config_from_json(args.config_json)
+    warnings = load_config_from_json(args.config_json, args, typed) if args.config_json else []
 
     # TODO: validate all args values against default_dict['values'] lists here,
     # then drop the one-off --protein_groups check in run_jmod.check_library_proteins
@@ -207,6 +170,7 @@ def setup(GUI_config_json=None):
         raise JModError("No data files given: set mzml in the config JSON (one path or a "
                         "list of paths), pass -i once per file, or pass --mzml_folder")
     args.speclib = args.speclib.replace("\\", "/")
+    return warnings
 
 
 def _data_files_in(folder):

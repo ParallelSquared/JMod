@@ -73,7 +73,6 @@ class Test_run_main_process():
             patch("src.run_jmod_from_GUI.sys.exit") as mock_exit, \
             patch("src.run_jmod_from_GUI.logging.getLogger") as mock_get_logger, \
             patch("src.run_jmod_from_GUI.QueueHandler") as mock_QH, \
-            patch("src.config.ran_from_GUI", False), \
             patch("src.run_jmod.main") as mock_main:
 
 
@@ -86,8 +85,8 @@ class Test_run_main_process():
 
             run_main_process(str(tmp_file), log_queue, 1, 2)
 
-            # One process runs one experiment
-            mock_main.assert_called_once_with(str(tmp_file))
+            # One process runs one experiment, from its config JSON alone
+            mock_main.assert_called_once_with([], str(tmp_file))
 
             # sys.exit should NOT be called
             mock_exit.assert_not_called()
