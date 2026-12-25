@@ -84,13 +84,10 @@ else:
 # args.speclib = "/Users/kevinmcdonnell/Programming/Data/SpecLibs/HBthermo_PrositPepsNCE51.msp.tsv"
 # logger.info(args)
 
-# Set while JMod runs.  These move onto the Experiment object next; the fixed
+# Set while JMod runs.  This moves onto the Experiment object next; the fixed
 # values are in src/constants.py.
 
 ran_from_GUI = False
-
-# rt_alignment sets it before each search that reads it
-n_most_intense_features = 10000
 
 
 # Function to load configuration from JSON

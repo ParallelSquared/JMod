@@ -214,10 +214,8 @@ def _match_between_runs(experiment, combined_ids, first_pass_runs, mass_tag, SIL
     target_decoy_ratio = spectrumLibrary.target_decoy_ratio
 
     # The library's RTs are now empirical: RT prediction has nothing to add.
-    # The final pass is its own Experiment; config.args too until the modules
-    # that still read it from there (rt_alignment) take it as a value
+    # The final pass is its own Experiment
     experiment_mbr = experiment.replace(use_emp_rt=True)
-    config.args.use_emp_rt = True
     logger.info("")
     logger.info("Final pass, against the MBR library (use_emp_rt set)", extra={"highlight": True})
     completed_run_folders = search_runs(experiment_mbr, spectrumLibrary, mass_tag, SILAC,

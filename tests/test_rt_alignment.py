@@ -34,6 +34,8 @@ from tests.fixtures.data import SAMPLE_LIBRARY_ENTRY, SAMPLE_MS2_SPECTRUM, SAMPL
 from src.rt_alignment import fit_im_alignment, fit_im_tolerance, fit_zero_mean_laplace_uniform_1d
 from src.rt_alignment import plot_rt_residuals_mixture
 from src.rt_alignment import ms2_tolerance
+from src import rt_alignment
+from types import SimpleNamespace
 from src import config
 from src import constants
 
@@ -431,6 +433,36 @@ def test_rt_residuals_plot_names_the_final_fit_apart_from_the_percentiles(tmp_pa
     plot_rt_residuals_mixture(residuals, feat, weights=np.array([0.8, 0.2]), sigmas=np.array([1.0, 5.0]),
                               results_folder=str(tmp_path))
     assert os.listdir(tmp_path / "debug" / "plots") == [name]
+
+
+class TestFitWithFeatures:
+    """The first search on the most intense features: n_most_intense_features of
+    them, split evenly over five m/z bins of the run's isolation range."""
+
+    def _search(self, monkeypatch, n_most, from_GUI=False):
+        # Two features in each of the five 100 m/z bins of 400-900, and a
+        # brighter 1+ feature, which is never searched
+        mzs = [450, 460, 550, 560, 650, 660, 750, 760, 850, 860, 455]
+        features = pd.DataFrame({"mz": mzs, "charge": [2] * 10 + [1], "rtApex": 1.0,
+                                 "intensityApex": [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 1000]})
+        spectra = SimpleNamespace(ms2scans=[SimpleNamespace(RT=1.0, ms1window=(400, 900))], ms1scans=[])
+        searched = []
+        monkeypatch.setattr(rt_alignment, "fit_to_lib", lambda spectrum, **kw: searched.append(kw["ms1_mz"]))
+        experiment = SimpleNamespace(ppm=10, from_GUI=from_GUI)
+        rt_alignment.fit_with_features(spectra, {}, features, "run", experiment, n_most)
+        return sorted(searched)
+
+    def test_the_most_intense_in_each_bin(self, monkeypatch):
+        assert self._search(monkeypatch, 5) == [460, 560, 660, 760, 860]
+
+    def test_all_of_them_when_n_is_larger(self, monkeypatch):
+        assert self._search(monkeypatch, int(1e8)) == [450, 460, 550, 560, 650, 660, 750, 760, 850, 860]
+
+    @pytest.mark.parametrize("from_GUI", [False, True])
+    def test_progress_lines_for_the_GUI_only(self, monkeypatch, app_log, from_GUI):
+        self._search(monkeypatch, 10, from_GUI=from_GUI)
+        progress = [r.getMessage() for r in app_log if r.getMessage().startswith("Initial Search - ")]
+        assert len(progress) == (10 if from_GUI else 0)
 
 
 class TestFilterRtsByDense:

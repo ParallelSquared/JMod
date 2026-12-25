@@ -467,7 +467,7 @@ def fit_errors(errors,limit=10,percentile=.999):
 ##################################################################################################################################
 
 
-def fit_with_features(dia_spectra, librarySpectra, dino_features, file_name):
+def fit_with_features(dia_spectra, librarySpectra, dino_features, file_name, experiment, n_most_intense_features):
     # TODO just search all of them, make sure the output is appropriate and has like MS1 intensities, etc
     # biosaur gets used in
     #   1. finding apex
@@ -491,10 +491,10 @@ def fit_with_features(dia_spectra, librarySpectra, dino_features, file_name):
     dino_features = dino_features.reset_index(drop=True)
     sorted_features = np.argsort(-np.array(dino_features.intensityApex))
     sorted_mz = dino_features.mz[sorted_features]
-    large_feature_indices = sorted_features[np.array(np.logical_and(sorted_mz>lowest_mz,sorted_mz<largest_mz))][:config.n_most_intense_features] 
+    large_feature_indices = sorted_features[np.array(np.logical_and(sorted_mz>lowest_mz,sorted_mz<largest_mz))][:n_most_intense_features] 
     
     sorted_feature_mz_bins = [sorted_features[np.logical_and(sorted_mz>mz_bins[i],sorted_mz<mz_bins[i+1])] for i in range(len(mz_bins)-1)]
-    large_feature_indices = [j for i in sorted_feature_mz_bins for j in i[:(config.n_most_intense_features//(len(mz_bins)-1))]]
+    large_feature_indices = [j for i in sorted_feature_mz_bins for j in i[:(n_most_intense_features//(len(mz_bins)-1))]]
     
     lf_rt = np.array(dino_features.rtApex[large_feature_indices])
     lf_mz = np.array(dino_features.mz[large_feature_indices])
@@ -507,7 +507,7 @@ def fit_with_features(dia_spectra, librarySpectra, dino_features, file_name):
     frags = []
     GUI_print_idxs = [int(((len(lf_spectra)-1)/10)*y) for y in range(1,11)]
     for idx in tqdm.trange(len(lf_spectra)):
-        if config.ran_from_GUI:
+        if experiment.from_GUI:
             if idx in GUI_print_idxs:
                 frac_done = (GUI_print_idxs.index(idx)+1) * 10
                 logger.info(f"Initial Search - {frac_done}%")
@@ -523,7 +523,7 @@ def fit_with_features(dia_spectra, librarySpectra, dino_features, file_name):
                                     frac_matched=.8, ## NB: this may be selcting for smaller peptides
                                     rt_tol = constants.rt_tol,
                                     ms1_tol = constants.ms1_tol,
-                                    mz_tol = (config.args.ppm * 1e-6),
+                                    mz_tol = (experiment.ppm * 1e-6),
                                     file_name = file_name
                                     )
         fit_outputs.append(fit_output)
@@ -1876,8 +1876,6 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
     # mz_tol,ms1,results_folder,ms2 = (constants.ms1_tol,False,None,False) 
 
     
-    config.n_most_intense_features = int(1e5) 
-    
     # Calculate scans_per_cycle safely
     if len(dia_spectra.ms1scans) > 0:
         scans_per_cycle = max(1, round(len(dia_spectra.ms2scans)/len(dia_spectra.ms1scans)))
@@ -1988,7 +1986,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
     ####### fine tuning
     ###############################################################
     
-    if not config.args.use_emp_rt:
+    if not experiment.use_emp_rt:
         ## filter for only a single channel for each
         logger.info("")
         logger.info("Trying RT Prediction")
@@ -2547,7 +2545,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
         plt.plot(emp_data,stats.halfnorm.cdf(emp_data,loc=0,scale=np.power(emp_abs_errors_med*1.4826,1)),linestyle=":",color=colours[0],label="Emp Norm CDF")
         emp_gauss_999 = stats.halfnorm.ppf(percentile,scale=emp_abs_errors_med*1.4826)
         plt.scatter([emp_gauss_999], [percentile],c=colours[0],label=f"Emp Norm {percentile}: {emp_gauss_999:.2f}")
-        if not config.args.use_emp_rt:
+        if not experiment.use_emp_rt:
             plt.plot(pred_data, pred_p, label="Finetuned CDF", linestyle='-')
             pred_abs_errors_med = np.median(np.abs(all_pred_diffs-np.median(all_pred_diffs)))
             plt.plot(pred_data,stats.expon.cdf(pred_data,loc=0,scale=pred_abs_errors_med/np.log(2)),linestyle="--",color=colours[1],label="Pred Exp CDF")
@@ -2611,7 +2609,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
     # if ms2:
     #     return (rt_spl, mz_func, ms2_func), updatedLibrary
     # else:
-    if return_rt_models and not config.args.use_emp_rt:
+    if return_rt_models and not experiment.use_emp_rt:
         return (rt_spl, mz_func), updatedLibrary, rt_model, fwhm, vote_sigma, im_cal
     return (rt_spl, mz_func), updatedLibrary, None, fwhm, vote_sigma, im_cal
 
@@ -2952,8 +2950,6 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ex
     # mz_tol,ms1,results_folder,ms2 = (constants.ms1_tol,False,None,False)
     # here spectra are both ms1 and ms2 
     
-    config.n_most_intense_features = int(1e8) # larger than possible, essentually all
-    
     scans_per_cycle = round(len(dia_spectra.ms2scans)/len(dia_spectra.ms1scans))
     logger.info("Initial search")
     # print(f"Fitting the {constants.n_most_intense} most intense spectra")
@@ -2975,7 +2971,9 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ex
     
     #################################################################################
     
-    fit_outputs, top_n_spectra, large_feature_indices, lf_mz = fit_with_features(dia_spectra, librarySpectra, dino_features, runState.file_name)
+    # larger than possible: essentially all of the features
+    fit_outputs, top_n_spectra, large_feature_indices, lf_mz = fit_with_features(dia_spectra, librarySpectra, dino_features, runState.file_name,
+                                                                                 experiment, int(1e8))
     
     output_df, all_output_df, id_keys, feature_mzs =  process_prelim_search(fit_outputs,
                                                                               librarySpectra,
@@ -3133,7 +3131,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ex
     ####### fine tuning
     ###############################################################
     # """
-    if not config.args.use_emp_rt:
+    if not experiment.use_emp_rt:
             
             
         ## use observed rt for calibration.  The library key is already the

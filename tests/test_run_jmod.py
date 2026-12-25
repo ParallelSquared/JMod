@@ -310,7 +310,6 @@ class TestMatchBetweenRuns:
         """The two-file experiment with --mbr, recording each run's results
         parent and use_emp_rt, and the input to build_mbr_library."""
         monkeypatch.setattr(config.args, "mbr", True)
-        monkeypatch.setattr(config.args, "use_emp_rt", False)  # the final pass sets it
         runs, mbr_inputs = [], []
 
         def process_run(experiment, runState, *rest):
@@ -336,6 +335,13 @@ class TestMatchBetweenRuns:
         # built from the first pass, into the experiment folder itself
         assert mbr_experiment.mbr_inputs == [("combined IDs", experiment_dir)]
         assert not (tmp_path / "experiment" / "mbr_library").exists()
+
+    def test_the_final_pass_leaves_the_options_as_they_were(self, experiment, mbr_experiment, monkeypatch):
+        """use_emp_rt is set on the final pass's own Experiment, not in config.args,
+        so nothing after the final pass searches with it."""
+        monkeypatch.setattr(config.args, "use_emp_rt", False)
+        experiment.main()
+        assert config.args.use_emp_rt is False
 
     def test_the_mbr_library_is_built_with_a_tag_that_has_no_decoy_channel(self, experiment, monkeypatch):
         """The MBR pass reads the input library again, so it is read with the tag
