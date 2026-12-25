@@ -219,6 +219,40 @@ class TestExperimentFolder:
         assert (data / "JMod_Results" / "JMod_config.json").is_file()
 
 
+class TestExperimentLog:
+    """The log is open before the experiment is settled, so it has what settle
+    logs and raises."""
+
+    @pytest.fixture
+    def log(self, experiment, monkeypatch, tmp_path):
+        """main() run with its log written; returns the log's text."""
+        from src.utils.logger import logger, set_log_filepath
+        monkeypatch.setattr(run_jmod, "set_log_filepath", set_log_filepath)
+        monkeypatch.setattr(run_jmod, "process_run", lambda experiment, runState, *rest: _finish(runState))
+        handlers = list(logger.handlers)
+
+        def run():
+            experiment.main()
+            return (tmp_path / "experiment" / "JMod_log.log").read_text()
+
+        yield run
+        for handler in [h for h in logger.handlers if h not in handlers]:
+            logger.removeHandler(handler)
+            handler.close()
+
+    def test_the_decoy_channel_is_logged(self, log, command):
+        command["tag"] = "PSMtag_5plex"
+        assert "Decoy channel: PSMtag_5plex-" in log()
+
+    def test_a_dropped_decoy_channel_is_logged(self, log, command):
+        command.update(tag="PSMtag_5plex", channels="0,4", decoy_channel="4")
+        assert "Searching PSMtag_5plex-0 alone, without a decoy channel" in log()
+
+    def test_a_tag_that_is_not_available_is_logged(self, log, command):
+        command["tag"] = "not_a_tag"
+        assert "JMod stopped: Tag 'not_a_tag' not in available tags" in log()
+
+
 class TestExperimentConfig:
     def test_config_lists_every_data_file_by_its_absolute_path(self, experiment, monkeypatch, tmp_path):
         monkeypatch.chdir(tmp_path)

@@ -95,18 +95,19 @@ def run_experiment(args, typed, GUI_config_json=None):
     library, written to first_pass/, then the final pass against a
     match-between-runs library built from the first pass's IDs.
     """
-    if GUI_config_json:
+    from_GUI = GUI_config_json is not None
+    if from_GUI:
         args.config_json = GUI_config_json
     warnings = config.setup(args, typed)
-    experiment = settle(args, from_GUI=GUI_config_json is not None)
-    experiment_dir = _start_experiment_log(experiment, typed, warnings)
-    _write_experiment_config(experiment_dir, experiment)
+    # The log is opened before settle, so that what settle logs or raises is in it
+    experiment_dir = _start_experiment_log(args, typed, warnings, from_GUI)
+    _write_experiment_config(experiment_dir, args)
     # Files written and read back mid-run go here, on local disk, not in the
     # output folder (see src/utils/temp_dir.py)
-    temp_folder = temp_dir.start(experiment.temp_dir, experiment_dir)
+    temp_folder = temp_dir.start(args.temp_dir, experiment_dir)
     try:
-        experiment = experiment.replace(experiment_dir=experiment_dir, temp_folder=temp_folder,
-                                        bruker_sdk=_prepare_readers(experiment))
+        experiment = settle(args, experiment_dir, temp_folder, bruker_sdk=_prepare_readers(args),
+                            from_GUI=from_GUI)
         _run_experiment_files(experiment)
     finally:
         temp_dir.remove(temp_folder)
@@ -254,22 +255,22 @@ def run_make_library(args, typed):
     run_folders = _completed_run_folders(experiment_dir)
     args.config_json = _experiment_settings_json(experiment_dir, run_folders)
     warnings = config.setup(args, typed)
-    experiment = settle(args, experiment_dir)
     # The library is only read after the runs are combined and aligned: check
     # it is there before any of that
-    if not os.path.isfile(experiment.speclib):
-        raise JModError(f"Spectral library not found: {experiment.speclib} (resolved to "
-                        f"{os.path.abspath(experiment.speclib)}), from {experiment.config_json}. "
+    if not os.path.isfile(args.speclib):
+        raise JModError(f"Spectral library not found: {args.speclib} (resolved to "
+                        f"{os.path.abspath(args.speclib)}), from {args.config_json}. "
                         f"If it has moved, pass its current path with -l")
 
     set_log_filepath(datestamped(os.path.join(experiment_dir, "JMod_log.log")))
     logger.info(f"Match between runs for {os.path.abspath(experiment_dir)}")
-    logger.info(f"Settings from {experiment.config_json}")
+    logger.info(f"Settings from {args.config_json}")
     for warning in warnings:
         logger.warning(warning)
-    logger.info(f"Library: {experiment.speclib}")
+    logger.info(f"Library: {args.speclib}")
     logger.info(f"{len(run_folders)} completed run(s)")
 
+    experiment = settle(args, experiment_dir)
     log_labels(experiment)
     spec_lib.log_mod_edits(experiment.mod_edits)
     combined_ids = _experiment_ids(experiment, run_folders)
@@ -434,8 +435,9 @@ def _library_target_decoy_ratio(run_folders):
                     "q-value needs to combine the runs")
 
 
-def _prepare_readers(experiment):
+def _prepare_readers(args):
     """Load the vendor libraries the data files need, once for the experiment.
+    *args* are the experiment's options (config.setup).
 
     Thermo's RawFileReader when any file is a .raw.  For any .d, the Bruker SDK
     path: a CLI arg wins and is persisted, otherwise the stored setting is used.
@@ -450,12 +452,12 @@ def _prepare_readers(experiment):
     # the same "required" error.  The one real difference stays: Thermo's .NET
     # DLLs load into this process, while Bruker's library runs in a subprocess
     # per .d, so its path is returned, to be kept in the Experiment (bruker_sdk).
-    run_files = experiment.mzml
+    run_files = args.mzml
     if any(f.lower().endswith(".raw") for f in run_files):
         settings = load_settings()
 
-        if experiment.rawfilereader_path is not None:
-            reader_path = experiment.rawfilereader_path
+        if args.rawfilereader_path is not None:
+            reader_path = args.rawfilereader_path
             settings["rawfilereader_path"] = reader_path
             save_settings(settings)
         else:
@@ -464,7 +466,7 @@ def _prepare_readers(experiment):
         file_reader.load_rawfilereader(reader_path)
 
     if any(f.rstrip("/").lower().endswith(".d") for f in run_files):
-        sdk_path = bruker_d.resolve_bruker_setting(experiment.bruker_sdk_path)
+        sdk_path = bruker_d.resolve_bruker_setting(args.bruker_sdk_path)
         # .d data is always read raw with Bruker's calibration, so the SDK is
         # required (on macOS its Windows library runs under Wine).
         if sdk_path is None:
@@ -494,7 +496,7 @@ def experiment_folder(wanted):
     return (inside if _is_empty_or_missing(inside) else datestamped(inside)), f"{wanted} already holds other files"
 
 
-def _start_experiment_log(experiment, typed, warnings):
+def _start_experiment_log(args, typed, warnings, from_GUI):
     """Create the experiment folder, open the log there, and record the configuration.
 
     Everything the experiment makes goes in one folder: the log, the
@@ -502,13 +504,14 @@ def _start_experiment_log(experiment, typed, warnings):
     needed, first_pass/, the MBR library (and with --output_level 3 its plots) and a
     memory-mapped library.  Where, from
     the output folder (-o, or the GUI's), or the first data file's folder when
-    there is none: see experiment_folder.  *typed* are the options typed on the
-    command line and *warnings* the config JSON's (config.setup).  Returns it.
+    there is none: see experiment_folder.  *args* are the experiment's options
+    and *warnings* the config JSON's (config.setup), *typed* the options typed on
+    the command line, and *from_GUI* whether the GUI started it.  Returns the folder.
     """
-    if experiment.output_folder is not None:
-        wanted = experiment.output_folder
+    if args.output_folder is not None:
+        wanted = args.output_folder
     else:
-        wanted = os.path.dirname(experiment.mzml[0].replace("\\","/")) or "."
+        wanted = os.path.dirname(args.mzml[0].replace("\\","/")) or "."
     experiment_dir, why = experiment_folder(os.path.abspath(wanted))
     os.makedirs(experiment_dir, exist_ok=True)
 
@@ -519,10 +522,10 @@ def _start_experiment_log(experiment, typed, warnings):
     if why:
         logger.info(f"{why}: this experiment writing to {experiment_dir}")
 
-    if experiment.from_GUI:
+    if from_GUI:
         logger.info(f"Loaded configuration from GUI")
-    elif experiment.config_json:
-        logger.info(f"Loaded configuration from {experiment.config_json}")
+    elif args.config_json:
+        logger.info(f"Loaded configuration from {args.config_json}")
         overrides = {k: v for k, v in typed.items() if k != "config_json"}
         if overrides:
             logger.info(f"Command-line options overriding the config JSON: {overrides}")
@@ -531,11 +534,11 @@ def _start_experiment_log(experiment, typed, warnings):
 
     # Log the configuration that will be used
     logger.info("Using configuration:")
-    logger.debug(experiment.options())
+    logger.debug(vars(args))
     logger.info("")
-    if experiment.mzml_folder:
-        logger.info(f"Data files found in {experiment.mzml_folder}")
-    logger.info(f"{len(experiment.mzml)} file(s) to run")
+    if args.mzml_folder:
+        logger.info(f"Data files found in {args.mzml_folder}")
+    logger.info(f"{len(args.mzml)} file(s) to run")
     logger.info(f"Log writing to {os.path.abspath(logfile_path)}")
     return experiment_dir
 
@@ -606,8 +609,8 @@ def _log_jmod_version(experiment_dir):
     logger.info(f"Their diff from commit {commit.strip()[:7]} written to {os.path.abspath(diff_path)}")
 
 
-def _write_experiment_config(experiment_dir, experiment):
-    """Record the experiment's configuration, with every data file, next to its log.
+def _write_experiment_config(experiment_dir, args):
+    """Record the experiment's options (*args*), with every data file, next to its log.
     Datestamped if the name is taken, so an earlier experiment's record is kept.
 
     --mzml_folder is left out: its files are already in mzml, and keeping it
@@ -615,7 +618,7 @@ def _write_experiment_config(experiment_dir, experiment):
     """
     json_path = datestamped(os.path.join(experiment_dir, "JMod_config.json"))
     with open(json_path, "w") as f:
-        json.dump(_config_record(experiment.options()), f, indent=4)
+        json.dump(_config_record(vars(args)), f, indent=4)
     logger.info(f"Configuration written to {os.path.abspath(json_path)}")
 
 
@@ -625,7 +628,7 @@ _PATH_OPTIONS = ("mzml", "speclib", "output_folder", "temp_dir", "rawfilereader_
 
 
 def _config_record(options, **changes):
-    """*options* (Experiment.options) with *changes* and no --mzml_folder, for a
+    """*options*, by name, with *changes* and no --mzml_folder, for a
     config JSON: its paths absolute (against the working directory, as the run
     used them) and with forward slashes, so the JSON reruns from anywhere."""
     record = dict(options, mzml_folder=None, **changes)
