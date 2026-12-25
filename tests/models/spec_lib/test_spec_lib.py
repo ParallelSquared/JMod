@@ -8,11 +8,13 @@ import csv
 import types
 
 from src.models.spec_lib.spec_lib import create_python_lib, LibrarySpectrum, load_tsv_speclib, has_mass_tag, in_windows, check_nterm_tags
-from src.models.spec_lib.spec_lib import ModSpec, parse_mod_spec, resolve_mod_edits, parse_mod_edits, match_library_spelling, loadSpecLib
+from src.models.spec_lib.spec_lib import ModSpec, parse_mod_spec, mod_table, parse_mod_edits, match_library_spelling, loadSpecLib
 from src.models.spec_lib.spec_lib import parse_mod_definition
 from src.models.spec_lib.spec_lib import inspect_library, format_library_report, _mod_site_counts
 from src.models.spec_lib.library_store import SpectrumLibraryStore
 import src.config as config
+from src import constants
+from src.constants import diann_mods as MODS
 from src.utils.errors import JModError
 from src.mass_tags import massTag
 import pickle
@@ -138,7 +140,7 @@ class Test_has_mass_tag():
         peptides = ["PEPTIDEK", "AAAEQAISVR"]
         prec_mzs = [500.0, 600.0]
         prec_zs = [2, 2]
-        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs)
+        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs, MODS)
         assert found is False
         assert source_channel_mass == 0
         assert name == None
@@ -147,7 +149,7 @@ class Test_has_mass_tag():
         peptides = ["P(PSMtag-0)EPTIDEK"]
         prec_mzs = [464.734740 + (150/2)]
         prec_zs = [2]
-        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs)
+        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs, MODS)
         assert found is True
         assert np.isclose(source_channel_mass, 150)
         assert name == "PSMtag-0"
@@ -156,7 +158,7 @@ class Test_has_mass_tag():
         peptides = ["P(PSMtag-0)EPTIDEK(PSMtag-0)"]
         prec_mzs = [464.734740 + (300/2)]
         prec_zs = [2]
-        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs)
+        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs, MODS)
         assert found is True
         assert np.isclose(source_channel_mass, 150)
         assert name == "PSMtag-0"
@@ -165,7 +167,7 @@ class Test_has_mass_tag():
         peptides = ["PEP(UniMod:21)TIDEK"]
         prec_mzs = [464.734740 + (79.966331/2)]
         prec_zs = [2]
-        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs)
+        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs, MODS)
         assert found is False
         assert source_channel_mass == 0
         assert name == None
@@ -174,7 +176,7 @@ class Test_has_mass_tag():
         peptides = ["P(PSMtag-0)EP(UniMod:21)TIDEK"]
         prec_mzs = [464.734740 + (79.966331/2) + (150/2)]
         prec_zs = [2]
-        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs)
+        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs, MODS)
         assert found is True
         assert np.isclose(source_channel_mass, 150)
         assert name == "PSMtag-0"
@@ -183,7 +185,7 @@ class Test_has_mass_tag():
         peptides = ["PEP(UniMod:21)(PSMtag-0)TIDEK"]
         prec_mzs = [464.734740 + (79.966331/2) + (150/2)]
         prec_zs = [2]
-        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs)
+        source_channel_mass, found, name = has_mass_tag(peptides, prec_mzs, prec_zs, MODS)
         assert found is True
         assert np.isclose(source_channel_mass, 150)
         assert name == "PSMtag-0"
@@ -192,17 +194,17 @@ class Test_has_mass_tag():
     def test_several_channels_of_one_tag_raise(self):
         peptides = ["(PSMtag-0)PEPTIDEK(PSMtag-0)", "(PSMtag-4)ELVISK(PSMtag-4)"]
         with pytest.raises(JModError, match="Multi-channel libraries are not supported"):
-            has_mass_tag(peptides, [600.0, 500.0], [2, 2])
+            has_mass_tag(peptides, [600.0, 500.0], [2, 2], MODS)
 
     def test_names_with_a_dash_but_no_channel_number_are_not_channels(self):
         peptides = ["(Dimethyl-Nter)PEPTIDEK(Dimethyl-Lys)"]
         with pytest.raises(JModError, match="2 modifications JMod has no mass for: Dimethyl-Lys, Dimethyl-Nter"):
-            has_mass_tag(peptides, [600.0], [2])
+            has_mass_tag(peptides, [600.0], [2], MODS)
 
     def test_several_unknown_modifications_raise(self):
         peptides = ["(PSMtag-0)PEPTIDEK(PSMtag-0)", "(DimethylNter)ELVISK"]
         with pytest.raises(JModError, match="DimethylNter, PSMtag-0"):
-            has_mass_tag(peptides, [600.0, 500.0], [2, 2])
+            has_mass_tag(peptides, [600.0, 500.0], [2, 2], MODS)
 
 
 class TestMatchTagChannel:
@@ -230,7 +232,7 @@ class TestMatchTagChannel:
         mz = lambda seq, tag_mass: (mass.fast_mass(seq) + tag_mass + 2 * 1.00727647) / 2
         peptides = ["(t)PEPTIDEK", "(t)ELVISK", "(t)AAAAK"]
         prec_mz = [mz("PEPTIDEK", 100.0), mz("ELVISK", 100.0), mz("AAAAK", 150.0)]   # one badly written
-        tag_mass, found, name = has_mass_tag(peptides, prec_mz, [2, 2, 2])
+        tag_mass, found, name = has_mass_tag(peptides, prec_mz, [2, 2, 2], MODS)
         assert found and name == "t" and tag_mass == pytest.approx(100.0, abs=1e-6)
 
 
@@ -238,7 +240,7 @@ class TestTagMassNotWorkedOut:
     def test_a_tag_mass_that_cannot_be_worked_out_raises(self):
         # No precursor m/z to work the mass out from
         with pytest.raises(JModError, match="could not be worked out"):
-            has_mass_tag(["(t)PEPTIDEK"], [float("nan")], [2])
+            has_mass_tag(["(t)PEPTIDEK"], [float("nan")], [2], MODS)
 
 
 class Test_check_nterm_tags():
@@ -284,15 +286,6 @@ class Test_in_windows():
 
     def test_nan_is_outside(self):
         assert not in_windows(np.array([np.nan]), _scans([460, 470]))[0]
-
-
-@pytest.fixture
-def restore_mods():
-    """config.diann_mods as it was before the test (resolve_mod_edits adds to it)."""
-    saved = dict(config.diann_mods)
-    yield
-    config.diann_mods.clear()
-    config.diann_mods.update(saved)
 
 
 class TestParseModSpec:
@@ -352,55 +345,58 @@ class TestParseModSpec:
             parse_mod_spec(text, "--add_fixed_mod")
 
 
-class TestResolveModEdits:
-    def test_strips_and_adds_are_parsed_and_their_masses_known(self, restore_mods):
-        edits = resolve_mod_edits(["Label,8.0120,n"], "DimethylNter,28.0313,n")
+class TestParseModEdits:
+    def test_strips_and_adds_are_parsed_and_their_masses_known(self):
+        edits = parse_mod_edits(["Label,8.0120,n"], "DimethylNter,28.0313,n")
         assert edits.add == (ModSpec("Label", 8.0120, "n"),)
         assert edits.strip == (ModSpec("DimethylNter", 28.0313, "n"),)
-        assert config.diann_mods["Label"] == 8.0120
-        assert config.diann_mods["DimethylNter"] == 28.0313
+        assert mod_table(edits)["Label"] == 8.0120
+        assert mod_table(edits)["DimethylNter"] == 28.0313
+        assert "Label" not in constants.diann_mods     # JMod's own table is left as it is
 
-    def test_variable_mods_and_their_maximum(self, restore_mods):
-        edits = resolve_mod_edits(None, None, ["UniMod:35,M"], 3)
+    def test_variable_mods_and_their_maximum(self):
+        edits = parse_mod_edits(None, None, ["UniMod:35,M"], 3)
         assert edits.variable == (ModSpec("UniMod:35", 15.994915, "M"),)
         assert edits.max_variable == 3 and edits
 
     @pytest.mark.parametrize("bad", [0, "two"])
-    def test_max_variable_mods_must_be_a_positive_whole_number(self, restore_mods, bad):
+    def test_max_variable_mods_must_be_a_positive_whole_number(self, bad):
         with pytest.raises(JModError, match="--max_variable_mods"):
-            resolve_mod_edits(None, None, ["UniMod:35,M"], bad)
+            parse_mod_edits(None, None, ["UniMod:35,M"], bad)
 
-    def test_one_name_with_two_masses_raises(self, restore_mods):
+    def test_one_name_with_two_masses_raises(self):
         with pytest.raises(JModError, match="SILAC is given two masses: 8.01419867 in --add_fixed_mod "
                                             "SILAC,8.01419867,K,stack, and 3.9881396 in --add_fixed_mod"):
-            resolve_mod_edits(["SILAC,8.01419867,K,stack", "SILAC,3.9881396,R"], None)
+            parse_mod_edits(["SILAC,8.01419867,K,stack", "SILAC,3.9881396,R"], None)
 
-    def test_one_name_with_one_mass_at_several_sites_is_fine(self, restore_mods):
-        edits = resolve_mod_edits(["Label,8.0,K", "Label,8.0,R"], "Label,8.0")
+    def test_one_name_with_one_mass_at_several_sites_is_fine(self):
+        edits = parse_mod_edits(["Label,8.0,K", "Label,8.0,R"], "Label,8.0")
         assert [spec.sites for spec in edits.add] == ["K", "R"]
 
-    def test_one_name_whatever_the_case_has_one_mass(self, restore_mods):
+    def test_one_name_whatever_the_case_has_one_mass(self):
         with pytest.raises(JModError, match="SILAC is given two masses"):
-            resolve_mod_edits(["silac,8.0,K", "SILAC,4.0,R"], None)
+            parse_mod_edits(["silac,8.0,K", "SILAC,4.0,R"], None)
 
-    def test_names_take_the_librarys_spelling(self, restore_mods):
-        edits = match_library_spelling(parse_mod_edits(None, ["dimethyl-lys,28.0313"]), {"Dimethyl-Lys"})
+    def test_names_take_the_librarys_spelling(self):
+        mods = mod_table()
+        edits = match_library_spelling(parse_mod_edits(None, ["dimethyl-lys,28.0313"]), {"Dimethyl-Lys"}, mods)
         assert edits.strip[0].name == "Dimethyl-Lys"
-        assert config.diann_mods["Dimethyl-Lys"] == 28.0313
+        assert mods["Dimethyl-Lys"] == 28.0313
 
-    def test_a_name_two_library_spellings_could_mean_raises(self, restore_mods):
+    def test_a_name_two_library_spellings_could_mean_raises(self):
         with pytest.raises(JModError, match="differ only in case"):
             match_library_spelling(parse_mod_edits(None, ["dimethyl-lys,28.0313"]),
                                    {"Dimethyl-Lys", "DIMETHYL-LYS"})
 
-    def test_loading_strips_a_name_in_any_case(self, tmp_path, restore_mods):
+    def test_loading_strips_a_name_in_any_case(self, tmp_path):
         path = str(tmp_path / "lib.parquet")
         pl.DataFrame({"ModifiedPeptide": ["PEPC(Dimethyl-Lys)K"], "StrippedPeptide": ["PEPCK"],
                       "PrecursorCharge": [2], "PrecursorMz": [300.0], "Tr_recalibrated": [10.0],
                       "FragmentType": ["y"], "FragmentNumber": [2], "FragmentCharge": [1],
                       "FragmentLossType": ["noloss"], "FragmentMz": [250.0],
                       "RelativeIntensity": [1.0]}).write_parquet(path)
-        store, *_ = loadSpecLib(path, parse_mod_edits(None, ["dimethyl-lys,28.0313"]))
+        edits = parse_mod_edits(None, ["dimethyl-lys,28.0313"])
+        store, *_ = loadSpecLib(path, mod_table(edits), edits)
         assert list(store.mod_seq) == ["PEPCK"]
 
     def test_a_cut_off_cache_is_parsed_again_and_replaced(self, tmp_path):
@@ -414,12 +410,12 @@ class TestResolveModEdits:
         SpectrumLibraryStore.from_parquet(path).save(store_file, path)
         with open(store_file, "r+b") as f:
             f.truncate(os.path.getsize(store_file) // 2)
-        store, *_ = loadSpecLib(path)
+        store, *_ = loadSpecLib(path, mod_table())
         assert list(store.mod_seq) == ["PEPCK"]
         assert list(SpectrumLibraryStore.load(store_file, path).mod_seq) == ["PEPCK"]
 
-    def test_none_is_no_edits(self, restore_mods):
-        assert not resolve_mod_edits(None, None)
+    def test_none_is_no_edits(self):
+        assert not parse_mod_edits(None, None)
 
 
 class TestDefineMod:
@@ -446,30 +442,32 @@ class TestDefineMod:
         with pytest.raises(JModError, match="--define_mod"):
             parse_mod_definition(text)
 
-    def test_the_mass_is_registered_and_the_library_left_as_it_is(self, restore_mods):
-        edits = resolve_mod_edits(None, None, define_mod=["MyTag,42.0106", "Other,1.5"])
+    def test_the_mass_is_in_the_mod_table_and_the_library_left_as_it_is(self):
+        edits = parse_mod_edits(None, None, define_mod=["MyTag,42.0106", "Other,1.5"])
         assert [spec.name for spec in edits.defined] == ["MyTag", "Other"]
         assert not edits   # nothing to strip, add or vary
-        assert config.diann_mods["MyTag"] == 42.0106 and config.diann_mods["Other"] == 1.5
+        assert mod_table(edits)["MyTag"] == 42.0106 and mod_table(edits)["Other"] == 1.5
 
-    def test_one_name_with_two_masses_across_flags_raises(self, restore_mods):
+    def test_one_name_with_two_masses_across_flags_raises(self):
         with pytest.raises(JModError, match="MyTag is given two masses"):
-            resolve_mod_edits(["MyTag,42.0,K"], None, define_mod="MyTag,43.0")
+            parse_mod_edits(["MyTag,42.0,K"], None, define_mod="MyTag,43.0")
 
-    def test_inspecting_a_library_knows_the_defined_masses(self, tmp_path, restore_mods):
+    def test_inspecting_a_library_knows_the_defined_masses(self, tmp_path):
         path = self._library(tmp_path, ["(foo)PEPTIDEK", "PEPTIDEK(bar)"])
         assert any("bar, foo" in p for p in inspect_library(path).problems)
         report = inspect_library(path, None, parse_mod_edits(None, None, define_mod=["FOO,42.0", "bar,1.5"]))
         assert not report.problems
         assert {(r.name, r.mass) for r in report.mods} == {("foo", 42.0), ("bar", 1.5)}
         assert not report.edit_lines   # nothing edited
-        assert "foo" not in config.diann_mods   # inspecting changes nothing
+        assert "foo" not in constants.diann_mods   # inspecting changes nothing
 
-    def test_loading_registers_the_library_spelling_and_edits_nothing(self, tmp_path, restore_mods):
+    def test_loading_adds_the_library_spelling_and_edits_nothing(self, tmp_path):
         path = self._library(tmp_path, ["(foo)PEPTIDEK", "PEPTIDEK(bar)"])
-        edits = resolve_mod_edits(None, None, define_mod=["FOO,42.0", "bar,1.5"])
-        store, library_tag_bool, _, _ = loadSpecLib(path, edits)
-        assert config.diann_mods["foo"] == 42.0   # as the library spells it
+        edits = parse_mod_edits(None, None, define_mod=["FOO,42.0", "bar,1.5"])
+        mods = mod_table(edits)
+        store, library_tag_bool, _, _ = loadSpecLib(path, mods, edits)
+        assert mods["foo"] == 42.0   # as the library spells it
+        assert "foo" not in constants.diann_mods
         assert not library_tag_bool   # a defined mass is not the library's tag
         assert sorted(store.mod_seq) == ["(foo)PEPTIDEK", "PEPTIDEK(bar)"]
 
@@ -518,7 +516,7 @@ class TestInspectLibrary:
         """An mTRAQ-named tag whose one channel is the library's own tag mass."""
         from src.models.spec_lib.spec_lib import _library_precursors
         precursors, _ = _library_precursors(path)
-        tag_mass, _, _ = has_mass_tag(precursors["mod_seq"], precursors["prec_mz"], precursors["prec_z"])
+        tag_mass, _, _ = has_mass_tag(precursors["mod_seq"], precursors["prec_mz"], precursors["prec_z"], MODS)
         return massTag(rules="nK", base_mass=tag_mass, delta=[0.0], channel_names=["0"], name="mTRAQ")
 
     def test_with_a_tag_the_channel_is_named(self, edgecases):
@@ -534,7 +532,7 @@ class TestInspectLibrary:
         assert any("bar, foo" in p for p in report.problems)
         assert "JMod will stop with an error when it loads this library:" in format_library_report(report)
 
-    def test_edits_are_applied_as_a_run_would(self, tmp_path, restore_mods):
+    def test_edits_are_applied_as_a_run_would(self, tmp_path):
         path = str(tmp_path / "lib.parquet")
         pl.DataFrame({"ModifiedPeptide": ["P(Dimethyl-Nter)EPTIDEK(Dimethyl-Lys)", "AAAK(Dimethyl-Lys)"],
                       "PrecursorCharge": [2, 2], "PrecursorMz": [500.0, 300.0]}).write_parquet(path)
@@ -548,7 +546,7 @@ class TestInspectLibrary:
         text = format_library_report(report)
         assert "What the edits do:" in text and "JMod can load this library with these edits" in text
 
-    def test_the_tag_keeps_its_status_after_the_edits(self, tmp_path, restore_mods):
+    def test_the_tag_keeps_its_status_after_the_edits(self, tmp_path):
         path = str(tmp_path / "lib.parquet")
         pl.DataFrame({"ModifiedPeptide": ["(mTRAQ-0)PEPTIDEK(mTRAQ-0)"], "PrecursorCharge": [2],
                       "PrecursorMz": [500.0]}).write_parquet(path)
@@ -557,7 +555,7 @@ class TestInspectLibrary:
         after = {r.name: r.status for r in report.edited_mods}
         assert after["mTRAQ-0"] == before["mTRAQ-0"] and "-> mTRAQ-0" in after["mTRAQ-0"]
 
-    def test_a_strip_that_misses_sites_is_reported(self, tmp_path, restore_mods):
+    def test_a_strip_that_misses_sites_is_reported(self, tmp_path):
         path = str(tmp_path / "lib.parquet")
         pl.DataFrame({"ModifiedPeptide": ["P(Dimethyl-Nter)EPTIDEK", "A(Dimethyl-Nter)AAK"],
                       "PrecursorCharge": [2, 2], "PrecursorMz": [500.0, 300.0]}).write_parquet(path)
@@ -566,7 +564,7 @@ class TestInspectLibrary:
         assert "leaves Dimethyl-Nter on 2 other sites (precursors): A (1), P (1)" in report.leftovers[0]
         assert report.leftovers[0].endswith("--strip_mod Dimethyl-Nter,28.0313")
 
-    def test_a_large_library_is_edited_in_a_sample(self, tmp_path, restore_mods):
+    def test_a_large_library_is_edited_in_a_sample(self, tmp_path):
         path = str(tmp_path / "lib.parquet")
         pl.DataFrame({"ModifiedPeptide": ["PEPTIDEK", "AAAK", "ELVISK"], "PrecursorCharge": [2, 2, 2],
                       "PrecursorMz": [500.0, 300.0, 400.0]}).write_parquet(path)
@@ -575,19 +573,19 @@ class TestInspectLibrary:
         assert report.sample_size == 2 and report.n_after == 3
         assert "in a random sample of 2 precursors" in "\n".join(format_library_report(report))
 
-    def test_a_library_up_to_the_threshold_is_edited_in_full(self, tmp_path, restore_mods):
+    def test_a_library_up_to_the_threshold_is_edited_in_full(self, tmp_path):
         path = str(tmp_path / "lib.parquet")
         pl.DataFrame({"ModifiedPeptide": ["PEPTIDEK", "AAAK", "ELVISK"], "PrecursorCharge": [2, 2, 2],
                       "PrecursorMz": [500.0, 300.0, 400.0]}).write_parquet(path)
         edits = parse_mod_edits(["Label,8.0,K"], None)
         assert inspect_library(path, None, edits, sample_size=2, sample_above=3).sample_size == 3
 
-    def test_inspecting_with_edits_changes_no_masses(self, tmp_path, restore_mods):
+    def test_inspecting_with_edits_changes_no_masses(self, tmp_path):
         path = str(tmp_path / "lib.parquet")
         pl.DataFrame({"ModifiedPeptide": ["PEPTIDEK"], "PrecursorCharge": [2],
                       "PrecursorMz": [500.0]}).write_parquet(path)
         inspect_library(path, None, parse_mod_edits(["Label,8.0,K"], None))
-        assert "Label" not in config.diann_mods
+        assert "Label" not in constants.diann_mods
 
 
 def inspect_library_from_file(path):
@@ -703,12 +701,22 @@ def assert_decoy_snapshots_match(actual, expected, label=""):
         assert actual[scalar] == expected[scalar], f"{label}{scalar} differs"
 
 
+class TestDecoyModMasses:
+    def test_the_decoys_fragment_masses_come_from_the_mod_table_given(self):
+        """A modification's mass is the experiment's table's (Experiment.mods), not a global's."""
+        given = create_decoy_lib(make_edgecases_store(), rules="rev", mods=MODS)
+        changed = create_decoy_lib(make_edgecases_store(), rules="rev", mods={**MODS, "UniMod:4": 0.0})
+        n = given.n_targets
+        assert np.array_equal(np.asarray(given.prec_mz[:n]), np.asarray(changed.prec_mz[:n]))   # the targets are not made from it
+        assert not np.array_equal(np.asarray(given.frag_mz), np.asarray(changed.frag_mz))
+
+
 class TestDecoyDifferential:
     @pytest.mark.parametrize("case", sorted(CASES))
     def test_matches_snapshot(self, case):
         make_store, rules, tag_factory = CASES[case]
         tag = tag_factory() if tag_factory else None
-        combined = create_decoy_lib(make_store(), rules=rules, tag=tag)
+        combined = create_decoy_lib(make_store(), rules=rules, mods=MODS, tag=tag)
         snap = snapshot(combined)
         path = os.path.join(SNAPSHOT_DIR, f"{case}.snapshot.pkl")
         if os.environ.get("JMOD_REGEN_SNAPSHOTS"):
@@ -725,13 +733,13 @@ class TestDecoyDifferential:
         # from_target_with_decoys consumes its input: large arrays released
         # during assembly so peak memory stays near the combined-store size
         store = make_collision_store()
-        create_decoy_lib(store, rules="rev", tag=None)
+        create_decoy_lib(store, rules="rev", mods=MODS, tag=None)
         for field in ("frag_keys_data", "frag_mz", "frag_int", "spectrum_mz",
                       "spectrum_int", "frag_names_data"):
             assert getattr(store, field) is None, field
 
     def test_collision_removed(self):
-        combined = create_decoy_lib(make_collision_store(), rules="shuffle", tag=None)
+        combined = create_decoy_lib(make_collision_store(), rules="shuffle", mods=MODS, tag=None)
         # AAK's decoy collides with the AAK target and is discarded
         assert combined.n_targets == 2
         assert combined.n_decoys == 1
@@ -750,7 +758,7 @@ class TestNTerminalModificationDecoys:
         store = SpectrumLibraryStore.from_dict({(target, 2.0): _entry(
             target, "PEPTIDEK", 485.24, 2.0,
             {'b3_1': [b("PEP") + acetyl, 1.0], 'y3_1': [y("DEK"), 0.5]})})
-        combined = create_decoy_lib(store, rules="rev", tag=None)
+        combined = create_decoy_lib(store, rules="rev", mods=MODS, tag=None)
 
         decoy = combined[("(UniMod:1)EDITPEPK", 2.0)]
         assert decoy['frags']['b3_1'][0] == pytest.approx(b("EDI") + acetyl, abs=1e-4)
@@ -762,7 +770,7 @@ class TestCombinedStoreDtypes:
 
     def test_dtypes(self):
         from tests.models.spec_lib.test_library_store import TestArrayDtypes
-        combined = create_decoy_lib(make_edgecases_store(), rules="shuffle", tag=None)
+        combined = create_decoy_lib(make_edgecases_store(), rules="shuffle", mods=MODS, tag=None)
         for field, expected in TestArrayDtypes.EXPECTED_DTYPES.items():
             actual = np.asarray(getattr(combined, field)).dtype
             assert actual == np.dtype(expected), f"{field}: {actual} != {np.dtype(expected)}"
@@ -778,7 +786,7 @@ class TestDecoyFinalizeBitIdentity:
                                       "decoy_edgecases_shuffle"])
     def test_finalize_matches_phase3(self, case):
         make_store, rules, tag_factory = CASES[case]
-        combined = create_decoy_lib(make_store(), rules=rules, tag=None)
+        combined = create_decoy_lib(make_store(), rules=rules, mods=MODS, tag=None)
         assert combined.spectrum_perm is not None
         combined.finalize_spectra()
         with open(os.path.join(FINALIZED_REF_DIR, f"{case}.snapshot.pkl"), "rb") as f:

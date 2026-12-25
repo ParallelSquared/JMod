@@ -19,7 +19,6 @@ import random
 import re
 from src.utils.chem import mass
 from src.utils.errors import JModError
-import src.config as config
 from src.utils.logger import logger
 
 # The modifications in front of the first residue: N-terminal ones, as DIA-NN
@@ -535,7 +534,7 @@ def convert_prec_mz(seq: str, z: int = 1, mass_dict: dict[str, float] = {}) -> f
 ## Note: unsure if this works for modifications
 ####  TO DO:   Need to add tag masses to larger dict with modifications included 
 #@profile
-def convert_frags(seq: str,frags: dict[str, list[float]],rules: str = diann_rules, tag=None) -> dict[str, list[float]]:
+def convert_frags(seq: str,frags: dict[str, list[float]],mod_table: dict[str, float],rules: str = diann_rules, tag=None) -> dict[str, list[float]]:
     """Gets the precursors m/z for a peptide sequence given the
     amino acid sequence and the charge state. Accepts sequences with modifications
     in '(' brackets  
@@ -547,6 +546,8 @@ def convert_frags(seq: str,frags: dict[str, list[float]],rules: str = diann_rule
     frags : dict[str, list[float]]
         Maps the fragment names (e.g., 'b3_2') to a list containing the m/z ratio and intensity.
         Fragment names have format (b/y)(frag index)_charge, e.g., 'b3_2' for b ion 3 with charge 2.
+    mod_table : dict[str, float]
+        The modification masses, by name (spec_lib.mod_table).
     rules : str
         Method to modify string (must either be 'rev' or 'diann')
 
@@ -572,7 +573,7 @@ def convert_frags(seq: str,frags: dict[str, list[float]],rules: str = diann_rule
                     'y8_1': [873.47885663113, 0.8503218],
                     'y9_1': [944.51597041584, 0.49269193]
                 }
-    >>> convert_frags(seq, frags, "rev")
+    >>> convert_frags(seq, frags, constants.diann_mods, "rev")
     {
     'b3_1': [300.19178276116, 0.48869178],
     'b4_1': [371.22889654587004, 0.29596102],
@@ -601,7 +602,7 @@ def convert_frags(seq: str,frags: dict[str, list[float]],rules: str = diann_rule
         
     close_d = {"[":"]","(":")"}
     mods = [[m.strip(m[0]+close_d[m[0]]) for m in extract_mod(i)] for i in split_seq]
-    mod_masses = [sum([config.diann_mods[j]  for j in i if j in config.diann_mods]) for i in mods]
+    mod_masses = [sum([mod_table[j]  for j in i if j in mod_table]) for i in mods]
     ## assume AA is the first 
     unmod_seq = [i[0] for i in split_seq]
     

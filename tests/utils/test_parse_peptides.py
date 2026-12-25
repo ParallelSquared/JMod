@@ -8,6 +8,7 @@ import math
 
 from src.utils.errors import JModError
 import src.config as config
+from src.constants import diann_mods as MODS
 
 
 # Import the functions we want to test
@@ -60,7 +61,7 @@ class TestChangeSeq:
             'y3_1': [361.21939449133, 0.5],
             'y7_1': [802.44174284642, 1.0],
         }
-        result = convert_frags(seq, frags, "shuffle")
+        result = convert_frags(seq, frags, MODS, "shuffle")
 
         # Get the shuffled sequence to verify masses independently
         shuffled = change_seq(seq, "shuffle")
@@ -286,7 +287,7 @@ class TestPrecMz:
             'y9_1': [916.4846702875599, 0.49269193]
         }
         
-        result = convert_frags(seq, frags, "rev")
+        result = convert_frags(seq, frags, MODS, "rev")
         expected = expected_new_frags
 
         for key in result:
@@ -576,7 +577,7 @@ def test_columnar_decoys_match_change_seq_and_keep_tag_masses():
                                             'y7_1': [y("KPTIDER", 1), 0.3]}),
     }
     d = {(s, 2.0): _entry(s, plain, 500.0, 2.0, frags) for s, (plain, frags) in seqs.items()}
-    combined = create_decoy_lib(SpectrumLibraryStore.from_dict(d), rules="rev_tag", tag=one)
+    combined = create_decoy_lib(SpectrumLibraryStore.from_dict(d), rules="rev_tag", mods=MODS, tag=one)
 
     for s, (plain, frags) in seqs.items():
         dseq = change_seq(s, "rev_tag", tag=one)
@@ -642,7 +643,7 @@ def test_columnar_decoys_of_an_untagged_library_keep_the_tag_sites():
     frags = {'y2_1': [300.0, 1.0], 'b2_1': [250.0, 0.5]}
     plain = ["PEPTIDEKK", "PEKPTIDER", "SKENAFK", "KLIQNELR", "AAKLGFK"]
     d = {(s, 2.0): _entry(s, s, 500.0, 2.0, frags) for s in plain}
-    combined = create_decoy_lib(SpectrumLibraryStore.from_dict(d), rules="rev_tag",
+    combined = create_decoy_lib(SpectrumLibraryStore.from_dict(d), rules="rev_tag", mods=MODS,
                                 tag_sites=tag_site_residues(one))
     decoys = {k[0] for k in combined.keys()} - set(plain)
     assert decoys == {change_seq(s, "rev_tag", tag_sites="K") for s in plain}
@@ -661,5 +662,5 @@ def test_a_decoy_that_is_an_IL_twin_of_a_target_is_dropped():
     # other way round; SAMPLER's decoy, ELPMASR, collides with nothing
     plain = ["LEDITPEPK", "PEPTLDELK", "SAMPLER"]
     d = {(s, 2.0): _entry(s, s, 500.0, 2.0, frags) for s in plain}
-    combined = create_decoy_lib(SpectrumLibraryStore.from_dict(d), rules="rev")
+    combined = create_decoy_lib(SpectrumLibraryStore.from_dict(d), rules="rev", mods=MODS)
     assert {k[0] for k in combined.keys()} - set(plain) == {"ELPMASR"}

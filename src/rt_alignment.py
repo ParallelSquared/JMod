@@ -1830,7 +1830,7 @@ def ms2_tolerance(file_name, ms1_tol, mz_tol):
     return mz_tol
 
 
-def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,output_level,ms1=False,results_folder=None,ms2=False, mass_tag=None, SILAC=None, return_rt_models=False):
+def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,output_level,ms1=False,results_folder=None,ms2=False, mass_tag=None, SILAC=None, return_rt_models=False):
     """
     Perform a preliminary search of the specrta to align the library mz and RT values
 
@@ -1903,7 +1903,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,output_leve
     # matching the MS1 lookup (ms1_ppm_error=20): there is no reason for the MS1
     # window to be wider than the MS2 one.  Change the default in
     # preliminary_search.fit_with_features to match.
-    output_df = preliminary_search.fit_with_features(dia_spectra, librarySpectra, mass_tag, SILAC, ms1_ppm_error=20, ms2_ppm_error=10)
+    output_df = preliminary_search.fit_with_features(dia_spectra, librarySpectra, mass_tag, SILAC, experiment.mods, ms1_ppm_error=20, ms2_ppm_error=10)
 
     # Calculate the elution width and add cluster_size column
     import src.elution_analysis as elution_analysis

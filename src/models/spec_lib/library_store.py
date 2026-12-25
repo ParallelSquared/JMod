@@ -2038,7 +2038,7 @@ class SpectrumLibraryStore:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _decoy_sequences_and_token_masses(target_store, rules, tag, tag_sites="", existing_decoys=None):
+    def _decoy_sequences_and_token_masses(target_store, rules, tag, mods, tag_sites="", existing_decoys=None):
         """Per-precursor Python pass: decoy sequence strings, collision
         removal, and flat per-token prefix/suffix mass sums.
 
@@ -2062,7 +2062,6 @@ class SpectrumLibraryStore:
             tag_anchors, il_form,
         )
         from src.utils.chem.mass import std_aa_mass
-        from src import config
         from src.utils.logger import logger
         from array import array
         from types import SimpleNamespace
@@ -2079,13 +2078,14 @@ class SpectrumLibraryStore:
         seen_decoy_keys = set()
         tag_re = re.compile(f"(\\({tag.name}.*?\\))") if tag else None
         close_d = {"[": "]", "(": ")"}
+        mod_masses = mods
         token_cache = {}  # stripped token -> (aa base mass, summed mod mass)
 
         def token_masses(tok):
             cached = token_cache.get(tok)
             if cached is None:
                 mods = [m.strip(m[0] + close_d[m[0]]) for m in extract_mod(tok)]
-                mod_mass = sum([config.diann_mods[j] for j in mods if j in config.diann_mods])
+                mod_mass = sum([mod_masses[j] for j in mods if j in mod_masses])
                 cached = (std_aa_mass[tok[0]], mod_mass)
                 token_cache[tok] = cached
             return cached
@@ -2268,8 +2268,9 @@ class SpectrumLibraryStore:
         return d_frag_counts, codes, intensities, m, frag_prec
 
     @classmethod
-    def from_target_with_decoys(cls, target_store, rules, tag=None, tag_sites="", _existing_decoys=None):
-        """Build a combined target+decoy store columnar-style.
+    def from_target_with_decoys(cls, target_store, rules, mods, tag=None, tag_sites="", _existing_decoys=None):
+        """Build a combined target+decoy store columnar-style.  *mods* is the
+        experiment's mod table (spec_lib.mod_table), for the decoys' masses.
 
         A store that already holds decoys (the match-between-runs library's
         first-pass decoys) keeps them: a target whose decoy is already there
@@ -2299,7 +2300,7 @@ class SpectrumLibraryStore:
                              for i in range(n, len(target_store))}
             existing = target_store.take_entries(np.arange(n, len(target_store)))
             targets = target_store.take_entries(np.arange(n))
-            combined, links = cls.from_target_with_decoys(targets, rules, tag, tag_sites,
+            combined, links = cls.from_target_with_decoys(targets, rules, mods, tag, tag_sites,
                                                           _existing_decoys=existing_keys)
             parent_idx = np.full(len(existing), -1, dtype=np.int64)
             parent_idx[list(links)] = list(links.values())
@@ -2307,7 +2308,7 @@ class SpectrumLibraryStore:
                         f"their target's; {combined.n_decoys:,} made for the other targets")
             return combined.with_decoys(existing, parent_idx)
 
-        decoys = cls._decoy_sequences_and_token_masses(target_store, rules, tag, tag_sites, _existing_decoys)
+        decoys = cls._decoy_sequences_and_token_masses(target_store, rules, tag, mods, tag_sites, _existing_decoys)
         all_keys = decoys.all_keys
         valid_indices = decoys.valid_indices
         N = len(all_keys)

@@ -3,8 +3,10 @@ import copy
 import pytest
 
 import src.config as config
+from src import constants
 from src.default_dict import default_dict
 from src.models.experiment import Experiment, settle
+from src.models.spec_lib.spec_lib import mod_table, parse_mod_edits
 from src.utils.errors import JModError
 
 
@@ -12,12 +14,13 @@ def make_experiment(**changes):
     """An Experiment of the default options (config.parser's) with *changes*:
     options by name, or what the experiment adds to them (experiment_dir,
     temp_folder, bruker_sdk, from_GUI, mass_tag, mass_tag_without_decoy,
-    silac_label).  The labels are given as such; the options naming them
-    stay the defaults."""
+    silac_label, mod_edits, mods).  The labels are given as such; the options
+    naming them stay the defaults."""
     options = vars(config.parser.parse_args([]))
     return Experiment(**{**copy.deepcopy(options), "experiment_dir": None, "temp_folder": None,
                          "bruker_sdk": None, "from_GUI": False, "mass_tag": None,
-                         "mass_tag_without_decoy": None, "silac_label": None, **changes})
+                         "mass_tag_without_decoy": None, "silac_label": None,
+                         "mod_edits": parse_mod_edits(None, None), "mods": mod_table(), **changes})
 
 
 class TestExperiment:
@@ -72,9 +75,10 @@ class TestExperiment:
         assert experiment.replace(use_emp_rt=True).options()["use_emp_rt"] is True
         assert experiment.options()["use_emp_rt"] is False
 
-    def test_replace_refuses_the_options_the_labels_are_made_from(self):
-        with pytest.raises(JModError, match="labels are made from them in settle"):
-            make_experiment().replace(tag="PSMtag_5plex")
+    @pytest.mark.parametrize("option, value", [("tag", "PSMtag_5plex"), ("strip_mod", "UniMod:4,C")])
+    def test_replace_refuses_the_options_settle_makes_things_from(self, option, value):
+        with pytest.raises(JModError, match="settle makes the labels and the mod table from them"):
+            make_experiment().replace(**{option: value})
 
     def test_replace_refuses_an_unknown_setting(self):
         with pytest.raises(Exception, match="unknown: \\['ppmm'\\]"):
@@ -141,4 +145,31 @@ class TestSettleLabels:
     def test_a_tag_that_is_not_available_raises(self, monkeypatch):
         monkeypatch.setattr(config.args, "tag", "not_a_tag")
         with pytest.raises(JModError, match="Tag 'not_a_tag' not in available tags"):
+            settle(config.args)
+
+
+class TestSettleMods:
+    def test_the_mod_table_is_jmods_with_the_edits_masses(self, monkeypatch):
+        monkeypatch.setattr(config.args, "add_fixed_mod", ["Label,8.0120,n"])
+        monkeypatch.setattr(config.args, "strip_mod", ["DimethylNter,28.0313,n"])
+        experiment = settle(config.args)
+        assert experiment.mods["Label"] == 8.0120 and experiment.mods["DimethylNter"] == 28.0313
+        assert experiment.mods["UniMod:4"] == constants.diann_mods["UniMod:4"]
+        assert [spec.name for spec in experiment.mod_edits.add] == ["Label"]
+
+    def test_no_edits_is_jmods_table_alone(self):
+        experiment = settle(config.args)
+        assert experiment.mods == dict(constants.diann_mods) and not experiment.mod_edits
+
+    def test_the_table_is_the_experiments_own_copy(self, monkeypatch):
+        monkeypatch.setattr(config.args, "define_mod", ["MyTag,42.0106"])
+        first, second = settle(config.args), settle(config.args)
+        first.mods["Spelled"] = 1.0
+        assert "Spelled" not in second.mods and "Spelled" not in constants.diann_mods
+        assert "MyTag" not in constants.diann_mods
+
+    def test_an_edit_that_is_not_valid_raises(self, monkeypatch):
+        monkeypatch.setattr(config.args, "max_variable_mods", 0)
+        monkeypatch.setattr(config.args, "add_variable_mod", ["UniMod:35,M"])
+        with pytest.raises(JModError, match="--max_variable_mods"):
             settle(config.args)

@@ -353,7 +353,7 @@ class TestMatchBetweenRuns:
         monkeypatch.setattr(experiment, "load_library", lambda path, *rest, **kw: (None, False, None))
         monkeypatch.setattr(experiment, "prepare_library",
                             lambda experiment, targets, memmap_dir, mass_tag, *rest: tagged_with.append(mass_tag))
-        experiment.build_mbr_library(settled, "ids", {}, None, "memmap_dir")
+        experiment.build_mbr_library(settled, "ids", {}, "memmap_dir")
 
         assert read_with[0].decoy_channel is None
         assert read_with[0].channel_names == ["0", "4", "8", "12"]
@@ -548,9 +548,9 @@ class TestCombineResults:
 class TestLoadLibrary:
     def test_an_unknown_modification_without_a_tag_raises(self, monkeypatch):
         monkeypatch.setattr(run_jmod.spec_lib, "loadSpecLib",
-                            lambda lib_file, mod_edits, keep_decoys: (None, True, 150.0, "Foo"))
+                            lambda lib_file, mods, mod_edits, keep_decoys: (None, True, 150.0, "Foo"))
         with pytest.raises(JModError, match=r"no mass for \(Foo\).*--define_mod Foo,MASS"):
-            run_jmod.load_library("lib.tsv", None, None)
+            run_jmod.load_library("lib.tsv", None, None, {})
 
 
 class TestPretaggedLibrary:
@@ -589,7 +589,8 @@ class TestPretaggedLibrary:
         monkeypatch.setattr(config.args, "channels", channels)
         monkeypatch.setattr(config.args, "decoy_channel", "auto")
         experiment = settle(config.args)
-        targets, tagged, source_channel = run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None)
+        targets, tagged, source_channel = run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None,
+                                                                experiment.mods)
         searched = run_jmod.prepare_library(experiment, targets, str(tmp_path / "mmap"), experiment.mass_tag,
                                             experiment.silac_label, tagged, source_channel)
         return experiment, tagged, source_channel, searched
@@ -634,7 +635,7 @@ class TestPretaggedLibrary:
         monkeypatch.setattr(config.args, "channels", None)
         experiment = settle(config.args)
         with pytest.raises(JModError, match="it is not this tag"):
-            run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None)
+            run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None, experiment.mods)
 
 
 class TestInspectLibrary:

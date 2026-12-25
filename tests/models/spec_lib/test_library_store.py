@@ -1,3 +1,4 @@
+from src.constants import diann_mods as MODS
 import pytest
 import numpy as np
 import tempfile
@@ -551,7 +552,7 @@ class TestSubsetEntries:
 
 
 def _with_decoys():
-    return spec_lib.create_decoy_lib(_edgecases_store(), rules="rev")
+    return spec_lib.create_decoy_lib(_edgecases_store(), rules="rev", mods=MODS)
 
 
 class TestMonoisotopicTargets:
@@ -986,7 +987,7 @@ class TestKeyIndex:
         # Timeplex's fit_to_lib2 takes all_keys = list(library) and uses its
         # positions as library indices, on the combined target + decoy store
         from src.models.spec_lib.spec_lib import create_decoy_lib
-        store = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
+        store = create_decoy_lib(edgecases_store(), rules="rev", mods=MODS, tag=None)
         keys = list(store)
         assert store.resolve_indices(keys) == list(range(len(keys)))
 
@@ -994,7 +995,7 @@ class TestKeyIndex:
         # Otherwise fit_to_lib2 names its rows from mod_seq and prec_z at the
         # library indices, which must give each row's key
         from src.models.spec_lib.spec_lib import create_decoy_lib
-        store = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
+        store = create_decoy_lib(edgecases_store(), rules="rev", mods=MODS, tag=None)
         idx = np.array([len(store) - 1, 0, 3, 3], dtype=np.uint32)
         keys = list(store)
         assert store.mod_seq[idx].tolist() == [keys[i][0] for i in idx]
@@ -1053,7 +1054,7 @@ class TestKeyIndex:
 class TestTargetViewProxy:
     def test_len_iter_contains(self):
         from src.models.spec_lib.spec_lib import create_decoy_lib
-        combined = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
+        combined = create_decoy_lib(edgecases_store(), rules="rev", mods=MODS, tag=None)
         view = combined.target_view()
         assert len(view) == combined.n_targets
         keys = list(view)
@@ -1068,7 +1069,7 @@ class TestTargetViewProxy:
 
     def test_deepcopy_targets_only(self):
         from src.models.spec_lib.spec_lib import create_decoy_lib
-        combined = create_decoy_lib(edgecases_store(), rules="rev", tag=None)
+        combined = create_decoy_lib(edgecases_store(), rules="rev", mods=MODS, tag=None)
         view = combined.target_view()
         clone = copy.deepcopy(view)
         assert isinstance(clone, SpectrumLibraryStore)
@@ -1125,7 +1126,7 @@ class TestReorderSpectra:
 
     @staticmethod
     def _store(memmap_dir=None):
-        store = spec_lib.create_decoy_lib(_edgecases_store(), rules="rev")
+        store = spec_lib.create_decoy_lib(_edgecases_store(), rules="rev", mods=MODS)
         if memmap_dir is None:
             store.finalize_spectra()
         else:
@@ -1254,7 +1255,7 @@ class TestLibraryWithDecoys:
 
     @staticmethod
     def _first_pass():
-        return spec_lib.create_decoy_lib(_edgecases_store(), rules="rev")
+        return spec_lib.create_decoy_lib(_edgecases_store(), rules="rev", mods=MODS)
 
     def test_take_entries_keeps_a_decoy_linked_to_its_target_when_both_are_kept(self):
         full = self._first_pass()
@@ -1297,7 +1298,7 @@ class TestLibraryWithDecoys:
         library = full.take_entries(np.r_[np.arange(nt), nt, nt + 1])
         library.parent_idx[nt:] = -1
         library.iRT[nt:] = [97.0, 98.0]          # the RTs they were identified at
-        made = spec_lib.create_decoy_lib(library, rules="rev")
+        made = spec_lib.create_decoy_lib(library, rules="rev", mods=MODS)
         # One decoy per target, the first pass's, each linked to its target
         assert (made.n_targets, made.n_decoys) == (nt, full.n_decoys)
         assert _decoys_by_key(made) == _decoys_by_key(full)
@@ -1309,7 +1310,7 @@ class TestLibraryWithDecoys:
         nt, parents = full.n_targets, np.asarray(full.parent_idx)
         others = [t for t in range(nt) if t != parents[nt]]
         library = full.take_entries(np.r_[others, nt])
-        made = spec_lib.create_decoy_lib(library, rules="rev")
+        made = spec_lib.create_decoy_lib(library, rules="rev", mods=MODS)
         assert (made.n_targets, made.n_decoys) == (nt - 1, nt)
         assert _decoys_by_key(made)[(full.mod_seq[nt], float(full.prec_z[nt]))] == (_entry_data(full, nt), None)
 
@@ -1333,7 +1334,7 @@ class TestLibraryWithDecoys:
         assert {k: data for k, (data, _) in _decoys_by_key(back).items()} == \
             {k: data for k, (data, _) in _decoys_by_key(library).items()}
         # decoy generation links them to their targets again
-        assert _decoys_by_key(spec_lib.create_decoy_lib(back, rules="rev")) == _decoys_by_key(full)
+        assert _decoys_by_key(spec_lib.create_decoy_lib(back, rules="rev", mods=MODS)) == _decoys_by_key(full)
 
     @pytest.mark.parametrize("fmt", FORMATS)
     def test_otherwise_the_files_decoys_are_dropped(self, tmp_path, fmt):

@@ -22,7 +22,7 @@ import pytest
 import polars as pl
 
 from src.utils.io.load_files import SpectrumFile
-from src.models.spec_lib.spec_lib import loadSpecLib, create_decoy_lib
+from src.models.spec_lib.spec_lib import loadSpecLib, create_decoy_lib, mod_table
 from src.models.spec_lib.library_store import SpectrumLibraryStore
 from src.preliminary_search import (
     _most_intense_ms1_peak,
@@ -51,7 +51,7 @@ def dia_spectra():
 @pytest.fixture(scope="module")
 def library_spectra():
     """Load library spectra from test TSV file."""
-    return loadSpecLib(TEST_LIBRARY)[0]
+    return loadSpecLib(TEST_LIBRARY, mod_table())[0]
 
 
 class _Scan:
@@ -198,6 +198,7 @@ class TestFitWithFeatures:
             library_spectra=library_spectra,
             mass_tag=None,
             SILAC=None,
+            mods=mod_table(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -211,6 +212,7 @@ class TestFitWithFeatures:
             library_spectra=library_spectra,
             mass_tag=None,
             SILAC=None,
+            mods=mod_table(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -236,6 +238,7 @@ class TestFitWithFeatures:
             library_spectra=library_spectra,
             mass_tag=None,
             SILAC=None,
+            mods=mod_table(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -249,6 +252,7 @@ class TestFitWithFeatures:
             library_spectra=library_spectra,
             mass_tag=None,
             SILAC=None,
+            mods=mod_table(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -264,6 +268,7 @@ class TestFitWithFeatures:
             library_spectra=library_spectra,
             mass_tag=None,
             SILAC=None,
+            mods=mod_table(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -301,7 +306,7 @@ class TestLibraryEntriesFor:
         assert _keys(entries) == _keys(v for v in library.values() if v["mod_seq"] in ("KLM", "ACD"))
 
     def test_a_target_view_leaves_out_decoys(self, library_spectra):
-        combined = create_decoy_lib(library_spectra, rules="rev")
+        combined = create_decoy_lib(library_spectra, rules="rev", mods=mod_table())
         decoy_seq = combined.mod_seq[combined.n_targets]
         target_seq = combined.mod_seq[0]
         entries = library_entries_for(combined.target_view(), [decoy_seq, target_seq])

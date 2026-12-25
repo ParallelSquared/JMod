@@ -16,7 +16,6 @@ import argparse
 import datetime
 import json
 import os
-from src import constants
 from src.default_dict import default_dict
 import sys
 
@@ -92,12 +91,6 @@ ran_from_GUI = False
 
 # rt_alignment sets it before each search that reads it
 n_most_intense_features = 10000
-
-# The modification masses this experiment knows: constants.diann_mods, plus
-# what --add_fixed_mod / --define_mod add (spec_lib.resolve_mod_edits).
-# setup() restores it first.  Modules import the dict itself, so it is changed
-# in place, never rebound
-diann_mods = dict(constants.diann_mods)
 
 
 # Function to load configuration from JSON
@@ -186,10 +179,6 @@ def setup(GUI_config_json=None):
     # Load the JSON configuration, once.  A file that cannot be read raises.
     if args.config_json:
         load_config_from_json(args.config_json)
-
-    # A previous experiment in this process may have added modifications
-    diann_mods.clear()
-    diann_mods.update(constants.diann_mods)
 
     # TODO: validate all args values against default_dict['values'] lists here,
     # then drop the one-off --protein_groups check in run_jmod.check_library_proteins

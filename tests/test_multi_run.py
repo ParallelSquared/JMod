@@ -1,3 +1,4 @@
+from src.constants import diann_mods as MODS
 import os
 from unittest.mock import patch
 
@@ -280,24 +281,24 @@ class TestMbrDecoys:
         # found by applying the rule to the decoy, shuffle by composition
         from src.models.spec_lib import spec_lib
         from tests.models.spec_lib.test_library_store import _entry_data
-        first_pass = spec_lib.create_decoy_lib(_edgecase_targets(), rules=rules, tag_sites=tag_sites)
+        first_pass = spec_lib.create_decoy_lib(_edgecase_targets(), rules=rules, mods=MODS, tag_sites=tag_sites)
         nt = first_pass.n_targets
         picked = list(range(len(first_pass) - 1, nt - 1, -1))
         decoy_rts = pl.DataFrame({"untag_prec": [f"{first_pass.mod_seq[i]}_{int(first_pass.prec_z[i])}"
                                                  for i in picked],
                                   "rt": [float(k) for k in range(len(picked))]})
-        decoys = mbr_decoys(_edgecase_targets(), decoy_rts, None, None, rules, tag_sites=tag_sites)
+        decoys = mbr_decoys(_edgecase_targets(), decoy_rts, None, None, rules, MODS, tag_sites=tag_sites)
         assert len(decoys) == len(picked)
         assert [_entry_data(decoys, k) for k in range(len(picked))] == [_entry_data(first_pass, i) for i in picked]
         assert list(decoys.iRT) == [float(k) for k in range(len(picked))]
 
     def test_a_decoy_no_target_makes_is_left_out(self, app_log):
         decoy_rts = pl.DataFrame({"untag_prec": ["KEDITPEP_2"], "rt": [10.0]})
-        assert mbr_decoys(_edgecase_targets(), decoy_rts, None, None, "rev") is None
+        assert mbr_decoys(_edgecase_targets(), decoy_rts, None, None, "rev", MODS) is None
         assert any("could not be made again" in r.getMessage() for r in app_log)
 
     def test_none_when_the_first_pass_has_no_decoys(self):
-        assert mbr_decoys(_edgecase_targets(), None, None, None, "rev") is None
+        assert mbr_decoys(_edgecase_targets(), None, None, None, "rev", MODS) is None
 
 
 class TestMbrTargets:

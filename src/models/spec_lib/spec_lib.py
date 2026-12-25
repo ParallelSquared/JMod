@@ -24,7 +24,7 @@ from src.utils.errors import JModError
 from src.utils.misc_functions import  frag_to_peak
 from src.utils.parse_peptides import change_seq, convert_frags
 import copy
-import src.config as config
+from src import constants
 from src.utils.logger import logger
 import re
 import logging
@@ -291,14 +291,14 @@ def library_mod_names(modified_peptides):
     return {name[1:-1].strip() for name in names}
 
 
-def has_mass_tag(modified_peptides, prec_mzs, prec_zs, known_mods=None):
+def has_mass_tag(modified_peptides, prec_mzs, prec_zs, mods):
     """
     Returns True if any ModifiedPeptide string contains a non-UniMod
     parenthetical modification (a mass tag),
     along with the back-calculated mass of that tag.
 
-    The library may hold one modification that config.diann_mods does not
-    know, which is its tag.  More than one raises a JModError: several
+    The library may hold one modification that *mods* (the experiment's mod
+    table, mod_table) does not know, which is its tag.  More than one raises a JModError: several
     channels of one tag (multi-channel libraries are not supported), or
     modifications JMod has no mass for.
 
@@ -318,9 +318,7 @@ def has_mass_tag(modified_peptides, prec_mzs, prec_zs, known_mods=None):
         10 precursors carrying it), and whether any tag was found at
         all. Returns (0, False, None) if no tag is present.
     """
-    # *known_mods*: the mod table to use, config.diann_mods unless given
-    diann_mods = config.diann_mods if known_mods is None else known_mods
-    unknown = sorted(library_mod_names(modified_peptides) - set(diann_mods))
+    unknown = sorted(library_mod_names(modified_peptides) - set(mods))
     if not unknown:
         return 0, False, None
     if len(unknown) > 1:
@@ -350,11 +348,11 @@ def has_mass_tag(modified_peptides, prec_mzs, prec_zs, known_mods=None):
     for i in tagged:
         pep, prec_mz, prec_z = modified_peptides[i], prec_mzs[i], prec_zs[i]
         all_mods = [m.strip() for m in _MOD_PATTERN.findall(pep)]
-        tag_mods = [m for m in all_mods if m not in diann_mods]
-        known_mods_attached = [m for m in all_mods if m in diann_mods]
+        tag_mods = [m for m in all_mods if m not in mods]
+        known_mods_attached = [m for m in all_mods if m in mods]
         stripped_peptide = re.sub(r"\([^)]*\)", "", pep)
         stripped_mass = mass.fast_mass(stripped_peptide)
-        known_mods_mass = sum(diann_mods[m] for m in known_mods_attached)
+        known_mods_mass = sum(mods[m] for m in known_mods_attached)
 
         untagged_mz = (stripped_mass + known_mods_mass + prec_z * 1.00727647) / prec_z
         mz_delta = prec_mz - untagged_mz
@@ -432,7 +430,7 @@ def _misplaced_nterm_tags(seqs, tag_pattern, rules):
 # --add_fixed_mod and --strip_mod: fixed modifications added to, or removed
 # from, every library entry when the library is loaded (loadSpecLib, through
 # SpectrumLibraryStore.edit_mods).  A modification is NAME,MASS,SITES, or
-# NAME,SITES when JMod knows its mass (UniMod:N, or one of config.diann_mods);
+# NAME,SITES when JMod knows its mass (UniMod:N, or one of constants.diann_mods);
 # a known modification always keeps the mass JMod knows.  SITES is n for the
 # peptide N-terminus plus any residues, e.g. "nK"; --strip_mod NAME (or
 # NAME,MASS) strips it from every site.  --add_fixed_mod skips a
@@ -499,13 +497,8 @@ class ModEdits:
         return self.strip + self.add + self.variable + self.defined
 
 
-def resolve_mod_edits(add_fixed_mod, strip_mod, add_variable_mod=None, max_variable_mods=1, define_mod=None):
-    """parse_mod_edits, with the modifications' masses added to
-    config.diann_mods, so that every modification in the edited library has a
-    mass, and logged."""
-    edits = parse_mod_edits(add_fixed_mod, strip_mod, add_variable_mod, max_variable_mods, define_mod)
-    for spec in edits.named:
-        config.diann_mods[spec.name] = spec.mass
+def log_mod_edits(edits):
+    """Log the modifications *edits* (a ModEdits) define, strip, add and add as variable."""
     for spec in edits.defined:
         logger.info(f"Modification mass defined: {spec.name} ({spec.mass:+.6f} Da)")
     for spec in edits.strip:
@@ -514,14 +507,24 @@ def resolve_mod_edits(add_fixed_mod, strip_mod, add_variable_mod=None, max_varia
         logger.info(f"Adding to the library (fixed): {spec}")
     for spec in edits.variable:
         logger.info(f"Adding to the library (variable, up to {edits.max_variable} per precursor): {spec}")
-    return edits
+
+
+def mod_table(edits=None):
+    """The masses of every modification an experiment knows, by name: JMod's
+    (constants.diann_mods) and the ones *edits* (a ModEdits) name, so that
+    every modification in the edited library has a mass.  Loading the library
+    adds each edit's name as the library spells it (loadSpecLib)."""
+    table = dict(constants.diann_mods)
+    if edits is not None:
+        table.update({spec.name: spec.mass for spec in edits.named})
+    return table
 
 
 def parse_mod_edits(add_fixed_mod, strip_mod, add_variable_mod=None, max_variable_mods=1, define_mod=None):
     """The --add_fixed_mod, --strip_mod, --add_variable_mod and --define_mod
     modifications (each a string, a list of strings, or None), checked, with
-    --max_variable_mods, as a ModEdits.  Changes nothing: resolve_mod_edits
-    also registers their masses."""
+    --max_variable_mods, as a ModEdits.  Changes nothing (mod_table makes the
+    table of their masses)."""
     try:
         max_variable_mods = int(max_variable_mods)
     except (TypeError, ValueError):
@@ -572,17 +575,17 @@ def _canonical_name(name, names):
     return matches[0] if matches else name
 
 
-def match_library_spelling(edits, library_names, register=True):
+def match_library_spelling(edits, library_names, mods=None):
     """*edits* (a ModEdits) with each modification named as the library spells
     it, among *library_names*: --strip_mod dimethyl-lys is the library's
-    Dimethyl-Lys.  With *register*, their masses are added to
-    config.diann_mods under that spelling."""
+    Dimethyl-Lys.  Given the experiment's mod table *mods* (mod_table), their
+    masses are added to it under that spelling."""
     def respell(spec):
         name = _canonical_name(spec.name, library_names)
         if name == spec.name:
             return spec
-        if register:
-            config.diann_mods[name] = spec.mass
+        if mods is not None:
+            mods[name] = spec.mass
         return replace(spec, name=name)
     return replace(edits, strip=tuple(map(respell, edits.strip)), add=tuple(map(respell, edits.add)),
                    variable=tuple(map(respell, edits.variable)), defined=tuple(map(respell, edits.defined)))
@@ -611,7 +614,7 @@ def parse_mod_spec(text, flag):
     parts[0] = re.sub(r"^unimod:", "UniMod:", parts[0], flags=re.IGNORECASE)
     # Names are not case-sensitive: a known name gets the mod table's spelling
     # (and loadSpecLib matches the rest to the library's spelling)
-    parts[0] = _canonical_name(parts[0], config.diann_mods)
+    parts[0] = _canonical_name(parts[0], constants.diann_mods)
     # --strip_mod NAME or NAME,MASS: every site
     if flag == "--strip_mod" and (len(parts) == 1 or (len(parts) == 2 and _is_number(parts[1]))):
         parts.append(_ALL_SITES)
@@ -659,7 +662,7 @@ def parse_mod_definition(text):
     if len(parts) != 2 or not _is_number(parts[1]):
         raise JModError(f"{flag} {text}: expected NAME,MASS, e.g. MyTag,42.0106")
     name = re.sub(r"^unimod:", "UniMod:", parts[0], flags=re.IGNORECASE)
-    name = _canonical_name(name, config.diann_mods)
+    name = _canonical_name(name, constants.diann_mods)
     if not name or re.search(r"[()\[\]\s]", name):
         raise JModError(f"{flag} {text}: '{name}' is not a modification name (no spaces or brackets)")
     mass = float(parts[1])
@@ -680,10 +683,10 @@ def _is_number(text):
 
 
 def known_mod_mass(name):
-    """The mass of a modification JMod knows: one of config.diann_mods, or
+    """The mass of a modification JMod knows: one of constants.diann_mods, or
     UniMod:N.  None for any other name; an unknown UniMod number raises."""
-    if name in config.diann_mods:
-        return config.diann_mods[name]
+    if name in constants.diann_mods:
+        return constants.diann_mods[name]
     unimod = re.fullmatch(r"UniMod:(\d+)", name, flags=re.IGNORECASE)
     if unimod is None:
         return None
@@ -750,9 +753,9 @@ def inspect_library(lib_file, mass_tag=None, edits=None, sample_size=20_000, sam
     precursors, source = _library_precursors(lib_file)
     # The masses JMod would know: its table, plus the edits' modifications,
     # named as the library spells them
-    masses = dict(config.diann_mods)
+    masses = dict(constants.diann_mods)
     if edits is not None and edits.named:
-        edits = match_library_spelling(edits, library_mod_names(precursors["mod_seq"]), register=False)
+        edits = match_library_spelling(edits, library_mod_names(precursors["mod_seq"]))
         masses.update({spec.name: spec.mass for spec in edits.named})
 
     seqs, mzs, zs = precursors["mod_seq"], precursors["prec_mz"], precursors["prec_z"]
@@ -1058,10 +1061,12 @@ def in_windows(mz, ms2scans, margin_ppm=50.0):
     return ok
 
 
-def loadSpecLib(lib_file, mod_edits=None, keep_decoys=False):
+def loadSpecLib(lib_file, mods, mod_edits=None, keep_decoys=False):
     """Load a spectral library (from its binary cache when there is one), with
     the --strip_mod / --add_fixed_mod edits in *mod_edits* applied.  The cache
-    holds the library as the file has it.
+    holds the library as the file has it.  *mods* is the experiment's mod
+    table (mod_table): the edits' names as the library spells them are added
+    to it.
 
     The rows its Decoy column marks are dropped, unless *keep_decoys* (the
     match-between-runs library): then they are the library's decoys, read
@@ -1098,12 +1103,12 @@ def loadSpecLib(lib_file, mod_edits=None, keep_decoys=False):
                 logger.info(f"Binary cache not written ({e})")
 
     if mod_edits is not None and mod_edits.named:
-        # Also registers the masses under the library's spelling (--define_mod too)
-        mod_edits = match_library_spelling(mod_edits, library_mod_names(spec_lib.mod_seq))
+        # Also adds the masses to mods under the library's spelling (--define_mod too)
+        mod_edits = match_library_spelling(mod_edits, library_mod_names(spec_lib.mod_seq), mods)
         if mod_edits:
             spec_lib = spec_lib.edit_mods(mod_edits)
 
-    source_channel_mass, library_tag_bool, library_tag_name = has_mass_tag(spec_lib.mod_seq, spec_lib.prec_mz, spec_lib.prec_z)
+    source_channel_mass, library_tag_bool, library_tag_name = has_mass_tag(spec_lib.mod_seq, spec_lib.prec_mz, spec_lib.prec_z, mods)
     if library_tag_bool:
         logger.info("Spectral Library Contains Tagged Peptides")
 
@@ -1127,8 +1132,9 @@ def loadSpecLib(lib_file, mod_edits=None, keep_decoys=False):
     return spec_lib, library_tag_bool, source_channel_mass, library_tag_name
 
 
-def create_decoy_lib(library, rules, tag=None, n_iso=0, tag_sites=""):
+def create_decoy_lib(library, rules, mods, tag=None, n_iso=0, tag_sites=""):
     """Generate decoys and return a combined target+decoy SpectrumLibraryStore.
+    *mods* is the experiment's mod table (mod_table), for the decoys' masses.
 
     Decoys are generated without tagging or isotope expansion — those
     operations should be applied to the combined store afterward.  For an
@@ -1138,7 +1144,7 @@ def create_decoy_lib(library, rules, tag=None, n_iso=0, tag_sites=""):
     Returns a combined store with targets at [0, N) and decoys at [N, N+M).
     """
     from src.models.spec_lib.library_store import SpectrumLibraryStore
-    return SpectrumLibraryStore.from_target_with_decoys(library, rules, tag=tag, tag_sites=tag_sites)
+    return SpectrumLibraryStore.from_target_with_decoys(library, rules, mods, tag=tag, tag_sites=tag_sites)
             
             
 # spec_lib = loadSpecLib("/Volumes/Lab/KMD/SpectralLibraries/8ng_LF_24nce.tsv")

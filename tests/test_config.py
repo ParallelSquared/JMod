@@ -159,11 +159,6 @@ class TestSetup:
         config.setup()
         assert config.args.output_level == 3
 
-    def test_modifications_added_by_an_earlier_experiment_are_forgotten(self, inputs):
-        config.diann_mods["Label"] = 8.0
-        config.setup()
-        assert "Label" not in config.diann_mods
-
 
 class TestDataFolder:
     @pytest.fixture

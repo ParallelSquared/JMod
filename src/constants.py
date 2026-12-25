@@ -82,7 +82,7 @@ tree_max_depth = 20
 
 
 # The modification masses JMod knows.  Read-only: an experiment's
-# --add_fixed_mod / --define_mod masses go into its own copy (config.diann_mods)
+# --add_fixed_mod / --define_mod masses go into its own copy (Experiment.mods, spec_lib.mod_table)
 diann_mods = MappingProxyType({
 "UniMod:4" : 57.021464 ,
 "Carbamidomethyl (C)" : 57.021464 ,

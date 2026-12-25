@@ -21,7 +21,7 @@ from tqdm.auto import tqdm
 from numpy import linalg as la
 from numba import njit
 
-from src.config import diann_mods
+from src import constants
 from src.utils.logger import logger
 from src.utils.io.load_files import Spectrum
 
@@ -60,7 +60,7 @@ def _reconcile_chunk_schemas(frames: list) -> list:
     return out
 
 
-def fit_with_features(dia_spectra, library_spectra, mass_tag, SILAC, ms1_ppm_error=20, ms2_ppm_error=10):
+def fit_with_features(dia_spectra, library_spectra, mass_tag, SILAC, mods, ms1_ppm_error=20, ms2_ppm_error=10):
     # Get tag plex
     if mass_tag is not None:
         if mass_tag.channel_names is not None:
@@ -83,7 +83,7 @@ def fit_with_features(dia_spectra, library_spectra, mass_tag, SILAC, ms1_ppm_err
                     for i in range(len(SILAC.channel_names))})
 
     # Add all of the other supported modifications
-    mod_dict.update(diann_mods)
+    mod_dict.update(mods)
 
     # The store is already columnar, and peppy_sage reads it in that form. Going
     # via to_diann_df would repeat every precursor field across all of that
@@ -976,7 +976,7 @@ if __name__ == '__main__':
     peptide = "K(PSMtag_9plex-6)VPQVSTPTLVEVS(PSMtag_9plex-6)R"
     print(peptide_to_mod_array(peptide, mod_dict))
 
-    mod_dict = diann_mods
+    mod_dict = constants.diann_mods
     peptide = "K(UniMod:4)VPQVSTPTLVEVSR"
     print(peptide_to_mod_array(peptide, mod_dict))
 

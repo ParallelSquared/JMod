@@ -509,7 +509,7 @@ def _composition(stripped, z):
     return pl.Series(stripped, dtype=pl.String).str.split("").list.sort().list.join("") + "_" + z
 
 
-def mbr_decoys(targets, decoy_rts, mass_tag, SILAC, rules, tag=None, tag_sites="", untag_prec=None):
+def mbr_decoys(targets, decoy_rts, mass_tag, SILAC, rules, mods, tag=None, tag_sites="", untag_prec=None):
     """The first pass's decoys in *decoy_rts* (untag_prec, rt), made again
     from their targets in *targets*, the input library as loaded.
 
@@ -545,7 +545,7 @@ def mbr_decoys(targets, decoy_rts, mass_tag, SILAC, rules, tag=None, tag_sites="
         composition = _composition(pl.Series(targets.seq, dtype=pl.String),
                                    pl.Series(targets.prec_z).cast(pl.Int64).cast(pl.String))
         candidates = np.flatnonzero(composition.is_in(wanted.unique()).to_numpy())
-    made = SpectrumLibraryStore.from_target_with_decoys(targets.take_entries(candidates), rules,
+    made = SpectrumLibraryStore.from_target_with_decoys(targets.take_entries(candidates), rules, mods,
                                                         tag=tag, tag_sites=tag_sites)
     n = made.n_targets
     made_prec = library_untag_prec(made, mass_tag, SILAC)

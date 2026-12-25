@@ -38,14 +38,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 # Now we can safely import config without argparse errors
 try:
     import src.config as config
-    # Override any problematic attributes
-    if not hasattr(config, 'diann_mods'):
-        config.diann_mods = {}
 except Exception as e:
     # If config still fails, create a complete mock
     logger.warning(f"Warning: Could not import config, using mock: {e}")
     config = Mock()
-    config.diann_mods = {}
     config.args = Mock()
     config.args.tag = None
     sys.modules['config'] = config

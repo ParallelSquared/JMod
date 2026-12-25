@@ -110,16 +110,14 @@ def _run_experiment_files(experiment):
     set_seeds(constants.RANDOM_SEED)
     log_labels(experiment)
     mass_tag, SILAC = experiment.mass_tag, experiment.silac_label
-    mod_edits = spec_lib.resolve_mod_edits(experiment.add_fixed_mod, experiment.strip_mod,
-                                           experiment.add_variable_mod, experiment.max_variable_mods,
-                                           experiment.define_mod)
+    spec_lib.log_mod_edits(experiment.mod_edits)
     mbr = _use_mbr(experiment)
     # With MBR the first pass is not the final result, so it goes in first_pass/
     first_pass_dir = os.path.join(experiment_dir, "first_pass") if mbr else None
 
     #### Build the library once.
     spectrumLibrary = build_library(experiment, experiment.speclib,
-                                    os.path.join(experiment.temp_folder, "library_mmap"), mod_edits)
+                                    os.path.join(experiment.temp_folder, "library_mmap"))
     # The global q-value counts targets and decoys like the per-run one, over
     # the whole library
     target_decoy_ratio = spectrumLibrary.target_decoy_ratio
@@ -137,7 +135,7 @@ def _run_experiment_files(experiment):
         if combined_ids is None:
             logger.warning("No run completed the first pass; skipping match between runs")
         else:
-            _match_between_runs(experiment, combined_ids, completed_run_folders, mass_tag, SILAC, mod_edits)
+            _match_between_runs(experiment, combined_ids, completed_run_folders, mass_tag, SILAC)
 
     logger.info("")
     logger.info(f"Output at {os.path.abspath(experiment_dir)}", extra={"highlight": True})
@@ -201,7 +199,7 @@ def _use_mbr(experiment):
     return True
 
 
-def _match_between_runs(experiment, combined_ids, first_pass_runs, mass_tag, SILAC, mod_edits):
+def _match_between_runs(experiment, combined_ids, first_pass_runs, mass_tag, SILAC):
     """The final pass: search every file again, against a library of the first
     pass's IDs (*combined_ids*) with their RTs aligned across runs.
 
@@ -211,7 +209,7 @@ def _match_between_runs(experiment, combined_ids, first_pass_runs, mass_tag, SIL
     logger.info("")
     logger.info("Match between runs: building the library from the first pass's IDs",
                 extra={"highlight": True})
-    spectrumLibrary = build_mbr_library(experiment, combined_ids, first_pass_runs, mod_edits,
+    spectrumLibrary = build_mbr_library(experiment, combined_ids, first_pass_runs,
                                         os.path.join(experiment.temp_folder, "mbr_library_mmap"))
     target_decoy_ratio = spectrumLibrary.target_decoy_ratio
 
@@ -264,12 +262,10 @@ def run_make_library(experiment_dir):
     logger.info(f"{len(run_folders)} completed run(s)")
 
     log_labels(experiment)
-    mod_edits = spec_lib.resolve_mod_edits(experiment.add_fixed_mod, experiment.strip_mod,
-                                           experiment.add_variable_mod, experiment.max_variable_mods,
-                                           experiment.define_mod)
+    spec_lib.log_mod_edits(experiment.mod_edits)
     combined_ids = _experiment_ids(experiment, run_folders)
     mbr_lib_path = write_mbr_library(experiment, combined_ids, run_folders, experiment.mass_tag_without_decoy,
-                                     experiment.silac_label, mod_edits)
+                                     experiment.silac_label, experiment.mod_edits)
     logger.info("")
     logger.info(f"Search with it: -l {os.path.abspath(mbr_lib_path)} --use_emp_rt")
 
@@ -282,10 +278,7 @@ def run_inspect_library(lib_file):
     experiment = settle(config.args)
     log_labels(experiment)
     mass_tag = experiment.mass_tag_without_decoy
-    edits = spec_lib.parse_mod_edits(experiment.add_fixed_mod, experiment.strip_mod,
-                                     experiment.add_variable_mod, experiment.max_variable_mods,
-                                     experiment.define_mod)
-    for line in spec_lib.format_library_report(spec_lib.inspect_library(lib_file, mass_tag, edits)):
+    for line in spec_lib.format_library_report(spec_lib.inspect_library(lib_file, mass_tag, experiment.mod_edits)):
         logger.info(line)
 
 
@@ -771,7 +764,7 @@ def log_labels(experiment):
         logger.info(f"Using tag: {mass_tag.name} - channels {', '.join(mass_tag.channel_names)}")
 
 
-def build_library(experiment, lib_file, memmap_dir, mod_edits):
+def build_library(experiment, lib_file, memmap_dir):
     """Load the spectral library and build the target + decoy search library:
     load_library, then prepare_library.  Returns the frozen library.
 
@@ -780,12 +773,13 @@ def build_library(experiment, lib_file, memmap_dir, mod_edits):
     no library can be tagged with, and whose name may be a real channel's.
     prepare_library tags every entry with the tag that has it.
     """
-    targets, library_tag_bool, source_channel = load_library(lib_file, experiment.mass_tag_without_decoy, mod_edits)
+    targets, library_tag_bool, source_channel = load_library(lib_file, experiment.mass_tag_without_decoy,
+                                                             experiment.mod_edits, experiment.mods)
     return prepare_library(experiment, targets, memmap_dir, experiment.mass_tag, experiment.silac_label,
                            library_tag_bool, source_channel)
 
 
-def build_mbr_library(experiment, combined_ids, first_pass_runs, mod_edits, memmap_dir):
+def build_mbr_library(experiment, combined_ids, first_pass_runs, memmap_dir):
     """The match-between-runs search library, from the first pass's IDs.
 
     The input library's entries for the precursors the first pass identified,
@@ -797,10 +791,11 @@ def build_mbr_library(experiment, combined_ids, first_pass_runs, mod_edits, memm
     again here, with the tag without its decoy channel, as build_library reads it.
     """
     mass_tag, SILAC = experiment.mass_tag_without_decoy, experiment.silac_label
-    mbr_lib_path = write_mbr_library(experiment, combined_ids, first_pass_runs, mass_tag, SILAC, mod_edits)
+    mbr_lib_path = write_mbr_library(experiment, combined_ids, first_pass_runs, mass_tag, SILAC, experiment.mod_edits)
     # The second pass searches the library as written, its first-pass decoys
     # kept; its modifications are already the edited ones
-    targets, library_tag_bool, source_channel = load_library(mbr_lib_path, mass_tag, None, keep_decoys=True)
+    targets, library_tag_bool, source_channel = load_library(mbr_lib_path, mass_tag, None, experiment.mods,
+                                                             keep_decoys=True)
     return prepare_library(experiment, targets, memmap_dir, experiment.mass_tag, SILAC, library_tag_bool,
                            source_channel)
 
@@ -822,11 +817,11 @@ def write_mbr_library(experiment, combined_ids, first_pass_runs, mass_tag, SILAC
     """
     experiment_dir = experiment.experiment_dir
     library_rts = _mbr_library_rts(experiment, combined_ids, first_pass_decoy_ids(first_pass_runs, experiment.fdr))
-    targets, library_tag_bool, source_channel = load_library(experiment.speclib, mass_tag, mod_edits)
+    targets, library_tag_bool, source_channel = load_library(experiment.speclib, mass_tag, mod_edits, experiment.mods)
     untag_prec = library_untag_prec(targets, mass_tag, SILAC)
     library = mbr_targets(targets, library_rts.filter(~pl.col("is_decoy")), mass_tag, SILAC, untag_prec)
     made = mbr_decoys(targets, library_rts.filter(pl.col("is_decoy")), mass_tag, SILAC, experiment.decoy,
-                      *_decoy_tag_args(mass_tag, library_tag_bool), untag_prec=untag_prec)
+                      experiment.mods, *_decoy_tag_args(mass_tag, library_tag_bool), untag_prec=untag_prec)
     del targets
     if made is not None:
         library = library.with_decoys(made, np.full(len(made), -1, dtype=np.int64))
@@ -855,7 +850,7 @@ def _mbr_library_rts(experiment, combined_ids, decoy_ids):
     return library_rts
 
 
-def load_library(lib_file, mass_tag, mod_edits, keep_decoys=False):
+def load_library(lib_file, mass_tag, mod_edits, mods, keep_decoys=False):
     """Load the spectral library's targets as the file has them: no decoys
     (unless *keep_decoys*: the match-between-runs library's), no
     tagging.  Entries that differ only in I and L are merged into one, with the
@@ -864,12 +859,12 @@ def load_library(lib_file, mass_tag, mod_edits, keep_decoys=False):
     A pre-tagged library's tag is relabelled to the closest channel of
     *mass_tag*.  Returns (targets, library_tag_bool, source_channel): whether
     the file is tagged, and the channel its entries now carry (None unless it
-    is tagged and a mass tag is in use).  *mod_edits* (resolve_mod_edits) are
-    applied first.  A library with a modification JMod has no mass for, and no
+    is tagged and a mass tag is in use).  *mod_edits* (settle's) are
+    applied first; *mods* is the experiment's mod table (spec_lib.loadSpecLib).  A library with a modification JMod has no mass for, and no
     mass tag in use, raises.
     """
     spectrumLibrary, library_tag_bool, source_channel_mass, library_tag_name = \
-        spec_lib.loadSpecLib(lib_file, mod_edits, keep_decoys)
+        spec_lib.loadSpecLib(lib_file, mods, mod_edits, keep_decoys)
     # Only a mass tag explains a modification JMod has no mass for.  Without
     # one, decoys would give it no mass and the first search fails on it
     if library_tag_bool and not mass_tag:
@@ -956,7 +951,7 @@ def prepare_library(experiment, spectrumLibrary, memmap_dir, mass_tag, SILAC, li
     # mbr_decoys keeps tag_sites to invert untag_prec.  Check: the expanded
     # decoys identical both ways, and the cost of the extra tagging pass
     lib_gen_tag, tag_sites = _decoy_tag_args(mass_tag, library_tag_bool)
-    spectrumLibrary = spec_lib.create_decoy_lib(spectrumLibrary, rules=experiment.decoy, tag=lib_gen_tag,
+    spectrumLibrary = spec_lib.create_decoy_lib(spectrumLibrary, rules=experiment.decoy, mods=experiment.mods, tag=lib_gen_tag,
                                                 tag_sites=tag_sites)
     logger.info(f"Combined library: {spectrumLibrary.n_targets} targets, "
                 f"{spectrumLibrary.n_decoys} decoys")
@@ -1041,7 +1036,7 @@ def first_search(experiment, DIAspectra, spectrumLibrary, mass_tag, SILAC, resul
             results_folder=results_folder_path,
             ms2=experiment.ms2_align, mass_tag=mass_tag, SILAC=SILAC,
             return_rt_models=experiment.predict_decoys, runState=runState,
-            output_level=experiment.output_level,
+            experiment=experiment, output_level=experiment.output_level,
         )
 
     del target_view

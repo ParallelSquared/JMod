@@ -18,6 +18,7 @@ import copy
 
 from src.default_dict import default_dict
 from src.mass_tags import available_tags, resolve_decoy_channel, set_config_tag
+from src.models.spec_lib import spec_lib
 from src.utils.errors import JModError
 
 
@@ -41,12 +42,19 @@ class Experiment:
     its decoy channel (--decoy_channel) included; mass_tag_without_decoy is the
     same tag before that channel was added, which a library's own tag is matched
     against (run_jmod.load_library).
+
+    mod_edits are the modification edits the options give (--add_fixed_mod,
+    --strip_mod, --add_variable_mod, --define_mod), parsed (spec_lib.parse_mod_edits).
+    mods is the experiment's mod table (spec_lib.mod_table): the one value that
+    grows after settle, as loading the library adds each edit's name as the
+    library spells it.  It is the experiment's own copy, shared with no other.
     """
     # Not options: what the experiment adds to them
     WORKED_OUT = ("experiment_dir", "temp_folder", "bruker_sdk", "from_GUI", "mass_tag",
-                  "mass_tag_without_decoy", "silac_label")
-    # The options the labels were made from: changing one would leave them as they were
-    LABEL_OPTIONS = ("tag", "channels", "decoy_channel", "SILAC")
+                  "mass_tag_without_decoy", "silac_label", "mod_edits", "mods")
+    # The options settle made the labels and the mod table from: changing one would leave them as they were
+    SETTLED_FROM = ("tag", "channels", "decoy_channel", "SILAC", "add_fixed_mod", "strip_mod",
+                    "add_variable_mod", "max_variable_mods", "define_mod")
 
     def __init__(self, **values):
         unknown = set(values) - set(default_dict) - set(self.WORKED_OUT)
@@ -68,10 +76,11 @@ class Experiment:
 
     def replace(self, **changes):
         """A copy with *changes*; this one is left as it was.  Not the options
-        the labels are made from (LABEL_OPTIONS): that is settle's."""
-        stale = sorted(set(changes) & set(self.LABEL_OPTIONS))
+        the labels and the mod table are made from (SETTLED_FROM): that is settle's."""
+        stale = sorted(set(changes) & set(self.SETTLED_FROM))
         if stale:
-            raise JModError(f"Experiment.replace cannot change {stale}: the labels are made from them in settle")
+            raise JModError(f"Experiment.replace cannot change {stale}: settle makes the labels and "
+                            f"the mod table from them")
         return Experiment(**{**vars(self), **changes})
 
     def options(self):
@@ -94,11 +103,15 @@ def settle(args, experiment_dir=None, temp_folder=None, bruker_sdk=None, from_GU
     """The Experiment for the options *args* (config.args after config.setup),
     copied, with the folders and Bruker SDK path the experiment uses (None
     where it has none), and the labels they name looked up: the tag, its decoy
-    channel made (mass_tags.resolve_decoy_channel), and the SILAC label.
-    Raises when a label named is not an available one."""
+    channel made (mass_tags.resolve_decoy_channel), and the SILAC label, and
+    the modification edits parsed and their masses in its mod table.  Raises
+    when a label named is not an available one, or an edit is not valid."""
     options = copy.deepcopy(vars(args))
     mass_tag_without_decoy = set_config_tag(available_tags, options["tag"], options["channels"])
-    return Experiment(**{**options, "experiment_dir": experiment_dir, "temp_folder": temp_folder,
+    mod_edits = spec_lib.parse_mod_edits(options["add_fixed_mod"], options["strip_mod"],
+                                         options["add_variable_mod"], options["max_variable_mods"],
+                                         options["define_mod"])
+    return Experiment(**{**options, "mod_edits": mod_edits, "mods": spec_lib.mod_table(mod_edits), "experiment_dir": experiment_dir, "temp_folder": temp_folder,
                          "bruker_sdk": bruker_sdk, "from_GUI": from_GUI,
                          "mass_tag_without_decoy": mass_tag_without_decoy,
                          "mass_tag": resolve_decoy_channel(mass_tag_without_decoy, options["decoy_channel"]),
