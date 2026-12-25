@@ -75,14 +75,14 @@ def _precursors(n, is_decoy):
 
 def test_score_precursors_warns_with_few_decoys_and_still_scores(app_log):
     # as the channel FDR and the plex-set scoring do: coarse q-values, with a warning
-    out = score_precursors(_precursors(60, np.array([False, True] * 30)), model_type="xg", target_decoy_ratio=1.0, output_level=1)
+    out = score_precursors(_precursors(60, np.array([False, True] * 30)), model_type="xg", target_decoy_ratio=1.0, output_level=1, fdr_t=0.01)
     assert out["Qvalue"].notna().all()
     assert any("only 30 decoy precursors; Qvalue is coarse" in r.getMessage() for r in app_log)
 
 
 def test_score_precursors_without_decoys_still_scores_but_warns(app_log):
     # everything downstream needs a Qvalue, so it is not left out as the other models' are
-    out = score_precursors(_precursors(30, np.zeros(30, bool)), model_type="xg", target_decoy_ratio=1.0, output_level=1)
+    out = score_precursors(_precursors(30, np.zeros(30, bool)), model_type="xg", target_decoy_ratio=1.0, output_level=1, fdr_t=0.01)
     assert out["Qvalue"].notna().all()
     assert any("no decoy precursors; Qvalue is not an FDR estimate" in r.getMessage() for r in app_log)
     assert any("Precursor scoring: iteration 2 cannot be fitted: there are no decoys" in r.getMessage()
@@ -91,13 +91,13 @@ def test_score_precursors_without_decoys_still_scores_but_warns(app_log):
 
 def test_score_precursors_too_few_to_cross_validate_is_an_error():
     with pytest.raises(JModError, match="only 4 precursors"):
-        score_precursors(_precursors(4, np.array([False, True] * 2)), model_type="xg", target_decoy_ratio=1.0, output_level=1)
+        score_precursors(_precursors(4, np.array([False, True] * 2)), model_type="xg", target_decoy_ratio=1.0, output_level=1, fdr_t=0.01)
 
 
 def test_score_precursors_with_no_feature_that_varies_is_an_error():
     precursors = _precursors(30, np.array([False, True] * 15)).assign(feature1=1.0, rt_error=0.5, mz_error=0.1)
     with pytest.raises(JModError, match="no feature varies"):
-        score_precursors(precursors, model_type="xg", target_decoy_ratio=1.0, output_level=1)
+        score_precursors(precursors, model_type="xg", target_decoy_ratio=1.0, output_level=1, fdr_t=0.01)
 
 
 def test_score_precursors_trains_on_the_library_rt_and_im(monkeypatch):
@@ -114,7 +114,7 @@ def test_score_precursors_trains_on_the_library_rt_and_im(monkeypatch):
     n = 60
     precursors = _precursors(n, np.array([False, True] * 30)).assign(
         rt=np.linspace(10, 40, n), prec_im=np.linspace(0.8, 1.2, n), im_error=0.01)
-    score_precursors(precursors, model_type="xg", target_decoy_ratio=1.0, output_level=1)
+    score_precursors(precursors, model_type="xg", target_decoy_ratio=1.0, output_level=1, fdr_t=0.01)
     X = seen["X"]
     assert "predicted_rt_qbin" in X.columns and "predicted_im" in X.columns
     assert not {"rt", "prec_im", "predicted_rt"} & set(X.columns)

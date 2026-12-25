@@ -18,7 +18,6 @@ features (score_precursors), with the shared model (model)."""
 import numpy as np
 import polars as pl
 
-from src import config
 from src.fdr.model import CV_FOLDS, MIN_DECOYS, fit_semi_supervised
 from src.utils.logger import logger
 from src.utils.errors import JModError
@@ -61,7 +60,7 @@ XGB_MAX_DEPTH = 10
 XGB_ROUNDS = 500
 
 
-def score_precursors(fdc, target_decoy_ratio, output_level, model_type="rf", fdr_t=None, folder=None):
+def score_precursors(fdc, target_decoy_ratio, output_level, fdr_t, model_type="rf", folder=None):
     """
     Parameters
     ----------
@@ -85,9 +84,6 @@ def score_precursors(fdc, target_decoy_ratio, output_level, model_type="rf", fdr
     or more real ones: mass_tags.resolve_decoy_channel), so every row is
     trained on and counted.
     """
-    if fdr_t is None:
-        fdr_t = config.args.fdr
-
     assert model_type in ["lda", "rf", "xg"], 'model_type must be one of ["lda", "rf", "xg"]'
 
     logger.info("Scoring IDs")

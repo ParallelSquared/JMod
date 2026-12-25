@@ -60,7 +60,7 @@ def _reconcile_chunk_schemas(frames: list) -> list:
     return out
 
 
-def fit_with_features(dia_spectra, library_spectra, mass_tag, SILAC, mods, ms1_ppm_error=20, ms2_ppm_error=10):
+def fit_with_features(dia_spectra, library_spectra, mass_tag, SILAC, mods, experiment, ms1_ppm_error=20, ms2_ppm_error=10):
     # Get tag plex
     if mass_tag is not None:
         if mass_tag.channel_names is not None:
@@ -257,7 +257,7 @@ def fit_with_features(dia_spectra, library_spectra, mass_tag, SILAC, mods, ms1_p
     df = df.join(valid_keys_df, on=["seq", "z"], how="semi")
 
     logger.info("Computing spectral angle, Hellinger, Scribe and matched library intensity")
-    df = df.with_columns(score_psms(df, fragment_library_map))
+    df = df.with_columns(score_psms(df, fragment_library_map, experiment.threads))
 
     # Drop rows the score UDFs could not score. Those three return -999 when
     # _align_to_library fails or the intensities sum to zero -- a sentinel meaning
@@ -658,15 +658,14 @@ def _flatten_for_scoring(df, fmap):
 
 
 
-def score_psms(df: pl.DataFrame, fragment_library_map: dict, n_threads: int = None) -> list:
+def score_psms(df: pl.DataFrame, fragment_library_map: dict, n_threads: int) -> list:
     """spectral_contrast_angle, hellinger_score, scribe_score and matched_lib_pct
     of every PSM in *df*, as polars Series (see the block comment above)."""
     from concurrent.futures import ThreadPoolExecutor
-    from src import config
     arrs = _flatten_for_scoring(df, fragment_library_map)
     n = df.height
     out = np.empty((n, 4), dtype=np.float64)
-    n_threads = n_threads or max(1, int(getattr(config.args, "threads", 1) or 1))
+    n_threads = max(1, int(n_threads or 1))
     step = max(1, -(-n // (n_threads * 8)))
     with ThreadPoolExecutor(max_workers=n_threads) as pool:
         for f in [pool.submit(_psm_scores_jit, lo, min(lo + step, n), *arrs, out)

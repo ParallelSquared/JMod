@@ -957,7 +957,7 @@ def compute_fragment_correlations(
     min_obs=3,
     im_tol=0.0,
     prec_im=None,
-    n_threads=None,
+    n_threads=1,
 ):
     """Compute pairwise fragment-ion correlation features for every row of ``fdc``.
 
@@ -986,8 +986,8 @@ def compute_fragment_correlations(
     min_obs : int, default 3
         Fragment columns with fewer than this many non-zero entries are dropped
         before correlation.
-    n_threads : int or None, default None
-        Worker threads for the per-row loop; ``config.args.threads`` when None.
+    n_threads : int, default 1
+        Worker threads for the per-row loop (JMod passes --threads).
 
     Returns
     -------
@@ -1257,9 +1257,6 @@ def compute_fragment_correlations(
             _row(row, *scr)
         return len(rows)
 
-    if n_threads is None:
-        from src import config
-        n_threads = int(config.args.threads)
     chunks = [range(i, min(i + _ROWS_PER_TASK, n_rows)) for i in range(0, n_rows, _ROWS_PER_TASK)]
     with ThreadPoolExecutor(max_workers=max(1, n_threads)) as pool, \
             tqdm.tqdm(total=n_rows) as bar:

@@ -13,7 +13,6 @@
 #  limitations under the License.
 
 import pytest
-import src.config as config
 import numpy as np
 import sys, os
 os.environ['NUMBA_DISABLE_JIT'] = '1'
@@ -28,6 +27,7 @@ import copy
 from collections import namedtuple
 PearsonRResult = namedtuple("PearsonRResult", ["statistic", "pvalue"])
 from src.utils.misc_functions import p_result, np_pearson_cor
+from tests.models.test_experiment import make_experiment
 
 
 
@@ -1387,11 +1387,8 @@ class Test_ms1_cor_channels():
     # The channel-0 coefficient that envelope at 1500 fits to, at every scan
     SIGNAL = 1987.2034283632202
 
-    @pytest.fixture(autouse=True)
-    def _args(self, monkeypatch):
-        for k, v in dict(plex_area_scan_radius=1, apex_jitter=0, free_apex=False, additional_scans=0,
-                         threads=2).items():
-            monkeypatch.setattr(config.args, k, v, raising=False)
+    EXPERIMENT = make_experiment(plex_area_scan_radius=1, apex_jitter=0, free_apex=False, additional_scans=0,
+                                 threads=2)
 
     def get_spectra_and_dfs_for_testing(self, test_timeplex=False):
         
@@ -1519,7 +1516,7 @@ class Test_ms1_cor_channels():
     def _quant(self, timeplex):
         all_spectra, fdc, dc = self.get_spectra_and_dfs_for_testing(test_timeplex=timeplex)
         tag = read_json_to_massTag("tests/MassTags/", "PSMtag_5plex.json")
-        quant = ms1_cor_channels(all_spectra, fdc, dc, 1e-6, 0.05, tag, None, timeplex, 6, 2, 0)
+        quant = ms1_cor_channels(all_spectra, fdc, dc, 1e-6, 0.05, self.EXPERIMENT, tag, None, timeplex, 6, 2, 0)
         assert quant.index.equals(fdc.index)
         return quant
 

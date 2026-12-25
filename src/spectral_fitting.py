@@ -37,7 +37,6 @@ warnings.filterwarnings(
 from scipy import sparse
 import re
 from src.utils.io.read_output import names
-import src.config as config
 from src import constants
 import math
 
@@ -1586,6 +1585,7 @@ def create_entries_direct(centroid_breaks,
                           prec_mzs,
                           ms1_spec,
                           ms1_tol,
+                          experiment,
                           bin_mz=None,
                           bin_int=None,
                           bin_mob=None,
@@ -1647,8 +1647,8 @@ def create_entries_direct(centroid_breaks,
             if getattr(ms1_spec, "mobility", None) is not None
             else np.empty(0, dtype=np.float64),
             float(ms1_tol),
-            float(config.args.lib_frac), int(atleast_m),
-            bool(config.args.require_ms1),
+            float(experiment.lib_frac), int(atleast_m),
+            bool(experiment.require_ms1),
             np.ascontiguousarray(
                 bin_mz if bin_mz is not None else np.zeros(0), dtype=np.float64),
             np.ascontiguousarray(
@@ -2561,6 +2561,7 @@ def create_entries(centroid_breaks,
                    prec_mzs,
                    ms1_spec,
                    ms1_tol,
+                   experiment,
                    spec_frags=None,
                    top_n_idxs=None
                    ):
@@ -2599,8 +2600,8 @@ def create_entries(centroid_breaks,
             np.ascontiguousarray(prec_mzs, dtype=np.float64),
             np.ascontiguousarray(ms1_spec.mz, dtype=np.float64),
             float(ms1_tol),
-            float(config.args.lib_frac), int(atleast_m),
-            bool(config.args.require_ms1))
+            float(experiment.lib_frac), int(atleast_m),
+            bool(experiment.require_ms1))
 
     # Reconstruct Python lists from JIT output
     peaks_in_dia = passing.tolist()
@@ -2715,7 +2716,7 @@ def hits_to_arrow(hits, pa_schema):
 # decided once when it is loaded (run_jmod.check_library_proteins), not
 # re-judged by each caller from the first entry alone.  fit_to_lib2's "NA"
 # branch is then dead (the check raises first) and goes.
-def protein_column(library):
+def protein_column(library, experiment):
     """Each library entry's protein: constants.protein_column (the library's
     Protein.Ids, which protein inference needs), or, in a library without it,
     its protein groups; with --protein_groups library the other way round,
@@ -2725,7 +2726,7 @@ def protein_column(library):
     first = library.key_to_idx[next(iter(library.key_to_idx))]
     columns = {'protein_group': library.protein_group, 'protein_name': library.protein_name,
                'genes': library.genes, 'UniprotID': library.uniprot_id}
-    names = (('protein_group', constants.protein_column) if config.args.protein_groups == 'library'
+    names = (('protein_group', constants.protein_column) if experiment.protein_groups == 'library'
              else (constants.protein_column, 'protein_group'))
     for name in names:
         column = columns.get(name)
@@ -2763,7 +2764,7 @@ def fit_to_lib2(dia_spec,
     spec_idx=dia_spec.scan_num
 
     top_n=constants.top_n
-    atleast_m=config.args.atleast_m
+    atleast_m=experiment.atleast_m
     spec = dia_spec
     dia_spectrum = np.stack(spec.peak_list(),1)
     prec_mz = spec.prec_mz
@@ -2866,7 +2867,7 @@ def fit_to_lib2(dia_spec,
                        topn_offsets=library.top_n_offsets,
                        topn_lengths=library.top_n_lengths)
     _match_args = dict(centroid_breaks=centroid_breaks, atleast_m=atleast_m,
-                       ms1_spec=ms1_spec, ms1_tol=ms1_tol,
+                       ms1_spec=ms1_spec, ms1_tol=ms1_tol, experiment=experiment,
                        bin_mz=_bin_mz, bin_int=_bin_int, bin_mob=_bin_mob,
                        mz_tol=mz_tol, im_tol=_im_tol, has_im=_has_im,
                        frag_names_data=library.frag_names_data,
@@ -3100,7 +3101,7 @@ def fit_to_lib2(dia_spec,
         seq=seq,
         z=z,
         time_channel=(np.array([k[2] for k in keys], dtype=np.float64)
-                      if config.args.timeplex else None),
+                      if experiment.timeplex else None),
         window_mz=prec_mz,
         rt=prec_rt,
         prec_im=prec_im_rows,
@@ -3121,6 +3122,7 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
                ms1_tol,
                mz_tol,
                file_name,
+               experiment,
                dino_features=None,
                rt_filter=False,
                ms1_mz=None,
@@ -3138,7 +3140,7 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
     # rt_tol = min(constants.rt_tol,config.opt_rt_tol)
     # ms1_tol = min(constants.ms1_tol,config.opt_ms1_tol)
     top_n=constants.top_n
-    atleast_m=config.args.atleast_m
+    atleast_m=experiment.atleast_m
     spec = dia_spec#spectra.ms2scans[spec_idx]
     dia_spectrum = np.stack(spec.peak_list(),1)
     prec_mz = spec.prec_mz

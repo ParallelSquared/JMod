@@ -158,7 +158,7 @@ def add_median_based_features(df, metric_columns, group_col="untag_prec", count_
 
 
 def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, timeplex, elution_fwhm, im_tol,
-                     ms2_tol):
+                     ms2_tol, experiment):
     """*fdc* (get_large_prec's kept rows) with every per-row column added;
     *fdc_list_cols* are its list columns, by __fdc_idx.  last_aa and seq_len
     are annotations, never features (fdr_precursor.NOT_FEATURES); the channel
@@ -246,6 +246,7 @@ def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, time
         mz_tol=ms2_tol,
         im_tol=im_tol,
         prec_im=(fdc["prec_im"].to_numpy() if "prec_im" in fdc.columns else None),
+        n_threads=experiment.threads,
     )
     # One concat rather than a column-at-a-time insert: with the IM correlation
     # block this adds 80 columns, and inserting them individually fragments the

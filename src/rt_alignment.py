@@ -20,7 +20,6 @@ import pandas as pd
 import re
 import matplotlib.pyplot as plt
 import tqdm
-import src.config as config
 from src import constants
 from src.spectral_fitting import fit_to_lib
 
@@ -524,7 +523,8 @@ def fit_with_features(dia_spectra, librarySpectra, dino_features, file_name, exp
                                     rt_tol = constants.rt_tol,
                                     ms1_tol = constants.ms1_tol,
                                     mz_tol = (experiment.ppm * 1e-6),
-                                    file_name = file_name
+                                    file_name = file_name,
+                                    experiment = experiment
                                     )
         fit_outputs.append(fit_output)
         
@@ -1901,7 +1901,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
     # matching the MS1 lookup (ms1_ppm_error=20): there is no reason for the MS1
     # window to be wider than the MS2 one.  Change the default in
     # preliminary_search.fit_with_features to match.
-    output_df = preliminary_search.fit_with_features(dia_spectra, librarySpectra, mass_tag, SILAC, experiment.mods, ms1_ppm_error=20, ms2_ppm_error=10)
+    output_df = preliminary_search.fit_with_features(dia_spectra, librarySpectra, mass_tag, SILAC, experiment.mods, experiment, ms1_ppm_error=20, ms2_ppm_error=10)
 
     # Calculate the elution width and add cluster_size column
     import src.elution_analysis as elution_analysis
@@ -2237,9 +2237,9 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
     
     
     new_rt_tol = boundary#4*np.abs(rt_stddev) 
-    if config.args.user_rt_tol:
+    if experiment.user_rt_tol:
         logger.info("Using user specified RT tolerance")
-        new_rt_tol = config.args.rt_tol
+        new_rt_tol = experiment.rt_tol
     # Tolerances are rounded at storage (MS1 in ppm space), so the values
     # the search gates on are exactly the values the log reports. Detail
     # lines are emitted where each fit happens; the "Optimized ..." values
@@ -2253,9 +2253,9 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
     _opt_block.append(f"Optimized MS1 tolerance: {new_ms1_tol * 1e6:.5f} ppm")
 
 
-    if config.args.ms1_ppm!=0:
-        logger.info(f"Using MS1 Tolerance provided: {config.args.ms1_ppm}ppm")
-        new_ms1_tol=np.abs(config.args.ms1_ppm*1e-6)
+    if experiment.ms1_ppm!=0:
+        logger.info(f"Using MS1 Tolerance provided: {experiment.ms1_ppm}ppm")
+        new_ms1_tol=np.abs(experiment.ms1_ppm*1e-6)
     elif constants.min_ms1_tol!=0 and constants.min_ms1_tol>new_ms1_tol:
         logger.info(f"Exceeded minimum MS1 tolerance: {np.abs(constants.min_ms1_tol)}")
         logger.info(f"Setting new MS1 tolerance: {np.abs(constants.min_ms1_tol)}")
@@ -2989,10 +2989,10 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ex
     
     multiples, num_multiples, multiples_idxs = get_multiples(id_keys, output_df)
     
-    if config.args.num_timeplex==0:
+    if experiment.num_timeplex==0:
         n_timeplex = stats.mode(num_multiples).mode
     else:
-        n_timeplex = config.args.num_timeplex
+        n_timeplex = experiment.num_timeplex
         
     # while it may be nice to know, we are assuming that this is not constant and therfore not necessary to know
     time_diffs = np.concatenate([np.diff(i) for i in multiples if len(i)==n_timeplex])
@@ -3337,9 +3337,9 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ex
    
     
     new_rt_tol =np.abs(boundary)# 4*np.abs(rt_stddev)
-    if config.args.user_rt_tol:
+    if experiment.user_rt_tol:
         logger.info("Using user specified RT tolerance")
-        new_rt_tol = np.abs(config.args.rt_tol)
+        new_rt_tol = np.abs(experiment.rt_tol)
     logger.info(f"Optimized RT tolerance: {new_rt_tol:.5f}")
 
     

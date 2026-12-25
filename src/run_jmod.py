@@ -900,7 +900,7 @@ def check_library_proteins(experiment, spectrumLibrary):
     value, allowed = experiment.protein_groups, default_dict["protein_groups"]["values"]
     if value is not None and value not in allowed:
         raise JModError(f"--protein_groups {value}: must be one of {', '.join(allowed)}")
-    proteins = protein_column(spectrumLibrary)
+    proteins = protein_column(spectrumLibrary, experiment)
     if experiment.protein_groups == "library":
         if proteins is None:
             raise JModError("The library has no protein groups or Protein.Ids: --protein_groups library "
@@ -1325,7 +1325,7 @@ def main_search(experiment, DIAspectra, spectrumLibrary, rt_mz, in_window, resul
                        frag_index=frag_index,
                        ms1_rt=_ms1_rt,
                        im_bin_ms1=_im_bin_ms1,
-                       proteins=protein_column(spectrumLibrary))
+                       proteins=protein_column(spectrumLibrary, experiment))
 
     batch_paths = []
     for batch_idx in range(num_batches):
@@ -1414,19 +1414,20 @@ def score_and_report(experiment, decoylib_search_path, DIAspectra, spectrumLibra
     large_prec, ids, scans, list_cols = get_large_prec(decoylib_search_path, rt_tol, timeplex=timeplex,
                                                        rt_sigma=rt_sigma, im_scale=im_scale)
     ids = add_row_features(ids, list_cols, DIAspectra, spectrumLibrary, mass_tag, SILAC, timeplex,
-                           elution_fwhm, im_tol, runState.opt_ms2_tol)
-    ids = score_ids(ids, DIAspectra, scans, mass_tag, SILAC, ratio, results_folder,
+                           elution_fwhm, im_tol, runState.opt_ms2_tol, experiment)
+    ids = score_ids(ids, DIAspectra, scans, mass_tag, SILAC, ratio, results_folder, experiment,
                     output_level=experiment.output_level)
     ids, scans, channel_ids = quantify_ms1(ids, large_prec, scans, mass_tag, SILAC, DIAspectra,
-                                           runState.opt_ms1_tol, rt_tol, im_tol, timeplex, vote_sigma=vote_sigma)
+                                           runState.opt_ms1_tol, rt_tol, im_tol, timeplex, experiment,
+                                           vote_sigma=vote_sigma)
     ids = channel_fdr(ids, channel_ids, list_cols, scans, DIAspectra, spectrumLibrary, mass_tag, results_folder,
-                      output_level=experiment.output_level)
+                      experiment, output_level=experiment.output_level)
     del channel_ids
     ids = protein_fdr(ids, experiment.fdr, mode=experiment.protein_groups, target_decoy_ratio=ratio)
-    ids = add_ms1_quality(ids)
-    report_id_counts(ids, results_folder)
-    write_id_plots(ids, results_folder)
-    write_results(ids, list_cols, results_folder, output_level=experiment.output_level)
+    ids = add_ms1_quality(ids, experiment)
+    report_id_counts(ids, experiment, results_folder)
+    write_id_plots(ids, results_folder, experiment)
+    write_results(ids, list_cols, results_folder, experiment, output_level=experiment.output_level)
     if experiment.output_level >= 2:
         merge_main_search(decoylib_search_path, os.path.join(runState.results_folder, SEARCH_CANDIDATES))
 

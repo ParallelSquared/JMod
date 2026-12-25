@@ -27,6 +27,9 @@ from src.utils.io import write_results as write_results_module
 from src.utils.io.write_results import (IDS_BY_CHARGE_PLOT, IDS_BY_LAST_AA_PLOT, IDS_OVER_MZ_PLOT, IDS_OVER_RT_PLOT,
                                         id_counts, id_table_lines, identified_precursors,
                                         report_id_counts, write_id_plots)
+from tests.models.test_experiment import make_experiment
+
+EXPERIMENT = make_experiment()   # --fdr 0.01
 
 
 
@@ -74,7 +77,7 @@ def test_the_id_tables(tmp_path, monkeypatch, level):
                         "plex_Area": [10.0, 5.0, 0.0], "plexfitMS1_p": [0.9, 0.9, 0.1], "plex_snr": [5.0, 5.0, 0.0]})
     codes = encode_frag_names(["y5_1", "b3_1"]).tolist()
     list_cols = pl.DataFrame({"__fdc_idx": [0, 1, 2], "frag_names": [codes] * 3})
-    write_results(ids, list_cols, str(tmp_path), output_level=level)
+    write_results(ids, list_cols, str(tmp_path), EXPERIMENT, output_level=level)
 
     # Straight into the run folder, no subfolders
     assert sorted(os.listdir(tmp_path)) == ["all_precursors.parquet", "all_precursors_full.parquet", "filtered_IDs.parquet"]
@@ -95,7 +98,7 @@ def test_at_output_level_1_only_the_two_id_tables(tmp_path):
     from src.utils.io.write_results import write_results
     ids = pd.DataFrame({"__fdc_idx": [0], "seq": ["AK"], "untag_prec": ["AK_2"], "is_decoy": [False],
                         "is_decoy_channel": [False], "Qvalue": [0.001]})
-    write_results(ids, None, str(tmp_path), output_level=1)       # its list columns are not needed, nor read
+    write_results(ids, None, str(tmp_path), EXPERIMENT, output_level=1)       # its list columns are not needed, nor read
     assert sorted(os.listdir(tmp_path)) == ["all_precursors.parquet", "filtered_IDs.parquet"]
 
 
@@ -107,7 +110,7 @@ def test_id_counts_and_summary_leave_out_the_decoy_channel(tmp_path):
         "protein": ["P1", "P2", "P1", "P2"], "untag_prec": ["p1", "p2", "p1", "p2"],
         "untag_seq": ["P1SEQ", "P2SEQ", "P1SEQ", "P2SEQ"],
     })
-    report_id_counts(protein_fdr(df, fdr_threshold=0.01), str(tmp_path))
+    report_id_counts(protein_fdr(df, fdr_threshold=0.01), EXPERIMENT, str(tmp_path))
     # the precursors at Qvalue; too few proteins for a protein FDR
     assert [line.split() for line in (tmp_path / "id_summary.txt").read_text().splitlines()] == [
         ["IDs", "at", "1%", "FDR,", "A"],
@@ -121,7 +124,7 @@ def test_the_log_has_the_run_level_ids_and_summary_the_channel_ones_too(tmp_path
                        "untag_prec": ["p0", "p1"], "protein_group": ["P0", "P1"],
                        "Qvalue": [0.001, 0.001], "Channel_Qvalue": [0.001, 0.5],
                        "Protein_Qvalue": [0.001, 0.001], "Protein_Channel_Qvalue": [0.001, 0.5]})
-    report_id_counts(df, str(tmp_path))
+    report_id_counts(df, EXPERIMENT, str(tmp_path))
     logged = [r.getMessage().split() for r in app_log if r.getMessage().strip()]
     assert ["channel", "Precursors", "Proteins"] in logged and ["total", "2", "2"] in logged
     assert not any("chan" in line for line in logged)
@@ -141,19 +144,19 @@ def _counted(file_name, channels, silac_channels=None):
     return df
 
 
-def test_id_counts_follow_the_runs_fdr(monkeypatch):
+def test_id_counts_follow_the_runs_fdr():
     # Two precursors at q 0.001, one at 0.03: one more ID at 5% than at 1%
     df = _counted("run.mzML", [0, 0, 0]).assign(Qvalue=[0.001, 0.001, 0.03])
-    monkeypatch.setattr(write_results.config.args, "fdr", 0.05)
-    lines = id_table_lines(id_counts(df))
+    at_5 = make_experiment(fdr=0.05)
+    lines = id_table_lines(id_counts(df, at_5), at_5)
     assert lines[0] == "IDs at 5% FDR, run.mzML"
     assert lines[-1].split() == ["total", "3", "3"]
-    monkeypatch.setattr(write_results.config.args, "fdr", 0.001)
-    assert id_table_lines(id_counts(df.iloc[:0])) == ["IDs at 0.1% FDR: none"]
+    at_01 = make_experiment(fdr=0.001)
+    assert id_table_lines(id_counts(df.iloc[:0], at_01), at_01) == ["IDs at 0.1% FDR: none"]
 
 
 def test_id_table_label_free_is_one_level():
-    lines = id_table_lines(id_counts(_counted("C:/data/run.mzML", [0, 0, 0])))
+    lines = id_table_lines(id_counts(_counted("C:/data/run.mzML", [0, 0, 0]), EXPERIMENT), EXPERIMENT)
     assert lines == ["IDs at 1% FDR, run.mzML",
                      "channel   Precursors   Proteins",
                      "      0            3          3",
@@ -161,8 +164,8 @@ def test_id_table_label_free_is_one_level():
 
 
 def test_id_table_sorts_the_channels_as_numbers_and_splits_timeplex():
-    table = id_counts(_counted("f", ["1_4", "0_12", "0_4", "0_4"]))
-    lines = id_table_lines(table, timeplex=True)
+    table = id_counts(_counted("f", ["1_4", "0_12", "0_4", "0_4"]), EXPERIMENT)
+    lines = id_table_lines(table, EXPERIMENT, timeplex=True)
     rows = [line.split() for line in lines[2:]]
     assert lines[1].split() == ["time", "channel", "Precursors", "Proteins"]
     assert rows == [["0", "4", "2", "2"], ["0", "12", "1", "1"], ["1", "4", "1", "1"], ["total", "4", "4"]]
@@ -176,22 +179,22 @@ def test_id_counts_run_and_channel_fdr_levels():
                        "untag_prec": ["p0", "p1", "p2"], "protein_group": ["P0", "P1", "P2"],
                        "Qvalue": [0.001, 0.001, 0.001], "Channel_Qvalue": [0.001, 0.001, 0.5],
                        "Protein_Qvalue": [0.001, 0.001, 0.5], "Protein_Channel_Qvalue": [0.001, 0.5, 0.001]})
-    table = id_counts(df)
+    table = id_counts(df, EXPERIMENT)
     assert [label for _, label in table.columns] == ["Q", "chan Q"] * 2
     assert table.iloc[0].tolist() == [3, 2, 2, 1]
     # without a fitted channel FDR, no such column
-    assert "chan Q" not in {label for _, label in id_counts(df.assign(Channel_Qvalue=np.nan)).columns}
+    assert "chan Q" not in {label for _, label in id_counts(df.assign(Channel_Qvalue=np.nan), EXPERIMENT).columns}
 
 
 def test_id_table_one_per_file_and_silac():
     df = pd.concat([_counted("a", [0, 0, 0], [0.0, 1.0, np.nan]),
                     _counted("b", [4], [0.0])])
-    lines = id_table_lines(id_counts(df), silac=True)
+    lines = id_table_lines(id_counts(df, EXPERIMENT), EXPERIMENT, silac=True)
     assert [line for line in lines if line.startswith("IDs")] == [
         "IDs at 1% FDR, a", "IDs at 1% FDR, b"]
     assert lines[1].split() == ["channel", "SILAC", "Precursors", "Proteins"]
     assert [line.split()[:2] for line in lines[2:5]] == [["0", "0"], ["0", "1"], ["0", "-"]]   # no label: "-"
-    assert id_table_lines(id_counts(df.iloc[:0])) == ["IDs at 1% FDR: none"]
+    assert id_table_lines(id_counts(df.iloc[:0], EXPERIMENT), EXPERIMENT) == ["IDs at 1% FDR: none"]
 
 
 def _scored_ids(n=200, seed=0):
@@ -213,7 +216,7 @@ def _scored_ids(n=200, seed=0):
 class TestIdentifiedPrecursors:
     def test_each_passing_target_precursor_once(self):
         ids = _scored_ids()
-        precursors = identified_precursors(ids)
+        precursors = identified_precursors(ids, EXPERIMENT)
         expected = {f"{s}{z}" for s, z, d, q in
                     zip(ids.stripped_seq, ids.z, ids.is_decoy, ids.Qvalue) if not d and q < 0.01}
         assert set(precursors["untag_prec"]) == expected
@@ -222,13 +225,13 @@ class TestIdentifiedPrecursors:
 
     def test_timeplex_keeps_each_time_channel(self):
         ids = pd.concat([_scored_ids().assign(time_channel=t) for t in (0, 1)])
-        precursors = identified_precursors(ids)
-        assert len(precursors) == 2 * identified_precursors(_scored_ids())["untag_prec"].nunique()
+        precursors = identified_precursors(ids, EXPERIMENT)
+        assert len(precursors) == 2 * identified_precursors(_scored_ids(), EXPERIMENT)["untag_prec"].nunique()
 
 
 class TestWriteIdPlots:
     def test_the_four_plots_at_the_panel_size(self, tmp_path):
-        write_id_plots(_scored_ids(), str(tmp_path))
+        write_id_plots(_scored_ids(), str(tmp_path), EXPERIMENT)
         written = set(os.listdir(tmp_path))                  # into the run folder itself
         assert written == {IDS_OVER_RT_PLOT, IDS_OVER_MZ_PLOT, IDS_BY_LAST_AA_PLOT, IDS_BY_CHARGE_PLOT}
         for name in written:
@@ -239,7 +242,7 @@ class TestWriteIdPlots:
                 assert png.width / png.height == pytest.approx(PANEL_SIZE[0] / PANEL_SIZE[1], rel=0.15)
 
     def test_nothing_without_passing_precursors(self, tmp_path):
-        write_id_plots(_scored_ids().assign(Qvalue=0.5), str(tmp_path))
+        write_id_plots(_scored_ids().assign(Qvalue=0.5), str(tmp_path), EXPERIMENT)
         assert not os.listdir(tmp_path)
 
     def test_last_aa_plot_a_line_per_frequent_amino_acid_and_the_rest(self, tmp_path, monkeypatch):

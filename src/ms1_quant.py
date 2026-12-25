@@ -21,7 +21,6 @@ import pandas as pd
 import polars as pl
 
 import src.ms1_cor_channels as ms1_mod
-from src import config
 from src import constants
 from src.utils.logger import logger
 from src.mass_tags import massTag
@@ -144,12 +143,12 @@ def ms1_quality_pass(ids):
     return (ids["plex_Area"].to_numpy() > 0) & (ids["plexfitMS1_p"].to_numpy(dtype=float) >= MS1_PASS_MIN_PEARSON)
 
 
-def add_ms1_quality(ids):
+def add_ms1_quality(ids, experiment):
     """*ids* (pandas, the run's scored IDs after the channel FDR) with
     MS1_quality and MS1_quality_pass for its filtered IDs
     (write_results.filtered_ids), NaN for the rest: MS1_quality ranks within
     the filtered IDs, and reads the channel FDR's ChannelScore."""
-    filtered = ids[filtered_ids(ids)]
+    filtered = ids[filtered_ids(ids, experiment)]
     ids["MS1_quality"] = pd.Series(ms1_quality(filtered), index=filtered.index)
     ids["MS1_quality_pass"] = pd.Series(ms1_quality_pass(filtered), index=filtered.index)
     return ids
@@ -173,7 +172,7 @@ def fill_ms1_quant_gaps(dat):
     return dat
 
 
-def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,timeplex=False,vote_sigma=1.0,
+def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,experiment,timeplex=False,vote_sigma=1.0,
               with_decoy_channel=False):
     # X = fdc.iloc[:,6:-5]
     # with_decoy_channel: fit the decoy channel too, as a channel like the rest,
@@ -195,8 +194,8 @@ def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,timeplex=
     fdc = dat[real].copy().reset_index(drop=True)
 
     #only quantify confident precs
-    if config.args.unfiltered_quant: #this will not execute if you specificy --unfiltered_quant (inherently stored as false)
-        fdc = fdc[fdc["Qvalue"] < config.args.fdr].reset_index(drop=True)
+    if experiment.unfiltered_quant: #this will not execute if you specificy --unfiltered_quant (inherently stored as false)
+        fdc = fdc[fdc["Qvalue"] < experiment.fdr].reset_index(drop=True)
 
     if mass_tag:
         # The fit builds each set's channels from the tag, which carries the decoy
@@ -217,12 +216,13 @@ def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,timeplex=
                                      dc,
                                      mz_ppm=mz_ppm,
                                      rt_tol=rt_tol,
+                                     experiment=experiment,
                                      tag=tag_to_use,
                                      SILAC=SILAC,
                                      timeplex=timeplex,
                                      num_iso=constants.num_iso_ms1,
                                      num_iso_r=constants.num_iso_r,
-                                     additional_scans=config.args.additional_scans,
+                                     additional_scans=experiment.additional_scans,
                                      vote_sigma=vote_sigma,
                                      # Gate MS1 peaks to those co-mobile with the
                                      # precursor; inert when the data has no IM.
@@ -266,7 +266,7 @@ def ms1_fit_with_decoy_channel(ids, with_decoy, dc, timeplex=False):
     return out
 
 
-def quantify_ms1(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, timeplex, vote_sigma=1.0):
+def quantify_ms1(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, timeplex, experiment, vote_sigma=1.0):
     """*fdx* (the scored IDs) with the MS1 quant (ms1_quant) and gauss_r2_joint
     added, the main-search scans they read (*dc*, get_large_prec's
     MainSearchRows, read for the quantified rows), and the channel FDR's IDs:
@@ -277,12 +277,12 @@ def quantify_ms1(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, 
     # same selection ms1_quant makes), not every PSM of the run.  gauss_r2_joint
     # below reads a subset of these.
     _quant_rows = fdx[~fdx["is_decoy"]]
-    if config.args.unfiltered_quant:
-        _quant_rows = _quant_rows[_quant_rows["Qvalue"] < config.args.fdr]
+    if experiment.unfiltered_quant:
+        _quant_rows = _quant_rows[_quant_rows["Qvalue"] < experiment.fdr]
     dc = dc.frame_for(_quant_rows)
     del _quant_rows
 
-    fdx_quant = ms1_quant(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, timeplex,
+    fdx_quant = ms1_quant(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, experiment, timeplex,
                           vote_sigma=vote_sigma)
 
     # Before the channel features, which use it.  It reads only ms1_quant's
@@ -296,7 +296,7 @@ def quantify_ms1(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, 
     # channel FDR only; the run's quant stays the real channels' own fit
     channel_ids = fdx_quant
     if mass_tag is not None and mass_tag.decoy_channel is not None:
-        with_decoy = ms1_quant(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, timeplex,
+        with_decoy = ms1_quant(fdx, lp, dc, mass_tag, SILAC, spectra, mz_ppm, rt_tol, im_tol, experiment, timeplex,
                                vote_sigma=vote_sigma, with_decoy_channel=True)
         channel_ids = ms1_fit_with_decoy_channel(fdx_quant, with_decoy, dc, timeplex)
         del with_decoy

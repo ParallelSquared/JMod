@@ -18,6 +18,7 @@ import polars as pl
 
 from src.ms1_cor_channels import area, walk_to_local_max
 from src.ms1_quant import add_ms1_quality, fill_ms1_quant_gaps, gauss_r2_joint, ms1_quality, ms1_quality_pass
+from tests.models.test_experiment import make_experiment
 
 
 def test_plex_area_sums_the_scan_radius_on_either_side_of_the_apex():
@@ -116,7 +117,7 @@ def test_add_ms1_quality_ranks_within_the_filtered_ids_only():
                         "PredVal": [0.9, 0.8, 0.99, 0.99, 0.1],
                         "plexfitMS1_p": [0.8, 0.4, 0.9, 0.9, 0.9], "plex_snr": [2.0, 1.0, 9.0, 9.0, 9.0],
                         "plex_Area": [10.0, 10.0, 10.0, 10.0, 10.0]})
-    out = add_ms1_quality(ids.copy())
+    out = add_ms1_quality(ids.copy(), make_experiment())
     assert np.allclose(out["MS1_quality"][:2], ms1_quality(ids[:2]))
     assert out["MS1_quality"][2:].isna().all()
     assert out["MS1_quality_pass"][:2].tolist() == [True, False] and out["MS1_quality_pass"][2:].isna().all()
@@ -139,7 +140,7 @@ def test_ms1_quant_leaves_the_decoy_channel_out_of_the_fit(monkeypatch):
 
     monkeypatch.setattr(quant.ms1_mod, "ms1_cor_channels", fake_fit)
     monkeypatch.setattr(quant, "process_ms1_quant", lambda dat, *args, **kwargs: dat)
-    quant.ms1_quant(dat, None, None, mass_tag, None, None, 10e-6, 1.0, 0.01)
+    quant.ms1_quant(dat, None, None, mass_tag, None, None, 10e-6, 1.0, 0.01, make_experiment())
     assert seen["channels"] == [0, 4]
     assert seen["tag"].channel_names == ["0", "4"]
 
@@ -161,7 +162,7 @@ def test_ms1_quant_with_the_decoy_channel_fits_it_like_the_rest(monkeypatch):
 
     monkeypatch.setattr(quant.ms1_mod, "ms1_cor_channels", fake_fit)
     monkeypatch.setattr(quant, "process_ms1_quant", lambda dat, *args, **kwargs: dat)
-    quant.ms1_quant(dat, None, None, mass_tag, None, None, 10e-6, 1.0, 0.01, with_decoy_channel=True)
+    quant.ms1_quant(dat, None, None, mass_tag, None, None, 10e-6, 1.0, 0.01, make_experiment(), with_decoy_channel=True)
     assert seen["channels"] == [0, 4, 8]
     assert seen["tag"].channel_names == ["0", "4", "8"]
 

@@ -1085,25 +1085,23 @@ class TestCheckLibraryProteins:
         assert any("protein groups" in r.getMessage() for r in app_log if r.levelname == "WARNING")
 
     def test_library_mode_takes_the_protein_groups(self, monkeypatch, app_log):
-        from src import run_jmod, config
+        from src import run_jmod
         from src.spectral_fitting import protein_column
         from src.utils.errors import JModError
-        monkeypatch.setattr(config.args, "protein_groups", "library")   # protein_column reads it
         experiment = make_experiment(protein_groups="library")
         store = self._store(UniprotID="P1;P2", protein_group="P1")
         run_jmod.check_library_proteins(experiment, store)
-        assert protein_column(store) is store.protein_group
+        assert protein_column(store, experiment) is store.protein_group
         assert not [r for r in app_log if r.levelname == "WARNING"]
         ids_only = self._store(UniprotID="P1;P2")           # no protein groups: its Protein.Ids
         run_jmod.check_library_proteins(experiment, ids_only)
-        assert protein_column(ids_only) is ids_only.uniprot_id
+        assert protein_column(ids_only, experiment) is ids_only.uniprot_id
         with pytest.raises(JModError):                      # neither
             run_jmod.check_library_proteins(experiment, self._store())
 
-    def test_an_unknown_mode_fails(self, monkeypatch):
-        from src import run_jmod, config
+    def test_an_unknown_mode_fails(self):
+        from src import run_jmod
         from src.utils.errors import JModError
-        monkeypatch.setattr(config.args, "protein_groups", "razor")
         with pytest.raises(JModError):
             run_jmod.check_library_proteins(make_experiment(protein_groups="razor"), self._store(UniprotID="P1"))
 

@@ -17,14 +17,13 @@ score_ids (PredVal and Qvalue, of each plex set or each precursor) before it,
 channel_fdr (Channel_Qvalue and ChannelScore) after, as the channel FDR reads
 the quant.  The protein q-values follow it (fdr_protein.protein_fdr)."""
 
-from src import config
 from src import constants
 from src.fdr.fdr_precursor import score_precursors
 from src.utils.logger import logger
 from src.mass_tags import plex_channels
 
 
-def _plex_set_scores(fdx, spectra, dc, target_decoy_ratio, results_folder, output_level):
+def _plex_set_scores(fdx, spectra, dc, target_decoy_ratio, results_folder, experiment, output_level):
     """(PredVal, Qvalue) of every row of *fdx*, its plex set's, by the plex-set
     model (fdr_plexset.run_plex_scoring), with its elution features: the
     run's per-scan coefficients (*dc*, get_large_prec's MainSearchRows, read
@@ -36,11 +35,11 @@ def _plex_set_scores(fdx, spectra, dc, target_decoy_ratio, results_folder, outpu
     # dc is a reader, not a frame: every scan of every scored precursor --
     # targets, decoys and the decoy channel, which the model compares
     scan_coeffs = dc.frame_for(fdx)
-    return run_plex_scoring(fdx, target_decoy_ratio, results_folder, config.args.fdr, output_level,
+    return run_plex_scoring(fdx, target_decoy_ratio, results_folder, experiment.fdr, output_level,
                             scan_coeffs=scan_coeffs, scan_cycles=scan_cycles)
 
 
-def score_ids(fdc, spectra, dc, mass_tag, SILAC, target_decoy_ratio, results_folder, output_level):
+def score_ids(fdc, spectra, dc, mass_tag, SILAC, target_decoy_ratio, results_folder, experiment, output_level):
     """*fdc* (the run's IDs, add_row_features') with PredVal and Qvalue.  *output_level* is the
     run's --output_level."""
     # The run's score and q-value, PredVal and Qvalue, which everything
@@ -52,18 +51,18 @@ def score_ids(fdc, spectra, dc, mass_tag, SILAC, target_decoy_ratio, results_fol
         logger.info(f"Scoring plex sets ({n_channels} channels)")
         fdx = fdc.reset_index(drop=True)
         fdx["PredVal"], fdx["Qvalue"] = _plex_set_scores(
-            fdx, spectra, dc, target_decoy_ratio, results_folder, output_level)
+            fdx, spectra, dc, target_decoy_ratio, results_folder, experiment, output_level)
     else:
         logger.info("Scoring precursors (1 channel)")
-        fdx = score_precursors(fdc.reset_index(drop=True), target_decoy_ratio, output_level, constants.score_model,
-                               config.args.fdr, folder=results_folder)
+        fdx = score_precursors(fdc.reset_index(drop=True), target_decoy_ratio, output_level, experiment.fdr,
+                               constants.score_model, folder=results_folder)
         fdx['PredVal'] = fdx['PredVal'].fillna(0)
         fdx['Qvalue'] = fdx['Qvalue'].fillna(1)
     return fdx
 
 
 def channel_fdr(fdx_quant, channel_ids, fdc_list_cols, dc, spectra, library, mass_tag, results_folder,
-                output_level):
+                experiment, output_level):
     """*fdx_quant* (the quantified IDs) with Channel_Qvalue and ChannelScore, with
     a decoy channel (fdr_channel.run_channel_fdr; otherwise unchanged): each
     precursor-channel it scored gets its own, the decoy channel's a
@@ -76,7 +75,7 @@ def channel_fdr(fdx_quant, channel_ids, fdc_list_cols, dc, spectra, library, mas
     # apex scan's fragments straight from polars, and ms1_quant's outputs
     from src.fdr.fdr_channel import channel_qvalues, run_channel_fdr
     channel_features = run_channel_fdr(channel_ids, fdc_list_cols, dc, spectra, library, mass_tag,
-                                       results_folder, config.args.fdr, output_level=output_level)
+                                       results_folder, experiment.fdr, output_level=output_level)
     if channel_features is not None:
         fdx_quant["Channel_Qvalue"] = channel_qvalues(fdx_quant, channel_features)
         fdx_quant["ChannelScore"] = channel_qvalues(fdx_quant, channel_features, "ChannelScore")

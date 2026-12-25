@@ -21,7 +21,6 @@ import os
 from itertools import product
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import src.config as config 
 from src import constants
 
 import tqdm
@@ -122,6 +121,7 @@ def ms1_cor_channels(all_spectra,
                      decoy_coeffs,
                      mz_ppm,
                      rt_tol,
+                     experiment,
                      tag=None,
                      SILAC=None,
                      timeplex=False,
@@ -203,14 +203,14 @@ def ms1_cor_channels(all_spectra,
     fdc_cols = {c: filtered_decoy_coeffs[c].to_numpy()
                 for c in ("seq", "mz", "coeff", "Ms1_spec_id", "rt", "prec_im", "protein")
                 if c in filtered_decoy_coeffs.columns}
-    area_radius = int(config.args.plex_area_scan_radius)
+    area_radius = int(experiment.plex_area_scan_radius)
     # Fit a ±fit_radius window around the voted apex: room for each channel's
     # apex to move (±additional_scans with free_apex, ±apex_jitter in the walk)
     # with its full plex_Area window, and never fewer than MIN_MS1_POINTS scans,
     # which the channel FDR's MS1 trace features need
-    fit_radius = max(int(config.args.apex_jitter) + area_radius, additional_scans + area_radius,
+    fit_radius = max(int(experiment.apex_jitter) + area_radius, additional_scans + area_radius,
                      MIN_MS1_POINTS // 2)
-    n_threads = max(1, int(config.args.threads))
+    n_threads = max(1, int(experiment.threads))
 
     def setup(key):
         return _setup_group(key, group_rows, fdc_cols, fdc_group, timeplex, tag, SILAC, ms1_spec_idxs,
@@ -245,12 +245,12 @@ def ms1_cor_channels(all_spectra,
             list(pool.map(lambda item: _extract_scan(all_spectra.get_by_idx(item[0]), item[1], pair_group, flat, Y),
                           by_scan))
             chunks = [range(i, min(i + 64, len(groups))) for i in range(0, len(groups), 64)]
-            for done in pool.map(lambda gs: _fit_groups(gs, groups, pair0, Y, num_iso_r, area_radius), chunks):
+            for done in pool.map(lambda gs: _fit_groups(gs, groups, pair0, Y, num_iso_r, area_radius, experiment), chunks):
                 for g, channels in done:
                     for k, res in enumerate(channels):
                         out[(b0 + g, k)] = res
             bar.update(len(batch))
-            if config.ran_from_GUI:
+            if experiment.from_GUI:
                 logger.info(f"Fitting - {min(100, int(100 * (b0 + len(batch)) / len(group_keys_all)))}%")
 
     quant = _quant_frame([out.get(owner.get(k)) for k in row_keys], filtered_decoy_coeffs.index)
@@ -558,7 +558,7 @@ def _extract_pairs(mz, intens, mob, use_mob, pairs, pair_group, mz_lo, mz_hi, ga
         _row_sums(gmz, gint, n, mem_lo, mem_hi, row_mem, row0[g], row0[g + 1], Y[p], 0, sel, used, buf)
 
 
-def _fit_groups(gs, groups, pair0, Y, num_iso_r, area_radius):
+def _fit_groups(gs, groups, pair0, Y, num_iso_r, area_radius, experiment):
     """Fit every pair of the groups *gs*, then each channel's outputs
     (_channel_outputs).  Returns [(group, [outputs per channel])]."""
     done = []
@@ -581,11 +581,11 @@ def _fit_groups(gs, groups, pair0, Y, num_iso_r, area_radius):
         traces = Y[pair0[g]:pair0[g] + W, :R][:, s.rows.iso_row]       # scans x channels x isotopes
         traces = np.where(traces > 0, traces, min_int)
         done.append((g, [_channel_outputs(s, C[:, k].copy(), bg, ps, has_fit, traces[:, k, :], k, num_iso_r,
-                                          area_radius) for k in range(K)]))
+                                          area_radius, experiment) for k in range(K)]))
     return done
 
 
-def _channel_outputs(s, fitted, bg, ps, has_fit, trace, k, num_iso_r, area_radius):
+def _channel_outputs(s, fitted, bg, ps, has_fit, trace, k, num_iso_r, area_radius, experiment):
     """One channel's MS1 quant: (MS1_SCALAR_COLUMNS values, MS1_LIST_COLUMNS
     values).  *fitted* is its coefficient at each scan of the window, *bg* /
     *ps* / *has_fit* the group's background, fit Pearson and whether any row
@@ -596,11 +596,11 @@ def _channel_outputs(s, fitted, bg, ps, has_fit, trace, k, num_iso_r, area_radiu
     # capped plex_area_scan_radius positions in from the edge so area() always
     # has its full window.
     center = len(fitted) // 2
-    if config.args.free_apex:
-        seed = argmax_within_radius(fitted, center, radius=int(config.args.additional_scans), area_radius=area_radius)
+    if experiment.free_apex:
+        seed = argmax_within_radius(fitted, center, radius=int(experiment.additional_scans), area_radius=area_radius)
     else:
         seed = center
-    apex_pos = walk_to_local_max(fitted, seed, apex_jitter=int(config.args.apex_jitter), area_radius=area_radius)
+    apex_pos = walk_to_local_max(fitted, seed, apex_jitter=int(experiment.apex_jitter), area_radius=area_radius)
     plex_area, plex_bg = area(fitted, apex_pos, area_radius), area(bg, apex_pos, area_radius)
     ps_or_0 = np.where(has_fit, ps, 0.0)
     with warnings.catch_warnings():
