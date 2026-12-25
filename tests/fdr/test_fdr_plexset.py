@@ -9,7 +9,6 @@ from src.fdr import fdr_plexset
 from src.fdr.fdr_plexset import (FEATURE_FILE, FIRST_MODEL_OUTPUTS, fit_plex_scoring, model_columns,
                               run_plex_scoring, set_features)
 from src.fdr.model import MIN_DECOYS
-from src import config
 from src.utils.figures import DEBUG_FILES
 from src.fdr.report import (ECDF_PLOT, HIST_PLOT, IDS_PLOT, IMPORTANCE_PLOT,
                             SCORE_PLOT, plot_feature_distributions, write_scoring_report)

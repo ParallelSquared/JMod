@@ -2078,14 +2078,13 @@ class SpectrumLibraryStore:
         seen_decoy_keys = set()
         tag_re = re.compile(f"(\\({tag.name}.*?\\))") if tag else None
         close_d = {"[": "]", "(": ")"}
-        mod_masses = mods
         token_cache = {}  # stripped token -> (aa base mass, summed mod mass)
 
         def token_masses(tok):
             cached = token_cache.get(tok)
             if cached is None:
-                mods = [m.strip(m[0] + close_d[m[0]]) for m in extract_mod(tok)]
-                mod_mass = sum([mod_masses[j] for j in mods if j in mod_masses])
+                token_mods = [m.strip(m[0] + close_d[m[0]]) for m in extract_mod(tok)]
+                mod_mass = sum([mods[j] for j in token_mods if j in mods])
                 cached = (std_aa_mass[tok[0]], mod_mass)
                 token_cache[tok] = cached
             return cached

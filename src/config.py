@@ -129,7 +129,7 @@ def load_config_from_json(json_path, args, typed):
 
 
 def setup(args, typed):
-    """Settle *args* (parse_args' options) for an experiment, in place, and
+    """Complete *args* (parse_args' options) for an experiment, in place, and
     return the config JSON's warnings, for the experiment log.
 
     Loads the config JSON (--config_json, or the GUI's) under the options typed

@@ -361,14 +361,14 @@ def resolve_decoy_channel(mass_tag, setting):
     scoring: a named one that would leave one real channel is dropped, with a
     warning, and that channel searched alone.
 
-    Called from build_library, after a pre-tagged library's own channel has been
-    matched against the tag: the decoy channel is one JMod invented, so it must
-    not be in mass_dict while that match is looking for the library's channel.
+    Called from make_experiment, which keeps the tag without its decoy channel
+    too (Experiment.mass_tag_without_decoy): a pre-tagged library's own channel
+    is matched against that one, as the decoy channel is one JMod invented.
     """
     if mass_tag is None or not setting or str(setting).lower() in ("none", "off"):
         return mass_tag
     if mass_tag.decoy_channel is not None:
-        return mass_tag  # already resolved; the MBR pass builds a second library from the same tag
+        return mass_tag  # already resolved
     if str(setting).lower() == "auto":
         # "auto" is the default, so it has to mean "if there is one to make": a tag
         # searching a single channel has no step to take one from, and no plex to

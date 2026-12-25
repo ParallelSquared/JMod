@@ -7,7 +7,6 @@ import numpy as np
 import math
 
 from src.utils.errors import JModError
-import src.config as config
 from src.constants import diann_mods as MODS
 
 

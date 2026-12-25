@@ -199,7 +199,7 @@ def ms1_quant(dat,lp,dc,mass_tag,SILAC,DIAspectra,mz_ppm,rt_tol,im_tol,experimen
 
     if mass_tag:
         # The fit builds each set's channels from the tag, which carries the decoy
-        # channel (Experiment.mass_tag, from settle): the real channels only,
+        # channel (Experiment.mass_tag): the real channels only,
         # unless the decoy channel is fitted too
         tag_to_use = (mass_tag if mass_tag.decoy_channel is None or with_decoy_channel else
                       mass_tag.select_channels([c for c in mass_tag.channel_names if c != mass_tag.decoy_channel]))

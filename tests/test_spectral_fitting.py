@@ -27,7 +27,7 @@ from src.spectral_fitting import (
     _keep_passing, _resp_ent_angle_jit, plex_size,
 )
 from src.utils.frag_encoding import encode_frag_name
-from tests.models.test_experiment import make_experiment
+from tests.models.test_experiment import default_experiment
 
 
 class TestDiaPrep2D:
@@ -278,7 +278,7 @@ class TestCreateEntries:
             prec_mzs,
             ms1_spec,
             ms1_tol,
-            make_experiment(),
+            default_experiment(),
             top_n_idxs=top_n_idxs
         )
 

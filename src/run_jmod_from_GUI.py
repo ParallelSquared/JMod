@@ -54,7 +54,9 @@ from src.utils.folder_dialog import ask_directories
 # loading such a JSON ignores them without a warning.
 REMOVED_OPTIONS = {"use_rt", "use_features", "mTRAQ", "pp_file", "timspeak_file",
                    "initial_percentile", "user_percentile", "dummy_value",
-                   "scoring", "plexDIA", "diaPASEF"}
+                   "scoring", "plexDIA", "diaPASEF", "iso_workers", "score_lib_frac",
+                   "debug", "full_output",
+                   "test_mode", "test_rt_min", "test_rt_max", "test_mz_min", "test_mz_max"}
 
 
 

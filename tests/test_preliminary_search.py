@@ -24,7 +24,7 @@ import polars as pl
 from src.utils.io.load_files import SpectrumFile
 from src.models.spec_lib.spec_lib import loadSpecLib, create_decoy_lib, mod_table
 from src.models.spec_lib.library_store import SpectrumLibraryStore
-from tests.models.test_experiment import make_experiment
+from tests.models.test_experiment import default_experiment
 from src.preliminary_search import (
     _most_intense_ms1_peak,
     create_fragment_library_map,
@@ -200,7 +200,7 @@ class TestFitWithFeatures:
             mass_tag=None,
             SILAC=None,
             mods=mod_table(),
-            experiment=make_experiment(),
+            experiment=default_experiment(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -215,7 +215,7 @@ class TestFitWithFeatures:
             mass_tag=None,
             SILAC=None,
             mods=mod_table(),
-            experiment=make_experiment(),
+            experiment=default_experiment(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -242,7 +242,7 @@ class TestFitWithFeatures:
             mass_tag=None,
             SILAC=None,
             mods=mod_table(),
-            experiment=make_experiment(),
+            experiment=default_experiment(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -257,7 +257,7 @@ class TestFitWithFeatures:
             mass_tag=None,
             SILAC=None,
             mods=mod_table(),
-            experiment=make_experiment(),
+            experiment=default_experiment(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -274,7 +274,7 @@ class TestFitWithFeatures:
             mass_tag=None,
             SILAC=None,
             mods=mod_table(),
-            experiment=make_experiment(),
+            experiment=default_experiment(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )

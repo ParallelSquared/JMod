@@ -18,8 +18,9 @@ import torch
 
 def set_seeds(seed):
     """
-    Description: Sets all global seed values to config.seed. Must run at the beginning of each execution. When new
-    libraries are added, set their seed values using this function so that they are reflected throughout the program.
+    Description: Sets all global seed values to *seed* (constants.RANDOM_SEED). Must run at the beginning of each
+    execution. When new libraries are added, set their seed values using this function so that they are reflected
+    throughout the program.
 
     Parameters:
     ----------

@@ -52,7 +52,7 @@ from src.fdr.fdr_protein import protein_fdr
 from src.fdr.score_run import channel_fdr, score_ids
 from src.ms1_quant import add_ms1_quality, quantify_ms1
 from src.utils.gui_utils import load_settings, save_settings
-from src.models.experiment import settle
+from src.models.experiment import make_experiment
 from src.models.run_state import RunState
 from src.default_dict import default_dict
 from src.utils.errors import JModError, report_error, mark_run_failed
@@ -99,22 +99,22 @@ def run_experiment(args, typed, GUI_config_json=None):
     if from_GUI:
         args.config_json = GUI_config_json
     warnings = config.setup(args, typed)
-    # The log is opened before settle, so that what settle logs or raises is in it
+    # The log is opened before make_experiment, so that what it logs or raises is in it
     experiment_dir = _start_experiment_log(args, typed, warnings, from_GUI)
     _write_experiment_config(experiment_dir, args)
     # Files written and read back mid-run go here, on local disk, not in the
     # output folder (see src/utils/temp_dir.py)
     temp_folder = temp_dir.start(args.temp_dir, experiment_dir)
     try:
-        experiment = settle(args, experiment_dir, temp_folder, bruker_sdk=_prepare_readers(args),
-                            from_GUI=from_GUI)
+        experiment = make_experiment(args, experiment_dir, temp_folder, bruker_sdk=_prepare_readers(args),
+                                     from_GUI=from_GUI)
         _run_experiment_files(experiment)
     finally:
         temp_dir.remove(temp_folder)
 
 
 def _run_experiment_files(experiment):
-    """run_experiment once the experiment is settled: its folder and temp folder exist."""
+    """run_experiment once the experiment is made: its folder and temp folder exist."""
     experiment_dir = experiment.experiment_dir
     set_seeds(constants.RANDOM_SEED)
     log_labels(experiment)
@@ -270,7 +270,7 @@ def run_make_library(args, typed):
     logger.info(f"Library: {args.speclib}")
     logger.info(f"{len(run_folders)} completed run(s)")
 
-    experiment = settle(args, experiment_dir)
+    experiment = make_experiment(args, experiment_dir)
     log_labels(experiment)
     spec_lib.log_mod_edits(experiment.mod_edits)
     combined_ids = _experiment_ids(experiment, run_folders)
@@ -286,7 +286,7 @@ def run_inspect_library(args):
     and what would stop JMod loading it with the --tag given.  *args* are the
     command line's options (config.parse_args).  Reads the library only; no
     folder or log file is made."""
-    experiment = settle(args)
+    experiment = make_experiment(args)
     log_labels(experiment)
     mass_tag = experiment.mass_tag_without_decoy
     for line in spec_lib.format_library_report(spec_lib.inspect_library(experiment.inspect_library, mass_tag,
@@ -312,7 +312,7 @@ def run_combine_results(args):
     set_log_filepath(datestamped(os.path.join(experiment_dir, "JMod_log.log")))
     logger.info(f"Combining the results of {os.path.abspath(experiment_dir)}", extra={"highlight": True})
     logger.info(f"{len(run_folders)} completed run(s)")
-    experiment = settle(args, experiment_dir)
+    experiment = make_experiment(args, experiment_dir)
     combine_runs(run_folders, experiment_dir, _library_target_decoy_ratio(run_folders), experiment.fdr,
                  protein_mode=experiment.protein_groups)
     logger.info("")
@@ -772,7 +772,7 @@ def _load_spectra(mzml_file, bruker_sdk_path):
 
 
 def log_labels(experiment):
-    """Log the SILAC label and the mass tag the experiment searches (settle)."""
+    """Log the SILAC label and the mass tag the experiment searches."""
     ## TODO Running SILAC + a Tag without an untagged library is probably not currently functional
     SILAC, mass_tag = experiment.silac_label, experiment.mass_tag_without_decoy
     if SILAC:
@@ -876,7 +876,7 @@ def load_library(lib_file, mass_tag, mod_edits, mods, keep_decoys=False):
     A pre-tagged library's tag is relabelled to the closest channel of
     *mass_tag*.  Returns (targets, library_tag_bool, source_channel): whether
     the file is tagged, and the channel its entries now carry (None unless it
-    is tagged and a mass tag is in use).  *mod_edits* (settle's) are
+    is tagged and a mass tag is in use).  *mod_edits* (Experiment.mod_edits) are
     applied first; *mods* is the experiment's mod table (spec_lib.loadSpecLib).  A library with a modification JMod has no mass for, and no
     mass tag in use, raises.
     """
@@ -947,8 +947,8 @@ def _decoy_tag_args(mass_tag, library_tag_bool):
 def prepare_library(experiment, spectrumLibrary, memmap_dir, mass_tag, SILAC, library_tag_bool, source_channel):
     """Build the frozen target + decoy search library from load_library's targets.
 
-    Adds decoys, tags every entry with *mass_tag* and *SILAC* (from
-    settle), expands isotopes (--iso) or finalizes the spectra, sets
+    Adds decoys, tags every entry with *mass_tag* and *SILAC* (the
+    Experiment's), expands isotopes (--iso) or finalizes the spectra, sets
     top_n, and freezes the result.  Nothing here depends on a run, and nothing
     after it writes to the library: per-run changes live in
     calibrate_library's return values.  Large non-iso libraries are

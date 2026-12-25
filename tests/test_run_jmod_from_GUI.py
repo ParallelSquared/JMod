@@ -263,6 +263,8 @@ class TestLoadingAnOlderJson:
         import json
         path = tmp_path / "config.json"
         path.write_text(json.dumps({"mTRAQ": False, "use_rt": True, "scoring": "auto", "plexDIA": True,
+                                    "debug": False, "full_output": False, "test_mode": False,
+                                    "test_rt_min": 0, "test_rt_max": 10, "test_mz_min": 400, "test_mz_max": 800,
                                     "made_up_key": 1}))
         gui = make_GUI(show=False)
         try:

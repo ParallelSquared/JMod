@@ -13,10 +13,10 @@ import pandas as pd
 import polars as pl
 import types
 from src.utils.io.read_output import MainSearchFiles, MainSearchRows
-from tests.models.test_experiment import make_experiment, options
+from tests.models.test_experiment import default_experiment, options
 from src.default_dict import default_dict
 from src.mass_tags import available_tags, set_config_tag, tag_library
-from src.models.experiment import settle
+from src.models.experiment import make_experiment
 from src.models.spec_lib.library_store import SpectrumLibraryStore
 from src.utils.chem import mass
 from src.utils.misc_functions import frag_to_peak
@@ -138,7 +138,7 @@ class TestErrorHandling:
         runState = run_jmod.RunState()
         runState.file_name = str(tmp_path / "missing.mzML")
         with pytest.raises(JModError, match="Data file not found"):
-            run_jmod.process_run(make_experiment(temp_folder=str(tmp_path / "temp")), runState, None, None, None,
+            run_jmod.process_run(default_experiment(temp_folder=str(tmp_path / "temp")), runState, None, None, None,
                                  str(tmp_path / "experiment"))
         assert list(tmp_path.iterdir()) == []  # fails before any results folder is made
 
@@ -220,8 +220,8 @@ class TestExperimentFolder:
 
 
 class TestExperimentLog:
-    """The log is open before the experiment is settled, so it has what settle
-    logs and raises."""
+    """The log is open before the experiment is made, so it has what
+    make_experiment logs and raises."""
 
     @pytest.fixture
     def log(self, experiment, monkeypatch, tmp_path):
@@ -269,7 +269,7 @@ class TestExperimentConfig:
     def test_each_runs_config_names_its_file_by_its_absolute_path(self, monkeypatch, tmp_path):
         monkeypatch.chdir(tmp_path)
         runState = SimpleNamespace(file_name="a.mzML", results_folder=str(tmp_path))
-        run_jmod._write_run_config(make_experiment(speclib="../lib.tsv"), runState)
+        run_jmod._write_run_config(default_experiment(speclib="../lib.tsv"), runState)
         written = json.loads((tmp_path / "config.json").read_text())   # at the top of the run folder
         assert written["mzml"] == f"{tmp_path.as_posix()}/a.mzML"
         assert written["speclib"] == f"{tmp_path.parent.as_posix()}/lib.tsv"
@@ -397,8 +397,8 @@ class TestMatchBetweenRuns:
         """The MBR pass reads the input library again, so it is read with the tag
         without the channel JMod invented, which no library is tagged with; the
         entries are then tagged with the tag that has it."""
-        from src.models.experiment import settle
-        settled = settle(options(tag="PSMtag_5plex", channels="0,4,8,12", decoy_channel="auto"), "dir")
+        from src.models.experiment import make_experiment
+        made = make_experiment(options(tag="PSMtag_5plex", channels="0,4,8,12", decoy_channel="auto"), "dir")
 
         read_with, tagged_with = [], []
         monkeypatch.setattr(experiment, "write_mbr_library",
@@ -406,7 +406,7 @@ class TestMatchBetweenRuns:
         monkeypatch.setattr(experiment, "load_library", lambda path, *rest, **kw: (None, False, None))
         monkeypatch.setattr(experiment, "prepare_library",
                             lambda experiment, targets, memmap_dir, mass_tag, *rest: tagged_with.append(mass_tag))
-        experiment.build_mbr_library(settled, "ids", {}, "memmap_dir")
+        experiment.build_mbr_library(made, "ids", {}, "memmap_dir")
 
         assert read_with[0].decoy_channel is None
         assert read_with[0].channel_names == ["0", "4", "8", "12"]
@@ -472,18 +472,18 @@ class TestMbrPlots:
         return calls
 
     def test_not_drawn_below_output_level_3(self, drawn, tmp_path):
-        experiment = make_experiment(experiment_dir=str(tmp_path), output_level=1)
+        experiment = default_experiment(experiment_dir=str(tmp_path), output_level=1)
         assert run_jmod._mbr_library_rts(experiment, "ids", None) == "rts"
         assert drawn == [False] and os.listdir(tmp_path) == []
 
     def test_at_output_level_3_they_are_mbr_pdf(self, drawn, tmp_path):
-        experiment = make_experiment(experiment_dir=str(tmp_path), output_level=3)
+        experiment = default_experiment(experiment_dir=str(tmp_path), output_level=3)
         assert run_jmod._mbr_library_rts(experiment, "ids", None) == "rts"
         assert drawn == [True] and os.listdir(tmp_path) == [run_jmod.MBR_PLOTS]
 
     def test_an_earlier_one_is_kept(self, drawn, tmp_path):
         (tmp_path / run_jmod.MBR_PLOTS).write_text("earlier")
-        run_jmod._mbr_library_rts(make_experiment(experiment_dir=str(tmp_path), output_level=3), "ids", None)
+        run_jmod._mbr_library_rts(default_experiment(experiment_dir=str(tmp_path), output_level=3), "ids", None)
         assert (tmp_path / run_jmod.MBR_PLOTS).read_text() == "earlier"
         assert len(list(tmp_path.glob("mbr_*.pdf"))) == 1
 
@@ -551,7 +551,7 @@ class TestProcessRunReport:
 
     def test_a_finished_run(self, monkeypatch, tmp_path):
         runState, written = self._run(monkeypatch, tmp_path, lambda *args: None)
-        run_jmod.process_run(make_experiment(temp_folder=str(tmp_path / "tmp")), runState, None, None, None,
+        run_jmod.process_run(default_experiment(temp_folder=str(tmp_path / "tmp")), runState, None, None, None,
                              str(tmp_path / "out"))
         assert written == [(runState.results_folder, True)]
 
@@ -560,7 +560,7 @@ class TestProcessRunReport:
             raise JModError("stopped")
         runState, written = self._run(monkeypatch, tmp_path, search)
         with pytest.raises(JModError, match="stopped"):
-            run_jmod.process_run(make_experiment(temp_folder=str(tmp_path / "tmp")), runState, None, None, None,
+            run_jmod.process_run(default_experiment(temp_folder=str(tmp_path / "tmp")), runState, None, None, None,
                                  str(tmp_path / "out"))
         assert written == [(runState.results_folder, False)]
 
@@ -637,7 +637,7 @@ class TestPretaggedLibrary:
     def _searched(cls, monkeypatch, tmp_path, channels):
         """The searched library for *channels* of the tag, built as run_experiment builds it."""
         library_path = cls._labelled_with_channel_0(tmp_path)
-        experiment = settle(options(tag=cls.TAG, channels=channels, decoy_channel="auto"))
+        experiment = make_experiment(options(tag=cls.TAG, channels=channels, decoy_channel="auto"))
         targets, tagged, source_channel = run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None,
                                                                 experiment.mods)
         searched = run_jmod.prepare_library(experiment, targets, str(tmp_path / "mmap"), experiment.mass_tag,
@@ -680,7 +680,7 @@ class TestPretaggedLibrary:
     def test_a_tag_far_from_every_channel_is_refused(self, monkeypatch, tmp_path):
         """A library tagged with something that is not this tag: its mass is no channel's."""
         library_path = self._labelled_with_channel_0(tmp_path)
-        experiment = settle(options(tag="mTRAQ", channels=None))
+        experiment = make_experiment(options(tag="mTRAQ", channels=None))
         with pytest.raises(JModError, match="it is not this tag"):
             run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None, experiment.mods)
 
@@ -809,7 +809,7 @@ def _score_and_report(monkeypatch, search_file, spectra, library, mass_tag=None,
     run_state = types.SimpleNamespace(results_folder=os.path.dirname(os.path.dirname(str(search_file))),
                                       opt_ms1_tol=20e-6, opt_ms2_tol=10e-6, opt_rt_tol=1.0, opt_im_precision=0.01,
                                       opt_im_accuracy=None, target_decoy_ratio=1.0)
-    run_jmod.score_and_report(make_experiment(output_level=2 if full_output else 1), [str(search_file)], spectra,
+    run_jmod.score_and_report(default_experiment(output_level=2 if full_output else 1), [str(search_file)], spectra,
                               library, mass_tag, None, None, 1.0, run_state)
     return merged
 
@@ -1033,7 +1033,6 @@ def test_score_and_report_plexset_scoring_reads_the_main_search_rows(tmp_path, m
     tagged run failed in channel_traces).  The real set_features runs here; only
     the model fit is replaced."""
     from types import SimpleNamespace
-    from src import config
     from src.fdr import fdr_plexset
     from src.mass_tags import available_tags
 
@@ -1113,19 +1112,19 @@ class TestCheckLibraryProteins:
 
     def test_protein_ids(self, app_log):
         from src import run_jmod
-        run_jmod.check_library_proteins(make_experiment(), self._store(UniprotID="P1;P2", protein_group="P1"))
+        run_jmod.check_library_proteins(default_experiment(), self._store(UniprotID="P1;P2", protein_group="P1"))
         assert not [r for r in app_log if r.levelname == "WARNING"]
 
     def test_protein_groups_with_a_warning(self, app_log):
         from src import run_jmod
-        run_jmod.check_library_proteins(make_experiment(), self._store(protein_group="P1"))
+        run_jmod.check_library_proteins(default_experiment(), self._store(protein_group="P1"))
         assert any("protein groups" in r.getMessage() for r in app_log if r.levelname == "WARNING")
 
     def test_library_mode_takes_the_protein_groups(self, monkeypatch, app_log):
         from src import run_jmod
         from src.spectral_fitting import protein_column
         from src.utils.errors import JModError
-        experiment = make_experiment(protein_groups="library")
+        experiment = default_experiment(protein_groups="library")
         store = self._store(UniprotID="P1;P2", protein_group="P1")
         run_jmod.check_library_proteins(experiment, store)
         assert protein_column(store, experiment) is store.protein_group
@@ -1140,13 +1139,13 @@ class TestCheckLibraryProteins:
         from src import run_jmod
         from src.utils.errors import JModError
         with pytest.raises(JModError):
-            run_jmod.check_library_proteins(make_experiment(protein_groups="razor"), self._store(UniprotID="P1"))
+            run_jmod.check_library_proteins(default_experiment(protein_groups="razor"), self._store(UniprotID="P1"))
 
     def test_neither_fails(self):
         from src import run_jmod
         from src.utils.errors import JModError
         with pytest.raises(JModError):
-            run_jmod.check_library_proteins(make_experiment(), self._store())
+            run_jmod.check_library_proteins(default_experiment(), self._store())
 
 
 class TestDecoyIrt:

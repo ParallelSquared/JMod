@@ -27,9 +27,9 @@ from src.utils.io import write_results as write_results_module
 from src.utils.io.write_results import (IDS_BY_CHARGE_PLOT, IDS_BY_LAST_AA_PLOT, IDS_OVER_MZ_PLOT, IDS_OVER_RT_PLOT,
                                         id_counts, id_table_lines, identified_precursors,
                                         report_id_counts, write_id_plots)
-from tests.models.test_experiment import make_experiment
+from tests.models.test_experiment import default_experiment
 
-EXPERIMENT = make_experiment()   # --fdr 0.01
+EXPERIMENT = default_experiment()   # --fdr 0.01
 
 
 
@@ -147,11 +147,11 @@ def _counted(file_name, channels, silac_channels=None):
 def test_id_counts_follow_the_runs_fdr():
     # Two precursors at q 0.001, one at 0.03: one more ID at 5% than at 1%
     df = _counted("run.mzML", [0, 0, 0]).assign(Qvalue=[0.001, 0.001, 0.03])
-    at_5 = make_experiment(fdr=0.05)
+    at_5 = default_experiment(fdr=0.05)
     lines = id_table_lines(id_counts(df, at_5), at_5)
     assert lines[0] == "IDs at 5% FDR, run.mzML"
     assert lines[-1].split() == ["total", "3", "3"]
-    at_01 = make_experiment(fdr=0.001)
+    at_01 = default_experiment(fdr=0.001)
     assert id_table_lines(id_counts(df.iloc[:0], at_01), at_01) == ["IDs at 0.1% FDR: none"]
 
 

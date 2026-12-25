@@ -60,7 +60,7 @@ def test_run_folder_starts_empty(tmp_path):
 def one_run(monkeypatch, tmp_path):
     """process_run on an existing data file, with the search stubbed out."""
     import src.run_jmod as run_jmod
-    from tests.models.test_experiment import make_experiment
+    from tests.models.test_experiment import default_experiment
     data = tmp_path / "a.mzML"
     data.write_text("")
     monkeypatch.setattr(run_jmod, "_write_run_config", lambda experiment, runState: None)
@@ -70,7 +70,7 @@ def one_run(monkeypatch, tmp_path):
         runState.file_name = str(data)
         temp = tmp_path / "temp"
         temp.mkdir(exist_ok=True)
-        run_jmod.process_run(make_experiment(temp_folder=str(temp)), runState, None, None, None, str(tmp_path / "out"))
+        run_jmod.process_run(default_experiment(temp_folder=str(temp)), runState, None, None, None, str(tmp_path / "out"))
         return temp
 
     return SimpleNamespace(run=run)

@@ -36,7 +36,6 @@ from src.rt_alignment import plot_rt_residuals_mixture
 from src.rt_alignment import ms2_tolerance
 from src import rt_alignment
 from types import SimpleNamespace
-from src import config
 from src import constants
 
 
@@ -414,7 +413,6 @@ def test_empirical_fit_uses_the_cleanest_percentile_when_none_converges(monkeypa
     monkeypatch.setattr(quality_pca, "first_search_pc1", lambda d: q.copy())
     # Skip straight to the top percentiles (the sweep skips any that keep more
     # than this many IDs), so the test stays fast.
-    from src import config
     monkeypatch.setattr(constants, "max_num_prelim_search", 12_000)
 
     cor_filter, _ = empirical_fit(df, 1, results_folder=None)

@@ -5,20 +5,20 @@ import pytest
 import src.config as config
 from src import constants
 from src.default_dict import default_dict
-from src.models.experiment import Experiment, settle
+from src.models.experiment import Experiment, make_experiment
 from src.models.spec_lib.spec_lib import mod_table, parse_mod_edits
 from src.utils.errors import JModError
 
 
 def options(**changes):
     """config.parse_args' options for an empty command line, with *changes*:
-    what settle is given."""
+    what make_experiment is given."""
     args, _ = config.parse_args([])
     vars(args).update(changes)
     return args
 
 
-def make_experiment(**changes):
+def default_experiment(**changes):
     """An Experiment of the default options (config.parser's) with *changes*:
     options by name, or what the experiment adds to them (experiment_dir,
     temp_folder, bruker_sdk, from_GUI, mass_tag, mass_tag_without_decoy,
@@ -33,10 +33,10 @@ def make_experiment(**changes):
 
 class TestExperiment:
     def test_options_read_by_name(self):
-        assert make_experiment(ppm=15).ppm == 15
+        assert default_experiment(ppm=15).ppm == 15
 
     def test_assigning_raises(self):
-        experiment = make_experiment()
+        experiment = default_experiment()
         with pytest.raises(AttributeError, match="read-only"):
             experiment.ppm = 15
         with pytest.raises(AttributeError, match="read-only"):
@@ -44,81 +44,81 @@ class TestExperiment:
 
     def test_deleting_raises(self):
         with pytest.raises(AttributeError, match="read-only"):
-            del make_experiment().ppm
+            del default_experiment().ppm
 
     def test_an_unknown_name_raises(self):
         with pytest.raises(AttributeError, match="not an Experiment setting"):
-            make_experiment().ppmm  # typo
+            default_experiment().ppmm  # typo
 
     def test_every_option_is_needed(self):
-        values = dict(vars(make_experiment()))
+        values = dict(vars(default_experiment()))
         del values["ppm"]
         with pytest.raises(Exception, match="missing: \\['ppm'\\]"):
             Experiment(**values)
 
     def test_an_unknown_setting_is_refused(self):
         with pytest.raises(Exception, match="unknown: \\['ppmm'\\]"):
-            make_experiment(ppmm=15)
+            default_experiment(ppmm=15)
 
     def test_what_is_added_to_the_options_is_not_one_of_them(self):
         assert not set(Experiment.WORKED_OUT) & set(default_dict)
 
     def test_options_are_the_options_alone(self):
-        experiment = make_experiment(ppm=15, experiment_dir="experiment")
+        experiment = default_experiment(ppm=15, experiment_dir="experiment")
         options = experiment.options()
         assert set(options) == set(default_dict) and options["ppm"] == 15
 
     def test_every_default_option_is_held(self):
-        experiment = make_experiment()
+        experiment = default_experiment()
         assert all(hasattr(experiment, name) for name in default_dict)
 
     def test_replace_leaves_the_original(self):
-        experiment = make_experiment(use_emp_rt=False)
+        experiment = default_experiment(use_emp_rt=False)
         experiment_mbr = experiment.replace(use_emp_rt=True)
         assert (experiment.use_emp_rt, experiment_mbr.use_emp_rt) == (False, True)
         assert experiment_mbr.ppm == experiment.ppm
 
     def test_replace_is_what_the_configs_record(self):
-        experiment = make_experiment(use_emp_rt=False)
+        experiment = default_experiment(use_emp_rt=False)
         assert experiment.replace(use_emp_rt=True).options()["use_emp_rt"] is True
         assert experiment.options()["use_emp_rt"] is False
 
     @pytest.mark.parametrize("option, value", [("tag", "PSMtag_5plex"), ("strip_mod", "UniMod:4,C")])
-    def test_replace_refuses_the_options_settle_makes_things_from(self, option, value):
-        with pytest.raises(JModError, match="settle makes the labels and the mod table from them"):
-            make_experiment().replace(**{option: value})
+    def test_replace_refuses_the_options_make_experiment_uses(self, option, value):
+        with pytest.raises(JModError, match="make_experiment makes the labels and the mod table from them"):
+            default_experiment().replace(**{option: value})
 
     def test_replace_refuses_an_unknown_setting(self):
         with pytest.raises(Exception, match="unknown: \\['ppmm'\\]"):
-            make_experiment().replace(ppmm=15)
+            default_experiment().replace(ppmm=15)
 
 
-class TestSettle:
+class TestMakeExperiment:
     def test_the_options_are_copied(self):
         args = options(mzml=["a.mzML"])
-        experiment = settle(args)
+        experiment = make_experiment(args)
         args.mzml.append("b.mzML")
         assert experiment.mzml == ["a.mzML"]
 
     def test_the_options_are_the_args(self):
         args = options()
-        experiment = settle(args)
+        experiment = make_experiment(args)
         assert all(getattr(experiment, name) == value for name, value in vars(args).items())
 
     def test_the_experiments_folders_and_flags(self):
-        experiment = settle(options(), "experiment", "temp", "timsdata.dll", from_GUI=True)
+        experiment = make_experiment(options(), "experiment", "temp", "timsdata.dll", from_GUI=True)
         assert (experiment.experiment_dir, experiment.temp_folder, experiment.bruker_sdk,
                 experiment.from_GUI) == ("experiment", "temp", "timsdata.dll", True)
 
     def test_a_folder_not_given_is_none(self):
-        experiment = settle(options())
+        experiment = make_experiment(options())
         assert (experiment.experiment_dir, experiment.temp_folder, experiment.bruker_sdk,
                 experiment.from_GUI) == (None, None, None, False)
 
 
-class TestSettleLabels:
+class TestMakeExperimentLabels:
     def test_the_tag_is_searched_with_its_decoy_channel_and_kept_without(self):
-        experiment = settle(options(tag="PSMtag_5plex", channels="0,4,8,12", decoy_channel="auto"))
+        experiment = make_experiment(options(tag="PSMtag_5plex", channels="0,4,8,12", decoy_channel="auto"))
         assert experiment.mass_tag.decoy_channel == "16"
         assert experiment.mass_tag.channel_names == ["0", "4", "8", "12", "16"]
         assert experiment.mass_tag_without_decoy.decoy_channel is None
@@ -126,45 +126,45 @@ class TestSettleLabels:
         assert experiment.tag == "PSMtag_5plex"   # the option stays the name given
 
     def test_no_decoy_channel_when_none_is_asked_for(self):
-        experiment = settle(options(tag="PSMtag_5plex", decoy_channel="none"))
+        experiment = make_experiment(options(tag="PSMtag_5plex", decoy_channel="none"))
         assert experiment.mass_tag.decoy_channel is None
         assert experiment.mass_tag.channel_names == experiment.mass_tag_without_decoy.channel_names
 
     def test_no_labels(self):
-        experiment = settle(options(tag="None", SILAC=None))
+        experiment = make_experiment(options(tag="None", SILAC=None))
         assert (experiment.mass_tag, experiment.mass_tag_without_decoy, experiment.silac_label) == (None, None, None)
 
     def test_a_silac_label(self):
         from src.mass_tags import available_tags
-        assert settle(options(SILAC="K_6C13")).silac_label is available_tags["K_6C13"]
+        assert make_experiment(options(SILAC="K_6C13")).silac_label is available_tags["K_6C13"]
 
     def test_a_silac_that_is_not_available_raises(self):
         with pytest.raises(JModError, match="SILAC 'not_a_label' not found"):
-            settle(options(SILAC="not_a_label"))
+            make_experiment(options(SILAC="not_a_label"))
 
     def test_a_tag_that_is_not_available_raises(self):
         with pytest.raises(JModError, match="Tag 'not_a_tag' not in available tags"):
-            settle(options(tag="not_a_tag"))
+            make_experiment(options(tag="not_a_tag"))
 
 
-class TestSettleMods:
+class TestMakeExperimentMods:
     def test_the_mod_table_is_jmods_with_the_edits_masses(self):
-        experiment = settle(options(add_fixed_mod=["Label,8.0120,n"], strip_mod=["DimethylNter,28.0313,n"]))
+        experiment = make_experiment(options(add_fixed_mod=["Label,8.0120,n"], strip_mod=["DimethylNter,28.0313,n"]))
         assert experiment.mods["Label"] == 8.0120 and experiment.mods["DimethylNter"] == 28.0313
         assert experiment.mods["UniMod:4"] == constants.diann_mods["UniMod:4"]
         assert [spec.name for spec in experiment.mod_edits.add] == ["Label"]
 
     def test_no_edits_is_jmods_table_alone(self):
-        experiment = settle(options())
+        experiment = make_experiment(options())
         assert experiment.mods == dict(constants.diann_mods) and not experiment.mod_edits
 
     def test_the_table_is_the_experiments_own_copy(self):
         args = options(define_mod=["MyTag,42.0106"])
-        first, second = settle(args), settle(args)
+        first, second = make_experiment(args), make_experiment(args)
         first.mods["Spelled"] = 1.0
         assert "Spelled" not in second.mods and "Spelled" not in constants.diann_mods
         assert "MyTag" not in constants.diann_mods
 
     def test_an_edit_that_is_not_valid_raises(self):
         with pytest.raises(JModError, match="--max_variable_mods"):
-            settle(options(max_variable_mods=0, add_variable_mod=["UniMod:35,M"]))
+            make_experiment(options(max_variable_mods=0, add_variable_mod=["UniMod:35,M"]))

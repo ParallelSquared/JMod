@@ -27,7 +27,7 @@ import copy
 from collections import namedtuple
 PearsonRResult = namedtuple("PearsonRResult", ["statistic", "pvalue"])
 from src.utils.misc_functions import p_result, np_pearson_cor
-from tests.models.test_experiment import make_experiment
+from tests.models.test_experiment import default_experiment
 
 
 
@@ -1387,7 +1387,7 @@ class Test_ms1_cor_channels():
     # The channel-0 coefficient that envelope at 1500 fits to, at every scan
     SIGNAL = 1987.2034283632202
 
-    EXPERIMENT = make_experiment(plex_area_scan_radius=1, apex_jitter=0, free_apex=False, additional_scans=0,
+    EXPERIMENT = default_experiment(plex_area_scan_radius=1, apex_jitter=0, free_apex=False, additional_scans=0,
                                  threads=2)
 
     def get_spectra_and_dfs_for_testing(self, test_timeplex=False):
