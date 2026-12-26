@@ -18,7 +18,7 @@ import numpy as np
 from typing import List, Tuple, Optional
 import os
 
-from src import constants
+from src.config import constants
 import src.quality_pca as quality_pca
 from src.utils.logger import logger
 

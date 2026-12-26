@@ -123,7 +123,7 @@ class TestAfterReorderSpectra:
 
     @staticmethod
     def _library_and_rt_mz():
-        from src.constants import diann_mods as MODS
+        from src.config.constants import diann_mods as MODS
         from src.models.spec_lib import spec_lib
         store = spec_lib.create_decoy_lib(
             SpectrumLibraryStore.from_tsv(os.path.join(FIXTURE_DIR, "library_edgecases.tsv")),

@@ -46,7 +46,7 @@ default_dict = {
         'special_upload': False,  #mzml is special, but hard coded specially in GUI
         'values': 'any'
     },
-    # A folder of data files (.mzML, .raw, .d) directly inside it.  config.setup
+    # A folder of data files (.mzML, .raw, .d) directly inside it.  parse_options.setup
     # adds them to mzml; the configs JMod writes list the files, not the folder.
     'mzml_folder': {
         'flags': ('--mzml_folder',),
@@ -570,7 +570,7 @@ default_dict = {
         'special_upload': lambda handle, handles: (float(handle.get()) if handles['user_rt_tol'].get() else 0.5),
         'values': '+'
     },
-    # Older config JSONs hold no_ms1_req instead (config.translate_old_keys)
+    # Older config JSONs hold no_ms1_req instead (parse_options.translate_old_keys)
     'require_ms1': {
         'flags': ('--require_ms1',),
         'default': False,

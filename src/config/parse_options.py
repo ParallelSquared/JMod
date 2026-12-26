@@ -16,7 +16,7 @@ import argparse
 import datetime
 import json
 import os
-from src.default_dict import default_dict
+from src.config.default_dict import default_dict
 
 from src.utils.errors import JModError
 
@@ -68,7 +68,7 @@ def translate_old_keys(config_data, json_path):
     no_ms1_req is now require_ms1.  Until commit c395306 (Oct 26 2026)
     no_ms1_req was true unless --no_ms1_req was passed, and true required an MS1
     peak: it is read with that meaning, which a JSON saved since then reverses.
-    additional_config, which set config.py's module values, is no longer read.
+    additional_config, which set module values, is no longer read.
     """
     warnings = []
     if "additional_config" in config_data:

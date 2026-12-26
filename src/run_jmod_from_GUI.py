@@ -25,8 +25,8 @@ from tkinter import filedialog, messagebox
 import json
 from idlelib.tooltip import Hovertip
 import os
-from src.config import parser, translate_old_keys
-from src.default_dict import default_dict
+from src.config.parse_options import parser, translate_old_keys
+from src.config.default_dict import default_dict
 import shlex
 from pathlib import Path
 import subprocess

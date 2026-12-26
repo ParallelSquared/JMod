@@ -16,7 +16,7 @@
 
 import copy
 
-from src.default_dict import default_dict
+from src.config.default_dict import default_dict
 from src.mass_tags import available_tags, resolve_decoy_channel, set_config_tag
 from src.models.spec_lib import spec_lib
 from src.utils.errors import JModError
@@ -102,7 +102,7 @@ def silac_label(name):
 
 
 def make_experiment(args, experiment_dir=None, temp_folder=None, bruker_sdk=None, from_GUI=False):
-    """The Experiment for the options *args* (config.parse_args' after config.setup),
+    """The Experiment for the options *args* (parse_options.parse_args' after parse_options.setup),
     copied, with the folders and Bruker SDK path the experiment uses (None
     where it has none), and the labels they name looked up: the tag, its decoy
     channel made (mass_tags.resolve_decoy_channel), and the SILAC label, and

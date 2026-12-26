@@ -11,7 +11,7 @@ from src.fdr.report_channel import (IDS_PLOT, IMPORTANCE_PLOT, RETAINED_PLOT, SC
 class TestOptions:
     def test_no_channel_fdr_plots_option(self):
         import argparse
-        from src.config import _add_arguments
+        from src.config.parse_options import _add_arguments
         parser = argparse.ArgumentParser()
         _add_arguments(parser)
         assert not hasattr(parser.parse_args([]), "channel_fdr_plots")

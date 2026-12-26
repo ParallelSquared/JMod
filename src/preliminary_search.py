@@ -21,7 +21,7 @@ from tqdm.auto import tqdm
 from numpy import linalg as la
 from numba import njit
 
-from src import constants
+from src.config import constants
 from src.utils.logger import logger
 from src.utils.io.load_files import Spectrum
 

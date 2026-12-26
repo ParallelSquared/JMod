@@ -1,4 +1,4 @@
-from src.constants import diann_mods as MODS
+from src.config.constants import diann_mods as MODS
 import pytest
 import numpy as np
 import tempfile

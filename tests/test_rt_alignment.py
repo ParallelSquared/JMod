@@ -37,7 +37,7 @@ from src.rt_alignment import plot_rt_residuals_mixture
 from src.rt_alignment import ms2_tolerance
 from src import rt_alignment
 from types import SimpleNamespace
-from src import constants
+from src.config import constants
 
 
 

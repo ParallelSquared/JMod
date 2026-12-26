@@ -17,7 +17,7 @@ score_ids (PredVal and Qvalue, of each plex set or each precursor) before it,
 channel_fdr (Channel_Qvalue and ChannelScore) after, as the channel FDR reads
 the quant.  The protein q-values follow it (fdr_protein.protein_fdr)."""
 
-from src import constants
+from src.config import constants
 from src.fdr.fdr_precursor import score_precursors
 from src.utils.logger import logger
 from src.mass_tags import plex_channels

@@ -12,8 +12,8 @@ from src.models.spec_lib.spec_lib import ModSpec, parse_mod_spec, mod_table, par
 from src.models.spec_lib.spec_lib import parse_mod_definition
 from src.models.spec_lib.spec_lib import inspect_library, format_library_report, _mod_site_counts
 from src.models.spec_lib.library_store import SpectrumLibraryStore
-from src import constants
-from src.constants import diann_mods as MODS
+from src.config import constants
+from src.config.constants import diann_mods as MODS
 from src.utils.errors import JModError
 from src.mass_tags import massTag
 import pickle

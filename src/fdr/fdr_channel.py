@@ -40,7 +40,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-from src import constants
+from src.config import constants
 from src.fdr.fdr_plexset import set_keys
 from src.utils.figures import debug_files_folder
 from src.utils.logger import logger

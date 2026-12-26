@@ -2,29 +2,28 @@ import copy
 
 import pytest
 
-import src.config as config
-from src import constants
-from src.default_dict import default_dict
+from src.config import constants, parse_options
+from src.config.default_dict import default_dict
 from src.models.experiment import Experiment, make_experiment
 from src.models.spec_lib.spec_lib import mod_table, parse_mod_edits
 from src.utils.errors import JModError
 
 
 def options(**changes):
-    """config.parse_args' options for an empty command line, with *changes*:
+    """parse_options.parse_args' options for an empty command line, with *changes*:
     what make_experiment is given."""
-    args, _ = config.parse_args([])
+    args, _ = parse_options.parse_args([])
     vars(args).update(changes)
     return args
 
 
 def default_experiment(**changes):
-    """An Experiment of the default options (config.parser's) with *changes*:
+    """An Experiment of the default options (parse_options.parser's) with *changes*:
     options by name, or what the experiment adds to them (experiment_dir,
     temp_folder, bruker_sdk, from_GUI, mass_tag, mass_tag_without_decoy,
     silac_label, mod_edits, mods).  The labels are given as such; the options
     naming them stay the defaults."""
-    options = vars(config.parser.parse_args([]))
+    options = vars(parse_options.parser.parse_args([]))
     return Experiment(**{**copy.deepcopy(options), "experiment_dir": None, "temp_folder": None,
                          "bruker_sdk": None, "from_GUI": False, "mass_tag": None,
                          "mass_tag_without_decoy": None, "silac_label": None,

@@ -7,7 +7,7 @@ import numpy as np
 import math
 
 from src.utils.errors import JModError
-from src.constants import diann_mods as MODS
+from src.config.constants import diann_mods as MODS
 
 
 # Import the functions we want to test

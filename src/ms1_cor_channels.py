@@ -21,7 +21,7 @@ import os
 from itertools import product
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import constants
+from src.config import constants
 
 import tqdm
 from collections import defaultdict

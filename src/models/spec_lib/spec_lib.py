@@ -24,7 +24,7 @@ from src.utils.errors import JModError
 from src.utils.misc_functions import  frag_to_peak
 from src.utils.parse_peptides import change_seq, convert_frags
 import copy
-from src import constants
+from src.config import constants
 from src.utils.logger import logger
 import re
 import logging

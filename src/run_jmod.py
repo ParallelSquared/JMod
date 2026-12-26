@@ -14,8 +14,7 @@
 #  limitations under the License.
 
 # Update imports to relative imports
-import src.config as config
-from src import constants
+from src.config import constants, parse_options
 from collections import deque
 import numpy as np
 import os
@@ -54,7 +53,7 @@ from src.ms1_quant import add_ms1_quality, quantify_ms1
 from src.utils.gui_utils import load_settings, save_settings
 from src.models.experiment import make_experiment
 from src.models.run_state import RunState
-from src.default_dict import default_dict
+from src.config.default_dict import default_dict
 from src.utils.errors import JModError, report_error, mark_run_failed
 from src.multi_run import (combine_runs, first_pass_decoy_ids, library_untag_prec,
                            mbr_decoys, mbr_library_rts, mbr_targets)
@@ -72,7 +71,7 @@ def main(argv=None, GUI_config_json=None):
     try:
         # Before any worker thread calls numba (see numba_threads)
         prime_type_cache()
-        args, typed = config.parse_args(argv)
+        args, typed = parse_options.parse_args(argv)
         if args.inspect_library:
             run_inspect_library(args)
         elif args.make_library:
@@ -88,7 +87,7 @@ def main(argv=None, GUI_config_json=None):
 def run_experiment(args, typed, GUI_config_json=None):
     """Set up the experiment, build the library once, and run every mass spec file.
 
-    *args* and *typed* are the command line's options (config.parse_args);
+    *args* and *typed* are the command line's options (parse_options.parse_args);
     *GUI_config_json*, when the GUI started the experiment, is its config JSON.
 
     With --mbr every file is searched twice: a first pass against the input
@@ -98,7 +97,7 @@ def run_experiment(args, typed, GUI_config_json=None):
     from_GUI = GUI_config_json is not None
     if from_GUI:
         args.config_json = GUI_config_json
-    warnings = config.setup(args, typed)
+    warnings = parse_options.setup(args, typed)
     # The log is opened before make_experiment, so that what it logs or raises is in it
     experiment_dir = _start_experiment_log(args, typed, warnings, from_GUI)
     _write_experiment_config(experiment_dir, args)
@@ -244,14 +243,14 @@ def run_make_library(args, typed):
     one run gives a library of its own IDs at their RTs.  The log is a
     JMod_log.log in the experiment folder (--make_library), datestamped beside
     the experiment's own.  *args* and *typed* are the command line's options
-    (config.parse_args).
+    (parse_options.parse_args).
     """
     experiment_dir = args.make_library
     if not os.path.isdir(experiment_dir):
         raise JModError(f"Experiment folder not found: {experiment_dir}")
     run_folders = _completed_run_folders(experiment_dir)
     args.config_json = _experiment_settings_json(experiment_dir, run_folders)
-    warnings = config.setup(args, typed)
+    warnings = parse_options.setup(args, typed)
     # The library is only read after the runs are combined and aligned: check
     # it is there before any of that
     if not os.path.isfile(args.speclib):
@@ -280,7 +279,7 @@ def run_inspect_library(args):
     """--inspect_library: log the library's modifications, what the
     --strip_mod / --add_fixed_mod / --add_variable_mod given would do to them,
     and what would stop JMod loading it with the --tag given.  *args* are the
-    command line's options (config.parse_args).  Reads the library only; no
+    command line's options (parse_options.parse_args).  Reads the library only; no
     folder or log file is made."""
     experiment = make_experiment(args)
     log_labels(experiment)
@@ -299,7 +298,7 @@ def run_combine_results(args):
     The runs are found and the library's target/decoy ratio read as for
     --make_library.  The log is a JMod_log.log in the experiment folder
     (--combine_results), datestamped beside the experiment's own.  *args* are
-    the command line's options (config.parse_args).
+    the command line's options (parse_options.parse_args).
     """
     experiment_dir = args.combine_results
     if not os.path.isdir(experiment_dir):
@@ -433,7 +432,7 @@ def _library_target_decoy_ratio(run_folders):
 
 def _prepare_readers(args):
     """Load the vendor libraries the data files need, once for the experiment.
-    *args* are the experiment's options (config.setup).
+    *args* are the experiment's options (parse_options.setup).
 
     Thermo's RawFileReader when any file is a .raw.  For any .d, the Bruker SDK
     path: a CLI arg wins and is persisted, otherwise the stored setting is used.
@@ -501,7 +500,7 @@ def _start_experiment_log(args, typed, warnings, from_GUI):
     memory-mapped library.  Where, from
     the output folder (-o, or the GUI's), or the first data file's folder when
     there is none: see experiment_folder.  *args* are the experiment's options
-    and *warnings* the config JSON's (config.setup), *typed* the options typed on
+    and *warnings* the config JSON's (parse_options.setup), *typed* the options typed on
     the command line, and *from_GUI* whether the GUI started it.  Returns the folder.
     """
     if args.output_folder is not None:
@@ -912,8 +911,8 @@ def check_library_proteins(spectrumLibrary, protein_groups):
     (spectral_fitting.protein_column).  With *protein_groups* (--protein_groups) "library", its
     protein groups, or else its Protein.Ids, each string taken as a group.
     Raises when it has neither, or on an unknown --protein_groups."""
-    # TODO: remove once config validates every option against default_dict's
-    # 'values' (the TODO in config.py), which covers this
+    # TODO: remove once parse_options.setup validates every option against
+    # default_dict's 'values' (its TODO), which covers this
     allowed = default_dict["protein_groups"]["values"]
     if protein_groups is not None and protein_groups not in allowed:
         raise JModError(f"--protein_groups {protein_groups}: must be one of {', '.join(allowed)}")

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import src.config as config
+from src.config import parse_options
 import src.run_jmod as run_jmod
 from src.utils.errors import JModError
 import numpy as np
@@ -14,7 +14,7 @@ import polars as pl
 import types
 from src.utils.io.read_output import MainSearchFiles, MainSearchRows
 from tests.models.test_experiment import default_experiment, options
-from src.default_dict import default_dict
+from src.config.default_dict import default_dict
 from src.mass_tags import available_tags, set_config_tag, tag_library
 from src.models.experiment import make_experiment
 from src.models.spec_lib.library_store import SpectrumLibraryStore
@@ -510,7 +510,7 @@ class TestMbrPlots:
 
 def _make_library(experiment_dir, *argv):
     """run_make_library for --make_library *experiment_dir*, and *argv* typed too."""
-    run_jmod.run_make_library(*config.parse_args(["--make_library", str(experiment_dir), *argv]))
+    run_jmod.run_make_library(*parse_options.parse_args(["--make_library", str(experiment_dir), *argv]))
 
 
 class TestMakeLibrary:
@@ -612,7 +612,7 @@ class TestCombineResults:
 
     def test_no_library_is_read_or_made(self, finished):
         finished.library.unlink()  # the library the runs were searched with is not needed
-        run_jmod.run_combine_results(config.parse_args(["--combine_results", str(finished.dir)])[0])
+        run_jmod.run_combine_results(parse_options.parse_args(["--combine_results", str(finished.dir)])[0])
         assert len(finished.combined) == 1
         assert finished.library_inputs == [] and not (finished.dir / "mbr_library").exists()
 

@@ -47,7 +47,7 @@ from src.run_jmod_from_GUI import run_main_process
 #         """Every default_dict entry with in_GUI=True must have a non-None
 #         tk_handle after GUI initialization. Catches cases where a new
 #         parameter is added to default_dict but no widget is created."""
-#         from src.default_dict import default_dict
+#         from src.config.default_dict import default_dict
 #         gui = make_GUI(show=False)
 #         missing = []
 #         for key, entry in default_dict.items():
@@ -251,7 +251,7 @@ class TestCommandLineArgs:
 
     def test_the_text_parses_back_to_the_list(self):
         import shlex
-        from src.config import parser
+        from src.config.parse_options import parser
         from src.run_jmod_from_GUI import command_line_args
         text = " ".join(command_line_args("add_fixed_mod", ["Label,8.0120,n", "UniMod:4,C"]))
         assert parser.parse_args(shlex.split(text)).add_fixed_mod == ["Label,8.0120,n", "UniMod:4,C"]

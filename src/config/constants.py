@@ -15,7 +15,7 @@
 """JMod's fixed values: nothing changes them while JMod runs.
 
 Read them from anywhere.  The options a user sets are not here: they come from
-default_dict, through config.setup.
+default_dict, through parse_options.setup.
 """
 
 from types import MappingProxyType

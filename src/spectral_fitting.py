@@ -37,7 +37,7 @@ warnings.filterwarnings(
 from scipy import sparse
 import re
 from src.utils.io.read_output import names
-from src import constants
+from src.config import constants
 import math
 
 from src.utils.misc_functions import createTolWindows, window_width, feature_list_mz, feature_list_rt, \

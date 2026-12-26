@@ -21,7 +21,7 @@ import pandas as pd
 import polars as pl
 
 import src.ms1_cor_channels as ms1_mod
-from src import constants
+from src.config import constants
 from src.utils.logger import logger
 from src.mass_tags import massTag
 from src.ms1_cor_channels import MS1_LIST_COLUMNS, MS1_SCALAR_COLUMNS
