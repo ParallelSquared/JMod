@@ -198,8 +198,6 @@ class TestFitWithFeatures:
             experiment=default_experiment(),
             dia_spectra=dia_spectra,
             library_spectra=library_spectra,
-            ms1_ppm_error=20,
-            ms2_ppm_error=10
         )
 
         assert isinstance(result, pl.DataFrame)
@@ -210,8 +208,6 @@ class TestFitWithFeatures:
             experiment=default_experiment(),
             dia_spectra=dia_spectra,
             library_spectra=library_spectra,
-            ms1_ppm_error=20,
-            ms2_ppm_error=10
         )
 
         expected_columns = [
@@ -234,8 +230,6 @@ class TestFitWithFeatures:
             experiment=default_experiment(),
             dia_spectra=dia_spectra,
             library_spectra=library_spectra,
-            ms1_ppm_error=20,
-            ms2_ppm_error=10
         )
 
         assert len(result) > 0, "Expected non-empty results"
@@ -246,8 +240,6 @@ class TestFitWithFeatures:
             experiment=default_experiment(),
             dia_spectra=dia_spectra,
             library_spectra=library_spectra,
-            ms1_ppm_error=20,
-            ms2_ppm_error=10
         )
 
         spectral_angles = result['spectral_contrast_angle'].to_numpy()
@@ -260,8 +252,6 @@ class TestFitWithFeatures:
             experiment=default_experiment(),
             dia_spectra=dia_spectra,
             library_spectra=library_spectra,
-            ms1_ppm_error=20,
-            ms2_ppm_error=10
         )
 
         matched_pct = result['matched_lib_pct'].to_numpy()

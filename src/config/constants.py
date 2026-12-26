@@ -23,8 +23,14 @@ from types import MappingProxyType
 
 RANDOM_SEED = 42
 
-# MS1 tolerance (20 ppm) to start from
-ms1_tol = 20 * 10**(-6)
+# The first search's m/z windows, in ppm (each +/-): it runs before anything
+# about the run's mass accuracy is known, and fits the main search's MS1 and RT
+# tolerances.  MS1 finds each match's precursor peak, MS2 matches its fragments.
+# TODO: optimize the MS2 window.  There is no reason for it to be narrower than
+# the MS1 one, which points to 20; but uncalibrated raw timsTOF ions sit on a
+# 3-5 ppm TOF grid, so on a .d 10 may already be too wide.
+first_search_ms1_ppm = 20
+first_search_ms2_ppm = 10
 ### minimum ms1 tolerance; set to 0 to ignore
 min_ms1_tol = 0#3e-6
 

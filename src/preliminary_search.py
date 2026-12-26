@@ -60,7 +60,7 @@ def _reconcile_chunk_schemas(frames: list) -> list:
     return out
 
 
-def fit_with_features(experiment, dia_spectra, library_spectra, ms1_ppm_error=20, ms2_ppm_error=10):
+def fit_with_features(experiment, dia_spectra, library_spectra):
     mass_tag, SILAC = experiment.mass_tag, experiment.silac_label
     # Get tag plex
     if mass_tag is not None:
@@ -147,11 +147,7 @@ def fit_with_features(experiment, dia_spectra, library_spectra, ms1_ppm_error=20
     # I don't think min_isotope_error needs to be touched for DIA data since we don't care what peaks are annotated as
     scorer = ps.Scorer(
         precursor_tol_da=(-1,1), # Unused in WWA -> defaults to window tol
-        # TODO: optimize the fragment tolerance for the preliminary search.  It is
-        # a fixed 10 ppm (ms2_ppm_error, from MZRTfit), chosen before anything
-        # about the run's fragment mass accuracy is known; uncalibrated raw
-        # timsTOF ions sit on a 3-5 ppm TOF grid, so 10 ppm may be too wide.
-        fragment_tol_ppm=(-1*ms2_ppm_error,ms2_ppm_error),
+        fragment_tol_ppm=(-constants.first_search_ms2_ppm, constants.first_search_ms2_ppm),
         min_isotope_err=0, # Changing these to look at other isotopes will require increasing report_PSMs due to
         max_isotope_err=0, # degenerate matches
         wide_window=True, # Uses window values instead of precursor masses
@@ -207,7 +203,7 @@ def fit_with_features(experiment, dia_spectra, library_spectra, ms1_ppm_error=20
 
     # 3. MS1 Lookup: each PSM's precursor peak in its nearest MS1 scan
     logger.info("Looking up MS1 data")
-    ms1_df = lookup_ms1_data(df, dia_spectra, ms1_ppm_error)
+    ms1_df = lookup_ms1_data(df, dia_spectra, constants.first_search_ms1_ppm)
 
     # Add the MS1 data columns back to the main DataFrame
     # Since the data was iterated in order, we can just horizontally stack (hstack)
@@ -228,7 +224,7 @@ def fit_with_features(experiment, dia_spectra, library_spectra, ms1_ppm_error=20
     df = df.drop("mz_diff")
 
     # 5. Filter out large MS1 errors (Polars syntax)
-    df = df.filter(pl.col('ppm_error_ms1').abs() < ms1_ppm_error)
+    df = df.filter(pl.col('ppm_error_ms1').abs() < constants.first_search_ms1_ppm)
 
     # Everything below looks the library up only for the peptides the search hit,
     # so only their entries are read, not the whole library

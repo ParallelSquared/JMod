@@ -521,8 +521,8 @@ def fit_with_features(experiment, dia_spectra, librarySpectra, dino_features, fi
                                     ms1_spectra = dia_spectra.ms1scans,
                                     frac_matched=.8, ## NB: this may be selcting for smaller peptides
                                     rt_tol = constants.rt_tol,
-                                    ms1_tol = constants.ms1_tol,
-                                    mz_tol = (experiment.ppm * 1e-6),
+                                    ms1_tol = constants.first_search_ms1_ppm * 1e-6,
+                                    mz_tol = constants.first_search_ms2_ppm * 1e-6,
                                     file_name = file_name,
                                     atleast_m = experiment.atleast_m
                                     )
@@ -1838,7 +1838,8 @@ def MZRTfit(experiment, runState, dia_spectra, librarySpectra):
     ----------
     experiment : Experiment
         The settings.  --ppm is the run's MS2 tolerance except on a .d
-        (ms2_tolerance).  The first search itself uses fixed tolerances.
+        (ms2_tolerance).  The first search itself uses fixed tolerances
+        (constants.first_search_ms1_ppm, first_search_ms2_ppm).
     runState : RunState
         The run's data file, and its results folder, where the figures go.
     dia_spectra : src.utisl.io.load_files.SpectrumFile
@@ -1889,12 +1890,7 @@ def MZRTfit(experiment, runState, dia_spectra, librarySpectra):
 
     # Run a preliminary search returning results at the PSM level
     import src.preliminary_search as preliminary_search
-    # TODO: raise the first search's fragment tolerance (ms2_ppm_error) to 20 ppm,
-    # matching the MS1 lookup (ms1_ppm_error=20): there is no reason for the MS1
-    # window to be wider than the MS2 one.  Change the default in
-    # preliminary_search.fit_with_features to match.
-    output_df = preliminary_search.fit_with_features(experiment, dia_spectra, librarySpectra,
-                                                     ms1_ppm_error=20, ms2_ppm_error=10)
+    output_df = preliminary_search.fit_with_features(experiment, dia_spectra, librarySpectra)
 
     # Calculate the elution width and add cluster_size column
     import src.elution_analysis as elution_analysis
@@ -2910,8 +2906,8 @@ def MZRTfit_timeplex(experiment, runState, dia_spectra, librarySpectra, dino_fea
     ----------
     experiment : Experiment
         The settings.  --ppm is the run's MS2 tolerance except on a .d
-        (ms2_tolerance).  The first search itself uses it too, with fixed RT
-        and MS1 tolerances.
+        (ms2_tolerance).  The first search itself uses fixed tolerances
+        (constants.first_search_ms1_ppm, first_search_ms2_ppm).
     runState : RunState
         The run's data file, and its results folder, where the figures go.
         The fitted tolerances are set on it.
