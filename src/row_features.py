@@ -157,12 +157,13 @@ def add_median_based_features(df, metric_columns, group_col="untag_prec", count_
     return result_df
 
 
-def add_row_features(fdc, fdc_list_cols, spectra, library, mass_tag, SILAC, timeplex, elution_fwhm, im_tol,
-                     ms2_tol, experiment):
+def add_row_features(experiment, fdc, fdc_list_cols, spectra, library, elution_fwhm, im_tol, ms2_tol):
     """*fdc* (get_large_prec's kept rows) with every per-row column added;
     *fdc_list_cols* are its list columns, by __fdc_idx.  last_aa and seq_len
     are annotations, never features (fdr_precursor.NOT_FEATURES); the channel
-    FDR reads last_aa.  *ms2_tol* is the run's MS2 m/z tolerance (RunState.opt_ms2_tol)."""
+    FDR reads last_aa.  *im_tol* and *ms2_tol* are the run's fragment IM and m/z tolerances
+    (RunState.opt_im_precision, opt_ms2_tol)."""
+    mass_tag, SILAC, timeplex = experiment.mass_tag, experiment.silac_label, experiment.timeplex
     # Add standard features
     fdc["stripped_seq"] = np.array([re.sub("Decoy_","",re.sub(r"\(.*?\)","",i)) for i in fdc["seq"]])
     fdc["pep_len"] = [len(re.findall(r"([A-Z](?:\(.*?\))?)",re.sub("Decoy","",i))) for i in fdc["stripped_seq"]]

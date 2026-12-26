@@ -138,7 +138,7 @@ class TestErrorHandling:
         runState = run_jmod.RunState()
         runState.file_name = str(tmp_path / "missing.mzML")
         with pytest.raises(JModError, match="Data file not found"):
-            run_jmod.process_run(default_experiment(temp_folder=str(tmp_path / "temp")), runState, None, None, None,
+            run_jmod.process_run(default_experiment(temp_folder=str(tmp_path / "temp")), runState, None,
                                  str(tmp_path / "experiment"))
         assert list(tmp_path.iterdir()) == []  # fails before any results folder is made
 
@@ -402,10 +402,11 @@ class TestMatchBetweenRuns:
 
         read_with, tagged_with = [], []
         monkeypatch.setattr(experiment, "write_mbr_library",
-                            lambda experiment, combined_ids, runs, mass_tag, *rest: read_with.append(mass_tag) or "path")
-        monkeypatch.setattr(experiment, "load_library", lambda path, *rest, **kw: (None, False, None))
+                            lambda experiment, combined_ids, runs: "path")
+        monkeypatch.setattr(experiment, "load_library",
+                            lambda path, mass_tag, *rest, **kw: read_with.append(mass_tag) or (None, False, None))
         monkeypatch.setattr(experiment, "prepare_library",
-                            lambda experiment, targets, memmap_dir, mass_tag, *rest: tagged_with.append(mass_tag))
+                            lambda experiment, *rest: tagged_with.append(experiment.mass_tag))
         experiment.build_mbr_library(made, "ids", {}, "memmap_dir")
 
         assert read_with[0].decoy_channel is None
@@ -413,6 +414,25 @@ class TestMatchBetweenRuns:
         assert "PSMtag_5plex-16" in read_with[0].mass_dict       # the tag's own 16, not the decoy
         assert tagged_with[0].decoy_channel == "16"              # the tag with the decoy channel
         assert tagged_with[0].channel_names == ["0", "4", "8", "12", "16"]
+
+    def test_the_mbr_librarys_entries_are_read_with_a_tag_that_has_no_decoy_channel(self, monkeypatch):
+        """write_mbr_library reads the input library as build_library does."""
+        from src.models.experiment import make_experiment
+        made = make_experiment(options(tag="PSMtag_5plex", channels="0,4,8,12", decoy_channel="auto"), "dir")
+        read_with = []
+
+        def load_library(path, mass_tag, mod_edits, mods):
+            read_with.append((mass_tag, mod_edits, mods))
+            raise JModError("read")                              # the rest needs a library
+
+        monkeypatch.setattr(run_jmod, "first_pass_decoy_ids", lambda runs, fdr: None)
+        monkeypatch.setattr(run_jmod, "_mbr_library_rts", lambda experiment, ids, decoy_ids: None)
+        monkeypatch.setattr(run_jmod, "load_library", load_library)
+        with pytest.raises(JModError, match="read"):
+            run_jmod.write_mbr_library(made, "ids", {})
+        ((mass_tag, mod_edits, mods),) = read_with
+        assert mass_tag is made.mass_tag_without_decoy and mass_tag.decoy_channel is None
+        assert mod_edits is made.mod_edits and mods is made.mods
 
     def test_single_file_skips_mbr(self, experiment, command, mbr_experiment, monkeypatch, app_log, tmp_path):
         command["mzml"] = ["a.mzML"]
@@ -431,7 +451,7 @@ def finished(request, monkeypatch, tmp_path, combined):
     monkeypatch.setattr(run_jmod, "_log_jmod_version", lambda experiment_dir: None)
     library_inputs = []
     monkeypatch.setattr(run_jmod, "write_mbr_library",
-                        lambda experiment, ids, runs, *tags: library_inputs.append((ids, experiment.speclib))
+                        lambda experiment, ids, runs: library_inputs.append((ids, experiment.speclib))
                         or os.path.join(experiment.experiment_dir, run_jmod.MBR_LIBRARY))
     experiment_dir = tmp_path / "experiment"
     library = tmp_path / "lib.tsv"
@@ -551,7 +571,7 @@ class TestProcessRunReport:
 
     def test_a_finished_run(self, monkeypatch, tmp_path):
         runState, written = self._run(monkeypatch, tmp_path, lambda *args: None)
-        run_jmod.process_run(default_experiment(temp_folder=str(tmp_path / "tmp")), runState, None, None, None,
+        run_jmod.process_run(default_experiment(temp_folder=str(tmp_path / "tmp")), runState, None,
                              str(tmp_path / "out"))
         assert written == [(runState.results_folder, True)]
 
@@ -560,7 +580,7 @@ class TestProcessRunReport:
             raise JModError("stopped")
         runState, written = self._run(monkeypatch, tmp_path, search)
         with pytest.raises(JModError, match="stopped"):
-            run_jmod.process_run(default_experiment(temp_folder=str(tmp_path / "tmp")), runState, None, None, None,
+            run_jmod.process_run(default_experiment(temp_folder=str(tmp_path / "tmp")), runState, None,
                                  str(tmp_path / "out"))
         assert written == [(runState.results_folder, False)]
 
@@ -640,8 +660,7 @@ class TestPretaggedLibrary:
         experiment = make_experiment(options(tag=cls.TAG, channels=channels, decoy_channel="auto"))
         targets, tagged, source_channel = run_jmod.load_library(library_path, experiment.mass_tag_without_decoy, None,
                                                                 experiment.mods)
-        searched = run_jmod.prepare_library(experiment, targets, str(tmp_path / "mmap"), experiment.mass_tag,
-                                            experiment.silac_label, tagged, source_channel)
+        searched = run_jmod.prepare_library(experiment, targets, str(tmp_path / "mmap"), tagged, source_channel)
         return experiment, tagged, source_channel, searched
 
     @classmethod
@@ -809,8 +828,8 @@ def _score_and_report(monkeypatch, search_file, spectra, library, mass_tag=None,
     run_state = types.SimpleNamespace(results_folder=os.path.dirname(os.path.dirname(str(search_file))),
                                       opt_ms1_tol=20e-6, opt_ms2_tol=10e-6, opt_rt_tol=1.0, opt_im_precision=0.01,
                                       opt_im_accuracy=None, target_decoy_ratio=1.0)
-    run_jmod.score_and_report(default_experiment(output_level=2 if full_output else 1), [str(search_file)], spectra,
-                              library, mass_tag, None, None, 1.0, run_state)
+    experiment = default_experiment(output_level=2 if full_output else 1, mass_tag=mass_tag)
+    run_jmod.score_and_report(experiment, run_state, [str(search_file)], spectra, library, None, 1.0)
     return merged
 
 
@@ -864,11 +883,12 @@ def test_score_and_report_creates_output_files(tmp_path, monkeypatch, full_outpu
                         ))
 
     monkeypatch.setattr("src.ms1_quant.ms1_quant",
-                        lambda *args, **kwargs: args[0].assign(plex_Area=[100.0, 0.0], plex_bg=[5.0, 5.0],
-                                                               plex_snr=[20.0, 0.0], plexfitMS1_p=[0.9, 0.1],
-                                                               # no MS1 fit window
-                                                               plexfittrace_spec_all=[None, None],
-                                                               plexfittrace_all=[None, None], ms1_apex_scan=[0, 0]))
+                        lambda experiment, runState, dat, *args, **kwargs: dat.assign(
+                            plex_Area=[100.0, 0.0], plex_bg=[5.0, 5.0],
+                            plex_snr=[20.0, 0.0], plexfitMS1_p=[0.9, 0.1],
+                            # no MS1 fit window
+                            plexfittrace_spec_all=[None, None],
+                            plexfittrace_all=[None, None], ms1_apex_scan=[0, 0]))
 
     monkeypatch.setattr("src.fdr.fdr_protein.assign_protein_groups",
                         lambda df, *args: df.assign(protein="P12345", protein_group="P12345"))
@@ -950,9 +970,10 @@ def test_score_and_report_flags_and_filters_the_decoy_channel(tmp_path, monkeypa
                         lambda rows, *args, **kwargs: (pd.Series(0.9, index=rows.index),
                                                        pd.Series(0.001, index=rows.index)))
     monkeypatch.setattr("src.ms1_quant.ms1_quant",
-                        lambda *args, **kwargs: args[0].assign(plex_Area=100.0, plex_bg=5.0, plex_snr=20.0,
-                                                               plexfitMS1_p=0.9, plexfittrace_spec_all=None,
-                                                               plexfittrace_all=None, ms1_apex_scan=0))
+                        lambda experiment, runState, dat, *args, **kwargs: dat.assign(
+                            plex_Area=100.0, plex_bg=5.0, plex_snr=20.0,
+                            plexfitMS1_p=0.9, plexfittrace_spec_all=None,
+                            plexfittrace_all=None, ms1_apex_scan=0))
     # The channel FDR needs spectra; not what this tests
     monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", lambda *args, **kwargs: None)
     monkeypatch.setattr("src.fdr.fdr_protein.assign_protein_groups",
@@ -997,7 +1018,7 @@ def test_score_and_report_gives_the_channel_fdr_the_decoy_channel_fit(tmp_path, 
                                                        pd.Series(0.001, index=rows.index)))
     calls = []
 
-    def quant(dat, *args, with_decoy_channel=False, **kwargs):
+    def quant(experiment, runState, dat, *args, with_decoy_channel=False, **kwargs):
         calls.append(with_decoy_channel)
         # the decoy channel has a fit only in the pass that fits it
         p = [0.9, 0.8, 0.4 if with_decoy_channel else 0.0]
@@ -1074,9 +1095,10 @@ def test_score_and_report_plexset_scoring_reads_the_main_search_rows(tmp_path, m
 
     monkeypatch.setattr(fdr_plexset, "run_plex_scoring", scoring)
     monkeypatch.setattr("src.ms1_quant.ms1_quant",
-                        lambda *args, **kwargs: args[0].assign(plex_Area=100.0, plex_bg=5.0, plex_snr=20.0,
-                                                               plexfitMS1_p=0.9, plexfittrace_spec_all=None,
-                                                               plexfittrace_all=None, ms1_apex_scan=0))
+                        lambda experiment, runState, dat, *args, **kwargs: dat.assign(
+                            plex_Area=100.0, plex_bg=5.0, plex_snr=20.0,
+                            plexfitMS1_p=0.9, plexfittrace_spec_all=None,
+                            plexfittrace_all=None, ms1_apex_scan=0))
     monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", lambda *args, **kwargs: None)
     monkeypatch.setattr("src.fdr.fdr_protein.assign_protein_groups",
                         lambda df, *args: df.assign(protein="P12345", protein_group="P12345"))
@@ -1112,40 +1134,39 @@ class TestCheckLibraryProteins:
 
     def test_protein_ids(self, app_log):
         from src import run_jmod
-        run_jmod.check_library_proteins(default_experiment(), self._store(UniprotID="P1;P2", protein_group="P1"))
+        run_jmod.check_library_proteins(self._store(UniprotID="P1;P2", protein_group="P1"), "restricted")
         assert not [r for r in app_log if r.levelname == "WARNING"]
 
     def test_protein_groups_with_a_warning(self, app_log):
         from src import run_jmod
-        run_jmod.check_library_proteins(default_experiment(), self._store(protein_group="P1"))
+        run_jmod.check_library_proteins(self._store(protein_group="P1"), "restricted")
         assert any("protein groups" in r.getMessage() for r in app_log if r.levelname == "WARNING")
 
     def test_library_mode_takes_the_protein_groups(self, monkeypatch, app_log):
         from src import run_jmod
         from src.spectral_fitting import protein_column
         from src.utils.errors import JModError
-        experiment = default_experiment(protein_groups="library")
         store = self._store(UniprotID="P1;P2", protein_group="P1")
-        run_jmod.check_library_proteins(experiment, store)
-        assert protein_column(store, experiment) is store.protein_group
+        run_jmod.check_library_proteins(store, "library")
+        assert protein_column(store, "library") is store.protein_group
         assert not [r for r in app_log if r.levelname == "WARNING"]
         ids_only = self._store(UniprotID="P1;P2")           # no protein groups: its Protein.Ids
-        run_jmod.check_library_proteins(experiment, ids_only)
-        assert protein_column(ids_only, experiment) is ids_only.uniprot_id
+        run_jmod.check_library_proteins(ids_only, "library")
+        assert protein_column(ids_only, "library") is ids_only.uniprot_id
         with pytest.raises(JModError):                      # neither
-            run_jmod.check_library_proteins(experiment, self._store())
+            run_jmod.check_library_proteins(self._store(), "library")
 
     def test_an_unknown_mode_fails(self):
         from src import run_jmod
         from src.utils.errors import JModError
         with pytest.raises(JModError):
-            run_jmod.check_library_proteins(default_experiment(protein_groups="razor"), self._store(UniprotID="P1"))
+            run_jmod.check_library_proteins(self._store(UniprotID="P1"), "razor")
 
     def test_neither_fails(self):
         from src import run_jmod
         from src.utils.errors import JModError
         with pytest.raises(JModError):
-            run_jmod.check_library_proteins(default_experiment(), self._store())
+            run_jmod.check_library_proteins(self._store(), "restricted")
 
 
 class TestDecoyIrt:

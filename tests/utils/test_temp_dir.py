@@ -70,7 +70,7 @@ def one_run(monkeypatch, tmp_path):
         runState.file_name = str(data)
         temp = tmp_path / "temp"
         temp.mkdir(exist_ok=True)
-        run_jmod.process_run(default_experiment(temp_folder=str(temp)), runState, None, None, None, str(tmp_path / "out"))
+        run_jmod.process_run(default_experiment(temp_folder=str(temp)), runState, None, str(tmp_path / "out"))
         return temp
 
     return SimpleNamespace(run=run)
@@ -79,7 +79,7 @@ def one_run(monkeypatch, tmp_path):
 def test_a_runs_temp_folder_is_deleted_when_it_finishes(one_run):
     seen = []
 
-    def search(runState, mzml_file, library, mass_tag, SILAC, sdk, run_temp_folder):
+    def search(experiment, runState, mzml_file, library, run_temp_folder):
         seen.append(run_temp_folder)
         open(os.path.join(run_temp_folder, "batch0.parquet"), "w").close()
 
@@ -89,7 +89,7 @@ def test_a_runs_temp_folder_is_deleted_when_it_finishes(one_run):
 
 
 def test_a_runs_temp_folder_is_deleted_when_it_fails(one_run, tmp_path):
-    def search(runState, mzml_file, library, mass_tag, SILAC, sdk, run_temp_folder):
+    def search(experiment, runState, mzml_file, library, run_temp_folder):
         open(os.path.join(run_temp_folder, "batch0.parquet"), "w").close()
         raise JModError("failed mid-run")
 

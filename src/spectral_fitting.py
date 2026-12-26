@@ -53,11 +53,11 @@ from typing import NamedTuple, Optional
 import pyarrow as pa
 
 
-def plex_size(experiment):
+def plex_size(mass_tag, SILAC):
     """Copies of each precursor in the searched library: the mass tag's channels
     (its decoy channel included) times the SILAC label's, 1 for label-free."""
     n = 1
-    for label in (experiment.mass_tag, experiment.silac_label):
+    for label in (mass_tag, SILAC):
         if label is not None:
             n *= max(1, int(label.n_channels))
     return n
@@ -1585,7 +1585,8 @@ def create_entries_direct(centroid_breaks,
                           prec_mzs,
                           ms1_spec,
                           ms1_tol,
-                          experiment,
+                          lib_frac,
+                          require_ms1,
                           bin_mz=None,
                           bin_int=None,
                           bin_mob=None,
@@ -1613,6 +1614,8 @@ def create_entries_direct(centroid_breaks,
         prec_mzs: float64[] — precursor m/z per candidate
         ms1_spec: MS1 spectrum object with .mz (and .mobility when the data carries IM)
         ms1_tol: float64 — relative MS1 tolerance
+        lib_frac: float — minimum fraction of the library intensity matched (--lib_frac)
+        require_ms1: bool — whether a candidate needs an MS1 peak (--require_ms1)
 
     Returns:
         (passing, flat_rows, flat_cols, flat_vals, flat_offsets, ms1_error,
@@ -1647,8 +1650,8 @@ def create_entries_direct(centroid_breaks,
             if getattr(ms1_spec, "mobility", None) is not None
             else np.empty(0, dtype=np.float64),
             float(ms1_tol),
-            float(experiment.lib_frac), int(atleast_m),
-            bool(experiment.require_ms1),
+            float(lib_frac), int(atleast_m),
+            bool(require_ms1),
             np.ascontiguousarray(
                 bin_mz if bin_mz is not None else np.zeros(0), dtype=np.float64),
             np.ascontiguousarray(
@@ -2561,7 +2564,8 @@ def create_entries(centroid_breaks,
                    prec_mzs,
                    ms1_spec,
                    ms1_tol,
-                   experiment,
+                   lib_frac,
+                   require_ms1,
                    spec_frags=None,
                    top_n_idxs=None
                    ):
@@ -2600,8 +2604,8 @@ def create_entries(centroid_breaks,
             np.ascontiguousarray(prec_mzs, dtype=np.float64),
             np.ascontiguousarray(ms1_spec.mz, dtype=np.float64),
             float(ms1_tol),
-            float(experiment.lib_frac), int(atleast_m),
-            bool(experiment.require_ms1))
+            float(lib_frac), int(atleast_m),
+            bool(require_ms1))
 
     # Reconstruct Python lists from JIT output
     peaks_in_dia = passing.tolist()
@@ -2716,17 +2720,17 @@ def hits_to_arrow(hits, pa_schema):
 # decided once when it is loaded (run_jmod.check_library_proteins), not
 # re-judged by each caller from the first entry alone.  fit_to_lib2's "NA"
 # branch is then dead (the check raises first) and goes.
-def protein_column(library, experiment):
+def protein_column(library, protein_groups):
     """Each library entry's protein: constants.protein_column (the library's
     Protein.Ids, which protein inference needs), or, in a library without it,
-    its protein groups; with --protein_groups library the other way round,
+    its protein groups; with *protein_groups* (--protein_groups) "library" the other way round,
     its protein groups, or its Protein.Ids when it has none.  None when
     neither is filled in (judged by the first entry): fit_to_lib2 then
     writes "NA"."""
     first = library.key_to_idx[next(iter(library.key_to_idx))]
     columns = {'protein_group': library.protein_group, 'protein_name': library.protein_name,
                'genes': library.genes, 'UniprotID': library.uniprot_id}
-    names = (('protein_group', constants.protein_column) if experiment.protein_groups == 'library'
+    names = (('protein_group', constants.protein_column) if protein_groups == 'library'
              else (constants.protein_column, 'protein_group'))
     for name in names:
         column = columns.get(name)
@@ -2735,32 +2739,27 @@ def protein_column(library, experiment):
     return None
 
 
-def fit_to_lib2(dia_spec,
+def fit_to_lib2(experiment,
+                runState,
+                dia_spec,
                 library,
                 rt_mz,
                 all_keys,
-                rt_tol,
-                ms1_tol,
-                mz_tol,
-                im_tol,
                 im_accuracy,
-                file_name,
-                experiment,
-                dino_features=None,rt_filter=False,ms1_mz=None,
+                rt_filter=False,ms1_mz=None,
                ms1_spectra = None,
                decoy=False,
-               output_folder=None,
                frag_index=None,
                ms1_rt=None,
                im_bin_ms1=None,
                proteins=None):
     # spec_idx,dia_spec,library = inputs
-    # im_tol: fragment IM tolerance (the run's fitted precision).
-    # im_accuracy: widening of the IM candidate gate (the run's fitted library-IM
-    # accuracy), or None on data without ion mobility (and timeplex), where
-    # there is no gate.
-    # file_name: the run's data file, written to each result row's file_name.
-    
+    # im_accuracy: widening of the IM candidate gate: the run's fitted library-IM
+    # accuracy (runState.opt_im_accuracy), or None on data without ion mobility
+    # (and timeplex), where there is no gate.
+    rt_tol, ms1_tol, mz_tol = runState.opt_rt_tol, runState.opt_ms1_tol, runState.opt_ms2_tol
+    im_tol = runState.opt_im_precision          # fragment IM tolerance
+
     spec_idx=dia_spec.scan_num
 
     top_n=constants.top_n
@@ -2867,7 +2866,8 @@ def fit_to_lib2(dia_spec,
                        topn_offsets=library.top_n_offsets,
                        topn_lengths=library.top_n_lengths)
     _match_args = dict(centroid_breaks=centroid_breaks, atleast_m=atleast_m,
-                       ms1_spec=ms1_spec, ms1_tol=ms1_tol, experiment=experiment,
+                       ms1_spec=ms1_spec, ms1_tol=ms1_tol,
+                       lib_frac=experiment.lib_frac, require_ms1=experiment.require_ms1,
                        bin_mz=_bin_mz, bin_int=_bin_int, bin_mob=_bin_mob,
                        mz_tol=mz_tol, im_tol=_im_tol, has_im=_has_im,
                        frag_names_data=library.frag_names_data,
@@ -2898,7 +2898,7 @@ def fit_to_lib2(dia_spec,
     # library was tagged with, decoy channel included, so it scales with plex size.
     _cap = experiment.max_candidates
     if _cap is not None:
-        _cap = int(_cap) * plex_size(experiment)
+        _cap = int(_cap) * plex_size(experiment.mass_tag, experiment.silac_label)
     _n_dec = len(decoy_passing) if decoy else 0
     if _cap is not None and len(ref_passing) + _n_dec > _cap:
         _topn = np.concatenate([ref_topn, dec_topn]) if decoy else ref_topn
@@ -3109,7 +3109,7 @@ def fit_to_lib2(dia_spec,
         frag_codes=codes, frag_errors=errors, frag_mz=lib_mz, frag_int=lib_int, obs_int=obs_int,
         frag_offsets=row_offsets,
         unique_frag_mz=unique_mz, unique_obs_int=unique_obs, unique_offsets=unique_row_offsets,
-        file_name=file_name,
+        file_name=runState.file_name,
         protein=protein,
         is_decoy=np.arange(len(nz)) >= len(nz_target),
     )
@@ -3122,7 +3122,7 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
                ms1_tol,
                mz_tol,
                file_name,
-               experiment,
+               atleast_m,
                dino_features=None,
                rt_filter=False,
                ms1_mz=None,
@@ -3140,7 +3140,6 @@ def fit_to_lib(dia_spec,library,rt_mz,all_keys,
     # rt_tol = min(constants.rt_tol,config.opt_rt_tol)
     # ms1_tol = min(constants.ms1_tol,config.opt_ms1_tol)
     top_n=constants.top_n
-    atleast_m=experiment.atleast_m
     spec = dia_spec#spectra.ms2scans[spec_idx]
     dia_spectrum = np.stack(spec.peak_list(),1)
     prec_mz = spec.prec_mz

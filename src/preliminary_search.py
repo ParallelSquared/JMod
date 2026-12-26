@@ -60,7 +60,8 @@ def _reconcile_chunk_schemas(frames: list) -> list:
     return out
 
 
-def fit_with_features(dia_spectra, library_spectra, mass_tag, SILAC, mods, experiment, ms1_ppm_error=20, ms2_ppm_error=10):
+def fit_with_features(experiment, dia_spectra, library_spectra, ms1_ppm_error=20, ms2_ppm_error=10):
+    mass_tag, SILAC = experiment.mass_tag, experiment.silac_label
     # Get tag plex
     if mass_tag is not None:
         if mass_tag.channel_names is not None:
@@ -83,7 +84,7 @@ def fit_with_features(dia_spectra, library_spectra, mass_tag, SILAC, mods, exper
                     for i in range(len(SILAC.channel_names))})
 
     # Add all of the other supported modifications
-    mod_dict.update(mods)
+    mod_dict.update(experiment.mods)
 
     # The store is already columnar, and peppy_sage reads it in that form. Going
     # via to_diann_df would repeat every precursor field across all of that

@@ -466,7 +466,7 @@ def fit_errors(errors,limit=10,percentile=.999):
 ##################################################################################################################################
 
 
-def fit_with_features(dia_spectra, librarySpectra, dino_features, file_name, experiment, n_most_intense_features):
+def fit_with_features(experiment, dia_spectra, librarySpectra, dino_features, file_name, n_most_intense_features):
     # TODO just search all of them, make sure the output is appropriate and has like MS1 intensities, etc
     # biosaur gets used in
     #   1. finding apex
@@ -524,7 +524,7 @@ def fit_with_features(dia_spectra, librarySpectra, dino_features, file_name, exp
                                     ms1_tol = constants.ms1_tol,
                                     mz_tol = (experiment.ppm * 1e-6),
                                     file_name = file_name,
-                                    experiment = experiment
+                                    atleast_m = experiment.atleast_m
                                     )
         fit_outputs.append(fit_output)
         
@@ -1830,28 +1830,21 @@ def ms2_tolerance(file_name, ms1_tol, mz_tol):
     return mz_tol
 
 
-def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,output_level,ms1=False,results_folder=None,ms2=False, mass_tag=None, SILAC=None, return_rt_models=False):
+def MZRTfit(experiment, runState, dia_spectra, librarySpectra):
     """
     Perform a preliminary search of the specrta to align the library mz and RT values
 
     Parameters
     ----------
+    experiment : Experiment
+        The settings.  --ppm is the run's MS2 tolerance except on a .d
+        (ms2_tolerance).  The first search itself uses fixed tolerances.
+    runState : RunState
+        The run's data file, and its results folder, where the figures go.
     dia_spectra : src.utisl.io.load_files.SpectrumFile
         Spectra to align the library to.
     librarySpectra : dict
         Spectrum library.
-    dino_features : pd.DataFrame
-        Dataframe of features identified using Biosaur2.
-    mz_tol : float
-        MS2 m/z tolerance (--ppm, as a fraction): the run's MS2 tolerance
-        except on a .d (ms2_tolerance).  The first search itself uses fixed
-        tolerances.
-    ms1 : bool, optional
-        DESCRIPTION. The default is False.
-    results_folder : String, optional
-        If provided, where to save the logs/figures. The default is None.
-    ms2 : bool, optional
-        (Not active) Whether to align at MS2 level. The default is False.
 
     Returns
     -------
@@ -1872,10 +1865,9 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
 
     """
     
-    ## for testing
-    # mz_tol,ms1,results_folder,ms2 = (constants.ms1_tol,False,None,False) 
+    results_folder, output_level = runState.results_folder, experiment.output_level
+    mass_tag = experiment.mass_tag
 
-    
     # Calculate scans_per_cycle safely
     if len(dia_spectra.ms1scans) > 0:
         scans_per_cycle = max(1, round(len(dia_spectra.ms2scans)/len(dia_spectra.ms1scans)))
@@ -1901,7 +1893,8 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
     # matching the MS1 lookup (ms1_ppm_error=20): there is no reason for the MS1
     # window to be wider than the MS2 one.  Change the default in
     # preliminary_search.fit_with_features to match.
-    output_df = preliminary_search.fit_with_features(dia_spectra, librarySpectra, mass_tag, SILAC, experiment.mods, experiment, ms1_ppm_error=20, ms2_ppm_error=10)
+    output_df = preliminary_search.fit_with_features(experiment, dia_spectra, librarySpectra,
+                                                     ms1_ppm_error=20, ms2_ppm_error=10)
 
     # Calculate the elution width and add cluster_size column
     import src.elution_analysis as elution_analysis
@@ -2065,7 +2058,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
 
 
         ###### Check if fine-tuning improves alignment
-        use_predictions = pred_cdf_auc > emp_cdf_auc or return_rt_models
+        use_predictions = pred_cdf_auc > emp_cdf_auc or experiment.predict_decoys
 
         if use_predictions:
             rt_choice = "fine-tuned"   # named in the RT fit's title (alignment_plots)
@@ -2262,7 +2255,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
         new_ms1_tol=np.abs(constants.min_ms1_tol)
 
     runState.opt_ms1_tol  = new_ms1_tol
-    runState.opt_ms2_tol = ms2_tolerance(runState.file_name, new_ms1_tol, mz_tol)
+    runState.opt_ms2_tol = ms2_tolerance(runState.file_name, new_ms1_tol, experiment.ppm * 1e-6)
 
 
     ################################################
@@ -2609,7 +2602,7 @@ def MZRTfit(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,
     # if ms2:
     #     return (rt_spl, mz_func, ms2_func), updatedLibrary
     # else:
-    if return_rt_models and not experiment.use_emp_rt:
+    if experiment.predict_decoys and not experiment.use_emp_rt:
         return (rt_spl, mz_func), updatedLibrary, rt_model, fwhm, vote_sigma, im_cal
     return (rt_spl, mz_func), updatedLibrary, None, fwhm, vote_sigma, im_cal
 
@@ -2909,28 +2902,25 @@ def timeplex_algnment_plots(n_timeplex, t_vals, results_folder = None):
         save_figure(results_folder+"/MZdiff.png")
 """
 
-def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,experiment,output_level,ms1=False,results_folder=None,ms2=False):
+def MZRTfit_timeplex(experiment, runState, dia_spectra, librarySpectra, dino_features):
     """
     Perform a preliminary search of the timeplex spectra to align the library mz and RT values
 
     Parameters
     ----------
+    experiment : Experiment
+        The settings.  --ppm is the run's MS2 tolerance except on a .d
+        (ms2_tolerance).  The first search itself uses it too, with fixed RT
+        and MS1 tolerances.
+    runState : RunState
+        The run's data file, and its results folder, where the figures go.
+        The fitted tolerances are set on it.
     dia_spectra : src.utisl.io.load_files.SpectrumFile
         Spectra to align the library to.
     librarySpectra : dict
         Spectrum library.
     dino_features : pd.DataFrame
         Dataframe of features identified using Biosaur2.
-    mz_tol : float
-        MS2 m/z tolerance (--ppm, as a fraction): the run's MS2 tolerance
-        except on a .d (ms2_tolerance).  The first search itself uses fixed
-        tolerances.
-    ms1 : bool, optional
-        DESCRIPTION. The default is False.
-    results_folder : String, optional
-        If provided, where to save the logs/figures. The default is None.
-    ms2 : bool, optional
-        (Not active) Whether to align at MS2 level. The default is False.
 
     Returns
     -------
@@ -2946,8 +2936,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ex
         
 
     """
-    ## for testing
-    # mz_tol,ms1,results_folder,ms2 = (constants.ms1_tol,False,None,False)
+    results_folder, output_level = runState.results_folder, experiment.output_level
     # here spectra are both ms1 and ms2 
     
     scans_per_cycle = round(len(dia_spectra.ms2scans)/len(dia_spectra.ms1scans))
@@ -2972,8 +2961,8 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ex
     #################################################################################
     
     # larger than possible: essentially all of the features
-    fit_outputs, top_n_spectra, large_feature_indices, lf_mz = fit_with_features(dia_spectra, librarySpectra, dino_features, runState.file_name,
-                                                                                 experiment, int(1e8))
+    fit_outputs, top_n_spectra, large_feature_indices, lf_mz = fit_with_features(
+        experiment, dia_spectra, librarySpectra, dino_features, runState.file_name, int(1e8))
     
     output_df, all_output_df, id_keys, feature_mzs =  process_prelim_search(fit_outputs,
                                                                               librarySpectra,
@@ -3390,7 +3379,7 @@ def MZRTfit_timeplex(dia_spectra,librarySpectra,dino_features,mz_tol,runState,ex
     logger.info(f"Optimized MS1 tolerance: {new_ms1_tol * 1e6:.5f} ppm")
 
     runState.opt_ms1_tol  = new_ms1_tol
-    runState.opt_ms2_tol = ms2_tolerance(runState.file_name, new_ms1_tol, mz_tol)
+    runState.opt_ms2_tol = ms2_tolerance(runState.file_name, new_ms1_tol, experiment.ppm * 1e-6)
 
     # Timeplex does not fit ion mobility; keep the defaults
     runState.opt_im_precision = constants.im_precision

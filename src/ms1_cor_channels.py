@@ -116,20 +116,15 @@ MS1_SCALAR_COLUMNS = ["plexfitMS1", "plexfitMS1_p", "plex_Area", "plex_bg", "ple
 _GROUP_BATCH = 50000
 
 
-def ms1_cor_channels(all_spectra,
+def ms1_cor_channels(experiment,
+                     runState,
+                     all_spectra,
                      filtered_decoy_coeffs,
                      decoy_coeffs,
-                     mz_ppm,
-                     rt_tol,
-                     experiment,
-                     tag=None,
-                     SILAC=None,
-                     timeplex=False,
-                     num_iso = None,
-                     num_iso_r = None,
-                     additional_scans = None,
+                     tag,
+                     num_iso,
+                     num_iso_r,
                      vote_sigma = 1.0,
-                     im_tol = 0.0,
                      ):
     """The MS1 quant of every row of *filtered_decoy_coeffs*: a pandas frame on
     its index with the MS1_LIST_COLUMNS and MS1_SCALAR_COLUMNS (NaN / None for a
@@ -152,8 +147,16 @@ def ms1_cor_channels(all_spectra,
     Each isotope's trace is its fit row's observed intensity, the summed signal
     of every peak in the row's window (an isotope sharing a row with another
     channel's isotope has the shared row's), min_int where the row is empty.
+
+    *tag* is the tag whose channels are fitted, not always the experiment's: the
+    quant leaves the decoy channel out, and label free is one "no_tag" channel
+    (ms1_quant.ms1_quant).
     """
     window_half_width = 10
+    timeplex, SILAC = experiment.timeplex, experiment.silac_label
+    mz_ppm, rt_tol = runState.opt_ms1_tol, runState.opt_rt_tol
+    # Gate MS1 peaks to those co-mobile with the precursor; inert when the data has no IM
+    im_tol = runState.opt_im_precision
 
     if tag.name != "no_tag":
         logger.info("Fitting tagged channels together")
@@ -208,7 +211,7 @@ def ms1_cor_channels(all_spectra,
     # apex to move (±additional_scans with free_apex, ±apex_jitter in the walk)
     # with its full plex_Area window, and never fewer than MIN_MS1_POINTS scans,
     # which the channel FDR's MS1 trace features need
-    fit_radius = max(int(experiment.apex_jitter) + area_radius, additional_scans + area_radius,
+    fit_radius = max(int(experiment.apex_jitter) + area_radius, experiment.additional_scans + area_radius,
                      MIN_MS1_POINTS // 2)
     n_threads = max(1, int(experiment.threads))
 
@@ -245,7 +248,7 @@ def ms1_cor_channels(all_spectra,
             list(pool.map(lambda item: _extract_scan(all_spectra.get_by_idx(item[0]), item[1], pair_group, flat, Y),
                           by_scan))
             chunks = [range(i, min(i + 64, len(groups))) for i in range(0, len(groups), 64)]
-            for done in pool.map(lambda gs: _fit_groups(gs, groups, pair0, Y, num_iso_r, area_radius, experiment), chunks):
+            for done in pool.map(lambda gs: _fit_groups(experiment, gs, groups, pair0, Y, num_iso_r), chunks):
                 for g, channels in done:
                     for k, res in enumerate(channels):
                         out[(b0 + g, k)] = res
@@ -558,7 +561,7 @@ def _extract_pairs(mz, intens, mob, use_mob, pairs, pair_group, mz_lo, mz_hi, ga
         _row_sums(gmz, gint, n, mem_lo, mem_hi, row_mem, row0[g], row0[g + 1], Y[p], 0, sel, used, buf)
 
 
-def _fit_groups(gs, groups, pair0, Y, num_iso_r, area_radius, experiment):
+def _fit_groups(experiment, gs, groups, pair0, Y, num_iso_r):
     """Fit every pair of the groups *gs*, then each channel's outputs
     (_channel_outputs).  Returns [(group, [outputs per channel])]."""
     done = []
@@ -580,12 +583,12 @@ def _fit_groups(gs, groups, pair0, Y, num_iso_r, area_radius, experiment):
                     ps[w] = np_pearson_cor(np.sum(fit_matrix * c, 1), obs).statistic
         traces = Y[pair0[g]:pair0[g] + W, :R][:, s.rows.iso_row]       # scans x channels x isotopes
         traces = np.where(traces > 0, traces, min_int)
-        done.append((g, [_channel_outputs(s, C[:, k].copy(), bg, ps, has_fit, traces[:, k, :], k, num_iso_r,
-                                          area_radius, experiment) for k in range(K)]))
+        done.append((g, [_channel_outputs(experiment, s, C[:, k].copy(), bg, ps, has_fit, traces[:, k, :], k,
+                                          num_iso_r) for k in range(K)]))
     return done
 
 
-def _channel_outputs(s, fitted, bg, ps, has_fit, trace, k, num_iso_r, area_radius, experiment):
+def _channel_outputs(experiment, s, fitted, bg, ps, has_fit, trace, k, num_iso_r):
     """One channel's MS1 quant: (MS1_SCALAR_COLUMNS values, MS1_LIST_COLUMNS
     values).  *fitted* is its coefficient at each scan of the window, *bg* /
     *ps* / *has_fit* the group's background, fit Pearson and whether any row
@@ -596,6 +599,7 @@ def _channel_outputs(s, fitted, bg, ps, has_fit, trace, k, num_iso_r, area_radiu
     # capped plex_area_scan_radius positions in from the edge so area() always
     # has its full window.
     center = len(fitted) // 2
+    area_radius = int(experiment.plex_area_scan_radius)
     if experiment.free_apex:
         seed = argmax_within_radius(fitted, center, radius=int(experiment.additional_scans), area_radius=area_radius)
     else:

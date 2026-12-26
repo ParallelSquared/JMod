@@ -30,6 +30,7 @@ from src.rt_alignment import (
     twostepfit, lowess_fit, closest_spec, gaussian, fit_errors, cdf_plots, alignment_plots, cdf_data, get_multiples, get_df_filter, empirical_fit, filter_rts_by_dense, MZRTfit
 )
 
+from tests.models.test_experiment import default_experiment
 from tests.fixtures.data import SAMPLE_LIBRARY_ENTRY, SAMPLE_MS2_SPECTRUM, SAMPLE_FEATURE
 from src.rt_alignment import fit_im_alignment, fit_im_tolerance, fit_zero_mean_laplace_uniform_1d
 from src.rt_alignment import plot_rt_residuals_mixture
@@ -446,8 +447,7 @@ class TestFitWithFeatures:
         spectra = SimpleNamespace(ms2scans=[SimpleNamespace(RT=1.0, ms1window=(400, 900))], ms1scans=[])
         searched = []
         monkeypatch.setattr(rt_alignment, "fit_to_lib", lambda spectrum, **kw: searched.append(kw["ms1_mz"]))
-        experiment = SimpleNamespace(ppm=10, from_GUI=from_GUI)
-        rt_alignment.fit_with_features(spectra, {}, features, "run", experiment, n_most)
+        rt_alignment.fit_with_features(default_experiment(from_GUI=from_GUI), spectra, {}, features, "run", n_most)
         return sorted(searched)
 
     def test_the_most_intense_in_each_bin(self, monkeypatch):

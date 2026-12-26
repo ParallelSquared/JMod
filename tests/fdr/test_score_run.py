@@ -40,7 +40,7 @@ def test_the_channel_fdr_puts_its_scores_and_qvalues_on_the_ids(monkeypatch):
 
     monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", run_channel_fdr)
 
-    out = score_run.channel_fdr(ids, channel_ids, None, None, None, None, None, "run", default_experiment(), output_level=1)
+    out = score_run.channel_fdr(default_experiment(), ids, channel_ids, None, None, None, None, "run")
 
     assert seen["rows"] is channel_ids and "plexfitMS1_p" not in out.columns
 
@@ -52,4 +52,4 @@ def test_the_channel_fdr_puts_its_scores_and_qvalues_on_the_ids(monkeypatch):
 def test_without_a_channel_fdr_the_ids_are_unchanged(monkeypatch):
     ids = pd.DataFrame({"seq": ["AK"], "z": 2.0})
     monkeypatch.setattr("src.fdr.fdr_channel.run_channel_fdr", lambda *args, **kwargs: None)
-    assert list(score_run.channel_fdr(ids, ids, None, None, None, None, None, "run", default_experiment(), output_level=1).columns) == ["seq", "z"]
+    assert list(score_run.channel_fdr(default_experiment(), ids, ids, None, None, None, None, "run").columns) == ["seq", "z"]

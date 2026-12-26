@@ -195,12 +195,9 @@ class TestFitWithFeatures:
     def test_fit_with_features_returns_dataframe(self, dia_spectra, library_spectra):
         """Test that fit_with_features returns a Polars DataFrame."""
         result = fit_with_features(
+            experiment=default_experiment(),
             dia_spectra=dia_spectra,
             library_spectra=library_spectra,
-            mass_tag=None,
-            SILAC=None,
-            mods=mod_table(),
-            experiment=default_experiment(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -210,12 +207,9 @@ class TestFitWithFeatures:
     def test_fit_with_features_has_expected_columns(self, dia_spectra, library_spectra):
         """Test that the result DataFrame contains expected columns."""
         result = fit_with_features(
+            experiment=default_experiment(),
             dia_spectra=dia_spectra,
             library_spectra=library_spectra,
-            mass_tag=None,
-            SILAC=None,
-            mods=mod_table(),
-            experiment=default_experiment(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -237,12 +231,9 @@ class TestFitWithFeatures:
     def test_fit_with_features_non_empty_results(self, dia_spectra, library_spectra):
         """Test that fit_with_features returns non-empty results."""
         result = fit_with_features(
+            experiment=default_experiment(),
             dia_spectra=dia_spectra,
             library_spectra=library_spectra,
-            mass_tag=None,
-            SILAC=None,
-            mods=mod_table(),
-            experiment=default_experiment(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -252,12 +243,9 @@ class TestFitWithFeatures:
     def test_fit_with_features_spectral_scores_in_range(self, dia_spectra, library_spectra):
         """Test that spectral contrast angles are in valid range [0, 1]."""
         result = fit_with_features(
+            experiment=default_experiment(),
             dia_spectra=dia_spectra,
             library_spectra=library_spectra,
-            mass_tag=None,
-            SILAC=None,
-            mods=mod_table(),
-            experiment=default_experiment(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )
@@ -269,12 +257,9 @@ class TestFitWithFeatures:
     def test_fit_with_features_matched_lib_pct_in_range(self, dia_spectra, library_spectra):
         """Test that matched library percentage is in valid range [0, 100] or -999 for errors."""
         result = fit_with_features(
+            experiment=default_experiment(),
             dia_spectra=dia_spectra,
             library_spectra=library_spectra,
-            mass_tag=None,
-            SILAC=None,
-            mods=mod_table(),
-            experiment=default_experiment(),
             ms1_ppm_error=20,
             ms2_ppm_error=10
         )

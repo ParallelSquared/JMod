@@ -56,8 +56,8 @@ def all_precursors_path(results_folder):
     return None
 
 
-def id_counts(df, experiment):
-    """The run's IDs at its FDR (--fdr), one row per (file, channel, SILAC
+def id_counts(df, fdr):
+    """The run's IDs at its FDR (*fdr*), one row per (file, channel, SILAC
     channel), columns (kind, level), kind "Precursors" (untag_prec) or
     "Proteins" (protein groups, protein_group).  The real channels only: the
     decoy channel's IDs are none.
@@ -70,7 +70,7 @@ def id_counts(df, experiment):
     """
     real = ~df["is_decoy_channel"].astype(bool) if "is_decoy_channel" in df.columns else True
     targets = (df["is_decoy"] == False) & real
-    passes = lambda column: df[column] < experiment.fdr       # NaN passes nothing
+    passes = lambda column: df[column] < fdr       # NaN passes nothing
     levels = [("Q", passes("Qvalue"), passes("Qvalue"))]
     if {"Channel_Qvalue", "Protein_Channel_Qvalue"} <= set(df.columns) and df["Channel_Qvalue"].notna().any():
         levels.append(("chan Q", passes("Channel_Qvalue"), passes("Protein_Channel_Qvalue")))
@@ -111,12 +111,12 @@ def _sort_key(texts):
                  for t in texts)
 
 
-def id_table_lines(table, experiment, timeplex=False, silac=False, gap=3):
+def id_table_lines(table, fdr, timeplex=False, silac=False, gap=3):
     """*table* (id_counts) as the lines of a text table, one per file: its
     channels sorted as numbers, the totals last, and over each kind's columns
     the kind ("Precursors", "Proteins") when it has more than one."""
     if table.empty:
-        return [f"IDs at {_percent(experiment.fdr)} FDR: none"]
+        return [f"IDs at {_percent(fdr)} FDR: none"]
     columns = list(table.columns)
     two_levels = any(sum(k == kind for k, _ in columns) > 1 for kind, _ in columns)
     lines = []
@@ -133,7 +133,7 @@ def id_table_lines(table, experiment, timeplex=False, silac=False, gap=3):
         def line(cells):
             return (" " * gap).join(cell.rjust(width) for cell, width in zip(cells, widths)).rstrip()
 
-        lines.append(f"IDs at {_percent(experiment.fdr)} FDR, {os.path.basename(str(file_name))}")
+        lines.append(f"IDs at {_percent(fdr)} FDR, {os.path.basename(str(file_name))}")
         if two_levels:
             # each kind's name over its columns, from the first of them
             spans, at = [], len(key_names)
@@ -151,26 +151,26 @@ def _percent(fraction):
     return f"{100 * fraction:g}%"
 
 
-def report_id_counts(df, experiment, results_folder=None):
+def report_id_counts(experiment, df, results_folder=None):
     """The run's ID table (id_counts): into the log, its run-level IDs alone
     (Qvalue and Protein_Qvalue); into <results_folder>/ID_SUMMARY, those and, when the run
     has a channel FDR, its precursors and proteins at the channel q-value too."""
-    table = id_counts(df, experiment)
+    table = id_counts(df, experiment.fdr)
     run_level = table[[column for column in table.columns if column[1] != "chan Q"]]
     layout = dict(timeplex=experiment.timeplex, silac=experiment.SILAC is not None)
     logger.info("")
-    for line in id_table_lines(run_level, experiment, **layout):
+    for line in id_table_lines(run_level, experiment.fdr, **layout):
         logger.info(line)
     if results_folder is not None:
         with open(os.path.join(results_folder, ID_SUMMARY), 'a') as f:
-            print(*id_table_lines(table, experiment, **layout), sep="\n", file=f)
+            print(*id_table_lines(table, experiment.fdr, **layout), sep="\n", file=f)
 
 
-def filtered_ids(df, experiment):
+def filtered_ids(df, fdr):
     """The rows of *df* (pandas) that are the run's filtered IDs: targets, in a
-    real channel, at Qvalue < experiment.fdr.  A boolean array."""
+    real channel, at Qvalue < *fdr*.  A boolean array."""
     return np.logical_and.reduce([~df["is_decoy"].astype(bool), ~df["is_decoy_channel"].astype(bool),
-                                  (df["Qvalue"] < experiment.fdr).to_numpy()])
+                                  (df["Qvalue"] < fdr).to_numpy()])
 
 
 def write_full_parquet(df, path):
@@ -197,10 +197,10 @@ def write_full_parquet(df, path):
     pq.write_table(pa.Table.from_arrays(arrays, names=[str(c) for c in df.columns]), path)
 
 
-def write_results(fdx_quant, fdc_list_cols, results_folder, experiment, output_level):
+def write_results(fdx_quant, fdc_list_cols, results_folder, fdr, output_level):
     """Into *results_folder*: ALL_PRECURSORS, every scored precursor (targets and
     decoys, at any q-value, the decoy channel flagged by is_decoy_channel), and
-    FILTERED_IDS, the run's IDs (filtered_ids), both with ID_COLUMNS.  With full
+    FILTERED_IDS, the run's IDs at *fdr* (filtered_ids), both with ID_COLUMNS.  With full
     output (*output_level* 2 or 3), ALL_PRECURSORS_FULL too: every scored precursor with
     every column, its list columns (*fdc_list_cols*) joined back on, which is
     done only then."""
@@ -208,8 +208,8 @@ def write_results(fdx_quant, fdc_list_cols, results_folder, experiment, output_l
     logger.info(f"Saving Results to Folder - {os.path.abspath(results_folder)}")
     columns = [c for c in ID_COLUMNS if c in fdx_quant.columns]
     fdx_quant[columns].to_parquet(os.path.join(results_folder, ALL_PRECURSORS), index=False)
-    fdx_quant.loc[filtered_ids(fdx_quant, experiment), columns].to_parquet(os.path.join(results_folder, FILTERED_IDS),
-                                                               index=False)
+    fdx_quant.loc[filtered_ids(fdx_quant, fdr), columns].to_parquet(os.path.join(results_folder, FILTERED_IDS),
+                                                                    index=False)
     if output_level >= 2:
         # Parquet: it writes faster and far smaller than CSV, and the fragment
         # list columns stay lists
@@ -232,12 +232,12 @@ LAST_AA_COLORS = {"K": BLUE, "R": ORANGE}
 OTHER_AA_COLOR = MUTED_COLOR
 
 
-def write_id_plots(ids, results_folder, experiment):
+def write_id_plots(ids, results_folder, fdr):
     """The run's IDs over the gradient, over precursor m/z, by their last amino
     acid over the gradient, and by precursor charge, into
     *results_folder*, for its report.  *ids* is the run's scored IDs (pandas);
-    the plots count identified_precursors.  Nothing if no precursor passes."""
-    precursors = identified_precursors(ids, experiment)
+    the plots count identified_precursors, at *fdr*.  Nothing if no precursor passes."""
+    precursors = identified_precursors(ids, fdr)
     if precursors.empty:
         logger.info("ID plots: no precursor passes the FDR, so no ID plots")
         return
@@ -248,12 +248,12 @@ def write_id_plots(ids, results_folder, experiment):
     plot_ids_by_charge(precursors, folder)
 
 
-def identified_precursors(ids, experiment):
+def identified_precursors(ids, fdr):
     """The filtered IDs of *ids* (filtered_ids), one row per untagged precursor
     however many channels it was found in (on timeplex, one per time channel,
     whose RTs differ): its row with the lowest Qvalue."""
     keys = ["untag_prec"] + (["time_channel"] if "time_channel" in ids.columns else [])
-    passing = ids[filtered_ids(ids, experiment)]
+    passing = ids[filtered_ids(ids, fdr)]
     return passing.sort_values("Qvalue", kind="stable").drop_duplicates(subset=keys)
 
 

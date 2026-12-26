@@ -27,6 +27,7 @@ import copy
 from collections import namedtuple
 PearsonRResult = namedtuple("PearsonRResult", ["statistic", "pvalue"])
 from src.utils.misc_functions import p_result, np_pearson_cor
+from src.models.run_state import RunState
 from tests.models.test_experiment import default_experiment
 
 
@@ -1387,9 +1388,6 @@ class Test_ms1_cor_channels():
     # The channel-0 coefficient that envelope at 1500 fits to, at every scan
     SIGNAL = 1987.2034283632202
 
-    EXPERIMENT = default_experiment(plex_area_scan_radius=1, apex_jitter=0, free_apex=False, additional_scans=0,
-                                 threads=2)
-
     def get_spectra_and_dfs_for_testing(self, test_timeplex=False):
         
         peptide = 'A(PSMtag_5plex-0)AAAADLANR'
@@ -1516,7 +1514,11 @@ class Test_ms1_cor_channels():
     def _quant(self, timeplex):
         all_spectra, fdc, dc = self.get_spectra_and_dfs_for_testing(test_timeplex=timeplex)
         tag = read_json_to_massTag("tests/MassTags/", "PSMtag_5plex.json")
-        quant = ms1_cor_channels(all_spectra, fdc, dc, 1e-6, 0.05, self.EXPERIMENT, tag, None, timeplex, 6, 2, 0)
+        experiment = default_experiment(plex_area_scan_radius=1, apex_jitter=0, free_apex=False, additional_scans=0,
+                                        threads=2, timeplex=timeplex)
+        runState = RunState()
+        runState.opt_ms1_tol, runState.opt_rt_tol, runState.opt_im_precision = 1e-6, 0.05, 0.0
+        quant = ms1_cor_channels(experiment, runState, all_spectra, fdc, dc, tag, num_iso=6, num_iso_r=2)
         assert quant.index.equals(fdc.index)
         return quant
 

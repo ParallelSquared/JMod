@@ -27,7 +27,6 @@ from src.spectral_fitting import (
     _keep_passing, _resp_ent_angle_jit, plex_size,
 )
 from src.utils.frag_encoding import encode_frag_name
-from tests.models.test_experiment import default_experiment
 
 
 class TestDiaPrep2D:
@@ -278,7 +277,8 @@ class TestCreateEntries:
             prec_mzs,
             ms1_spec,
             ms1_tol,
-            default_experiment(),
+            lib_frac=0.5,
+            require_ms1=False,
             top_n_idxs=top_n_idxs
         )
 
@@ -672,22 +672,17 @@ class TestResponsibilityEntropyAngle:
 
 
 class TestPlexSize:
-    """--max_candidates is per channel: the cap is multiplied by plex_size(experiment)."""
-
-    @staticmethod
-    def _experiment(mass_tag=None, silac_label=None):
-        from types import SimpleNamespace
-        return SimpleNamespace(mass_tag=mass_tag, silac_label=silac_label)
+    """--max_candidates is per channel: the cap is multiplied by plex_size."""
 
     def test_label_free_is_one(self):
-        assert plex_size(self._experiment()) == 1
+        assert plex_size(None, None) == 1
 
     def test_counts_the_decoy_channel(self):
         from src.mass_tags import available_tags, set_config_tag, resolve_decoy_channel
         tag = set_config_tag(available_tags, "PSMtag_9plex", None)
-        assert plex_size(self._experiment(tag)) == 9
-        assert plex_size(self._experiment(resolve_decoy_channel(tag, "auto"))) == 10
+        assert plex_size(tag, None) == 9
+        assert plex_size(resolve_decoy_channel(tag, "auto"), None) == 10
 
     def test_tag_and_silac_multiply(self):
         from types import SimpleNamespace
-        assert plex_size(self._experiment(SimpleNamespace(n_channels=3), SimpleNamespace(n_channels=2))) == 6
+        assert plex_size(SimpleNamespace(n_channels=3), SimpleNamespace(n_channels=2)) == 6
